@@ -27,16 +27,16 @@ Force the loop that proves the thesis before expanding surface area:
 5. Thin Spec-driven grounding: proposed ingest + validate_change_spec
 6. Contract obligations + completion_check — use in the wild (real S4 obligations)
 7. Vue / frontend anchor coverage (views/** + components/**) — **available** (thin slice)
-8. Change-to-contract bindings (sharpen documentation_impact / preflight)
+8. Change-to-contract bindings (engine v0 available; wire documentation_impact next)
 9. Only then: promotion suggestions, richer evolution, demand-driven adapters
 ```
 
 **Near-term priority (observed S4 feedback):**
 
-1. Configure real obligations; prove `completion_check` on `frontend/src/views/**`
-2. Zero-obligation transparency (`verification: no_applicable_obligations`) — **available**
-3. Improve Vue collectors/anchors — see [docs/vue-anchor-coverage.md](docs/vue-anchor-coverage.md) — **available** (thin slice)
-4. Only then [change bindings](docs/change-bindings.md)
+1. Configure real obligations; prove `completion_check` on `frontend/src/views/**` — **use**
+2. Zero-obligation transparency (`verification: no_applicable_obligations`) — **available** (validate in wild)
+3. Improve Vue collectors/anchors — [docs/vue-anchor-coverage.md](docs/vue-anchor-coverage.md) — **closed**
+4. [Change bindings](docs/change-bindings.md) — **available (engine v0)**; next: wire `documentation_impact` (structural = layer 2)
 
 Keep `reanchor_check` parked.
 
@@ -226,27 +226,31 @@ aggressive cross-repo heuristics.
 
 Do this **before** change-bindings so §-level mapping has credible anchors.
 
-## 5b. Change-to-contract bindings — planned (P1, after Vue coverage)
+## 5b. Change-to-contract bindings — available (engine v0); wire consumers next
 
 Sharpen diff → confirmed knowledge so agents get:
 
-> `SalesView.vue` changed → **required review** `REPORT-BEHAVIOR-001` §4 / §11
+> `SalesReportView.vue` changed → **required review** `FE-UI-SHELL-001` §4 / §11 / §15
 
 instead of noisy “unresolved anchors / maybe related docs.”
 
-Depends on adequate Vue/frontend anchors — see §5a.
-
 **Design:** [docs/change-bindings.md](docs/change-bindings.md)
 
-- Central `resolve_change_bindings(paths_changed, symbols_changed)`
-- Priority: explicit path → symbol → structural → semantic (advisory only)
-- Actions: `required_review` | `recommended_review` | `possible_impact`
-- One binding graph for `preflight_change`, `documentation_impact`,
-  `completion_check` — not a second motor
+**Shipped (engine v0):**
 
-**Thin slice when implementing:** path + symbol bindings only; no embeddings.
-`required_review` only from deterministic evidence. Unresolved anchors alone
-must not elevate to required review.
+- `contractmesh.engine.change_bindings` — `resolve_change_bindings` / `compute_change_bindings`
+- Sidecars: `*.bindings.yml` under contract roots
+- Explicit path + symbol only → contract/section → `required_review`
+- Proof bar: SalesReportView → §4/§11/§15; UnrelatedView / sibling → none
+- IndexPolicy-scoped; deterministic ordering; evidence names path/symbol + rule
+
+**Next:**
+
+- Wire `documentation_impact` / preflight to **consume** bindings (no second motor)
+- Measure explicit precision in the wild
+- **Then** layer 2: structural → separate metrics (avoid masking FP)
+
+Unresolved anchors alone must not elevate to required review.
 
 ## 6. Evolution and engineering memory — improving (after grounding)
 

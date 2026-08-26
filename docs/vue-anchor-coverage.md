@@ -58,7 +58,7 @@ symbol/structural quality stays weak.
 1. **Real obligations on S4** — prove `completion_check` for `frontend/src/views/**`
 2. **Zero-obligation transparency** — `verification: no_applicable_obligations` (**done**)
 3. **Vue collectors / anchors** — this doc (**thin slice shipped**)
-4. **Change bindings** — next, now that Vue graph is credible for the proof bar
+4. **Change bindings** — engine v0 available ([change-bindings.md](change-bindings.md)); wire consumers next
 
 ## Non-goals (explicitly out of this slice)
 

@@ -1,0 +1,26 @@
+id: FE-UI-SHELL-001
+trust_level: confirmed
+repo: frontend
+
+scope:
+  paths:
+    - frontend/src/views/**
+
+sections:
+  "4":
+    title: Behavior — shared grid shell
+    applies_to:
+      paths:
+        - frontend/src/views/SalesReportView.vue
+  "11":
+    title: Behavior — filters and dialogs
+    applies_to:
+      paths:
+        - frontend/src/views/SalesReportView.vue
+      symbols:
+        - SalesReportView
+  "15":
+    title: Behavior — readability / done criteria
+    applies_to:
+      paths:
+        - frontend/src/views/SalesReportView.vue

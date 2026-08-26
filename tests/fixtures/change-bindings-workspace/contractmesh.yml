@@ -1,0 +1,17 @@
+name: change-bindings-fixture
+mode: basic
+workspace_mapping_version: v3
+repos:
+  - path: frontend
+    name: frontend
+  - path: sibling
+    name: sibling
+docs:
+  contracts:
+    - docs/contracts
+index:
+  mode: allowlist
+  include:
+    - frontend:src/**
+    - sibling:src/**
+    - docs/**
