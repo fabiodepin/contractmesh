@@ -119,6 +119,42 @@ class TestDocumentationImpactBindingsIntegration(unittest.TestCase):
         self.assertEqual(result["required_reviews"], [])
         self.assertEqual(result["state"], STATE_NONE)
 
+    def test_class_method_symbol_produces_required_review(self) -> None:
+        result = compute_documentation_impact(
+            symbols_changed=["SalesReportView.render"],
+            manifest=self.manifest,
+            workspace=self.workspace,
+        )
+        sections = [item["section"] for item in result["required_reviews"]]
+        self.assertEqual(sections, ["11"])
+        self.assertEqual(result["required_reviews"][0]["binding_type"], "symbol")
+        self.assertEqual(result["confidence"], CONFIDENCE_HIGH)
+        self.assertEqual(result["enforcement"], "soft_block")
+
+    def test_git_wrapper_passes_filename_symbols(self) -> None:
+        from contractmesh.engine.git_workspace_tools import documentation_impact
+
+        result, err = documentation_impact(
+            self.workspace,
+            self.manifest,
+            changed_paths=[SALES],
+        )
+        self.assertIsNone(err)
+        path_sections = [
+            item["section"]
+            for item in result.get("required_reviews") or []
+            if item.get("binding_type") == "explicit_path"
+        ]
+        self.assertEqual(path_sections, ["4", "11", "15"])
+        symbol_hits = [
+            item
+            for item in result["required_reviews"]
+            if item.get("binding_type") == "symbol"
+        ]
+        self.assertEqual(len(symbol_hits), 1)
+        self.assertEqual(symbol_hits[0]["section"], "11")
+        self.assertEqual(symbol_hits[0]["evidence"]["symbol"], "SalesReportView")
+
 
 if __name__ == "__main__":
     unittest.main()

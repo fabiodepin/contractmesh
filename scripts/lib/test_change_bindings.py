@@ -113,6 +113,21 @@ class TestChangeBindingsProofBar(unittest.TestCase):
             self.assertEqual(binding.evidence["symbol"], "SalesReportView")
             self.assertEqual(binding.evidence["rule"], "SalesReportView")
 
+    def test_class_method_symbol_expands_to_class_binding(self) -> None:
+        result = compute_change_bindings(
+            self.workspace,
+            symbols_changed=["SalesReportView.render"],
+            policy=self.policy,
+        )
+        self.assertEqual(len(result.bindings), 1)
+        binding = result.bindings[0]
+        self.assertEqual(binding.section, "11")
+        self.assertEqual(binding.binding_type, "symbol")
+        self.assertEqual(binding.evidence["symbol"], "SalesReportView")
+        self.assertEqual(binding.evidence["rule"], "SalesReportView")
+        self.assertIn("SalesReportView", result.symbols_changed)
+        self.assertIn("SalesReportView.render", result.symbols_changed)
+
     def test_v0_never_emits_structural_or_semantic_or_possible_impact(self) -> None:
         result = compute_change_bindings(
             self.workspace,

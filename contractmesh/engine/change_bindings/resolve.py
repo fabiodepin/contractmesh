@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import posixpath
+import re
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -14,6 +15,9 @@ from .errors import ChangeBindingsError
 from .models import Binding, BindingContract, BindingSection, ChangeBindingsResult
 from .registry import BindingRegistry
 from .registry_loader import load_binding_registry
+
+# Same shape as preflight: Class.method → also bind on Class.
+_METHOD_SUFFIX_RE = re.compile(r"^([A-Z][A-Za-z0-9]+)\.([a-z][A-Za-z0-9_]*)$")
 
 
 def normalize_relative_path(path: str) -> str:
@@ -70,6 +74,10 @@ def normalize_symbols_changed(symbols_changed: Iterable[str] | None) -> tuple[st
                 message="symbol must be a non-empty string",
             )
         cleaned.add(symbol)
+        # Preflight/agents often pass Class.method; sidecars declare the class.
+        match = _METHOD_SUFFIX_RE.match(symbol)
+        if match:
+            cleaned.add(match.group(1))
     return tuple(sorted(cleaned))
 
 
@@ -201,6 +209,8 @@ def _bindings_for_section(
                 )
             )
 
+    # Evidence stores the matched rule (class). Class.method inputs expand in
+    # normalize_symbols_changed so they hit the same rules.
     for rule in section.applies_to.symbols:
         for symbol in symbols:
             if symbol != rule:

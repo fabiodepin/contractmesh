@@ -30,8 +30,8 @@ from .workspace_search import (
 CODE_EXTENSIONS = {".java", ".kt", ".ts", ".tsx", ".js", ".jsx", ".go", ".py", ".yml", ".yaml"}
 DOC_KINDS_FOR_DRIFT = {"contract", "adr", "integrations", "architecture"}
 SYMBOL_FROM_FILE = re.compile(
-    r"(?:^|/)([A-Z][A-Za-z0-9]+(?:Test|Controller|Service|Repository|Page|Client)?)\."
-    r"(?:java|kt|ts|tsx|js|jsx|go|py)$"
+    r"(?:^|/)([A-Z][A-Za-z0-9]+(?:Test|Controller|Service|Repository|Page|Client|View)?)\."
+    r"(?:java|kt|ts|tsx|js|jsx|go|py|vue)$"
 )
 MAX_CHANGED_FILES = 200
 
@@ -541,8 +541,10 @@ def documentation_impact(
                 "git_error"
             ]
 
+    symbols = _symbols_from_changed_paths(paths, manifest)
     impact = compute_documentation_impact(
         changed_paths=paths,
+        symbols_changed=symbols or None,
         manifest=manifest,
         confirmed_findings=_confirmed_findings_from_manifest(manifest),
         workspace=workspace,
@@ -588,6 +590,7 @@ def pr_impact(
     )
     doc_impact = compute_documentation_impact(
         changed_paths=changed_paths,
+        symbols_changed=symbols or None,
         manifest=manifest,
         confirmed_findings=_confirmed_findings_from_manifest(manifest),
         workspace=workspace,

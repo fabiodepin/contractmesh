@@ -164,9 +164,13 @@ Package: `contractmesh.engine.change_bindings`.
 ```json
 {
   "paths_changed": ["frontend/src/views/SalesReportView.vue"],
-  "symbols_changed": ["SalesReportView"]
+  "symbols_changed": ["SalesReportView", "SalesReportView.render"]
 }
 ```
+
+`Class.method` inputs also expand to the class (`SalesReportView`) so preflight-style
+symbols match sidecars that declare the type. Git/`pr_impact` pass filename-derived
+symbols (including `.vue`) into the same engine.
 
 ### Output
 
