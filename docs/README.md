@@ -17,7 +17,7 @@ Use this index to find the right ContractMesh documentation for your task.
 - [Contracts-first design](contracts-first.md) — why explicit contracts lead retrieval.
 - [Contract obligations model](obligations-model.md) — verify-before-done governance.
 - [Change-to-contract bindings](change-bindings.md) — sharp diff → § review (after Vue anchors).
-- [Vue anchor coverage](vue-anchor-coverage.md) — nested views + components (before change-bindings).
+- [Vue anchor coverage](vue-anchor-coverage.md) — nested views + components (thin slice shipped; before change-bindings).
 - [Agent UX candidates](agent-ux-candidates.md) — preflight paths, examples, operational gaps, PR loop.
 - [Re-anchor check](reanchor-check.md) — context freshness during long/wide work (parked).
 - [Spec-driven development](spec-driven.md) — ContractMesh alongside Spec Kit and SDD workflows.

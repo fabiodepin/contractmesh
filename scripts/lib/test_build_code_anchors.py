@@ -252,21 +252,35 @@ class TestVueAndCap(unittest.TestCase):
             view = ws / repo / "src" / "views" / "TicketsView.vue"
             view.parent.mkdir(parents=True)
             view.write_text("<template><div /></template>\n", encoding="utf-8")
+            nested = (
+                ws / repo / "src" / "views" / "email" / "EmailAuditView.vue"
+            )
+            nested.parent.mkdir(parents=True)
+            nested.write_text("<template><div /></template>\n", encoding="utf-8")
             kebab = ws / repo / "src" / "views" / "tickets-view.vue"
             kebab.write_text("<template><div /></template>\n", encoding="utf-8")
-            other = ws / repo / "src" / "components" / "Misc.vue"
-            other.parent.mkdir(parents=True)
-            other.write_text("<template><div /></template>\n", encoding="utf-8")
+            component = ws / repo / "src" / "components" / "S4DataGrid.vue"
+            component.parent.mkdir(parents=True)
+            component.write_text("<template><div /></template>\n", encoding="utf-8")
+            outside = ws / repo / "src" / "pages" / "OrphanPage.vue"
+            outside.parent.mkdir(parents=True)
+            outside.write_text("<template><div /></template>\n", encoding="utf-8")
             found = {p.name for p in collect_vue_sources(ws, repo)}
             self.assertIn("TicketsView.vue", found)
+            self.assertIn("EmailAuditView.vue", found)
             self.assertIn("tickets-view.vue", found)
-            self.assertNotIn("Misc.vue", found)
+            self.assertIn("S4DataGrid.vue", found)
+            self.assertNotIn("OrphanPage.vue", found)
             chunks = ws / ".contractmesh" / "index" / "chunks"
             entries = index_vue_file(
                 ws, view, view.relative_to(ws).as_posix(), repo, chunks, {}, 58
             )
             self.assertEqual(len(entries), 1)
             self.assertEqual(entries[0][0]["anchor_type"], "vue_component")
+            nested_entries = index_vue_file(
+                ws, nested, nested.relative_to(ws).as_posix(), repo, chunks, {}, 58
+            )
+            self.assertEqual(len(nested_entries), 1)
             skipped = index_vue_file(
                 ws, kebab, kebab.relative_to(ws).as_posix(), repo, chunks, {}, 58
             )

@@ -210,7 +210,8 @@ def explain_index_path(workspace: Path, path: str | Path) -> dict[str, Any]:
         payload["indexed_as"] = None
         payload["why_not_indexed"] = (
             "vue_not_in_curated_patterns — anchors collect PascalCase SFCs under "
-            "src/views/*.vue, src/system/components/**, and src/global/components/**"
+            "src/views/**, src/components/**, src/system/components/**, and "
+            "src/global/components/**"
         )
         return payload
 

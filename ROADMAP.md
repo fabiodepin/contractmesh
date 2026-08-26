@@ -26,7 +26,7 @@ Force the loop that proves the thesis before expanding surface area:
 4. Actionable drift (low noise)
 5. Thin Spec-driven grounding: proposed ingest + validate_change_spec
 6. Contract obligations + completion_check — use in the wild (real S4 obligations)
-7. Vue / frontend anchor coverage (views/** + components/**) — before bindings
+7. Vue / frontend anchor coverage (views/** + components/**) — **available** (thin slice)
 8. Change-to-contract bindings (sharpen documentation_impact / preflight)
 9. Only then: promotion suggestions, richer evolution, demand-driven adapters
 ```
@@ -35,7 +35,7 @@ Force the loop that proves the thesis before expanding surface area:
 
 1. Configure real obligations; prove `completion_check` on `frontend/src/views/**`
 2. Zero-obligation transparency (`verification: no_applicable_obligations`) — **available**
-3. Improve Vue collectors/anchors — see [docs/vue-anchor-coverage.md](docs/vue-anchor-coverage.md)
+3. Improve Vue collectors/anchors — see [docs/vue-anchor-coverage.md](docs/vue-anchor-coverage.md) — **available** (thin slice)
 4. Only then [change bindings](docs/change-bindings.md)
 
 Keep `reanchor_check` parked.
@@ -206,17 +206,23 @@ them.
 **Non-goals:** generic policy engine, prompt-only checklist, subjective
 `block` rules, LLM-judged compliance.
 
-## 5a. Vue / frontend anchor coverage — planned (P1, before change-bindings)
+## 5a. Vue / frontend anchor coverage — available (P1 thin slice, before change-bindings)
 
-Observed gap: curated Vue globs miss nested views and typical
-`src/components/**` trees, so related anchors and structural checks under-serve
+Observed gap: curated Vue globs missed nested views and typical
+`src/components/**` trees, so related anchors and structural checks under-served
 frontend monorepos.
 
 **Design:** [docs/vue-anchor-coverage.md](docs/vue-anchor-coverage.md)
 
-- Expand curation: `src/views/**/*.vue`, `src/components/**/*.vue` (PascalCase)
+**Shipped thin slice:**
+
+- Curation: `src/views/**/*.vue`, `src/components/**/*.vue` (+ system/global), PascalCase anchors
 - Cap-aware; IndexPolicy still gates
-- Prefer import edges among views and shared S4\* components when structural graph is on
+- `structural_graph`: `<script setup>` import edges with resolved same-repo paths
+- Proof bar: `EmailAuditView` → `S4DataGrid` / `S4Dialog` / `S4FiltersPanel`
+
+Explicitly out: template parser, tag-without-import inference, semantic matching,
+aggressive cross-repo heuristics.
 
 Do this **before** change-bindings so §-level mapping has credible anchors.
 

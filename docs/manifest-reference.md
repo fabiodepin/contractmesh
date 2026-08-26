@@ -126,10 +126,12 @@ the global cap when only one or two repositories are outliers. Use `repo=N` list
 entries (compatible with the built-in YAML subset) or a mapping if your loader
 supports nested maps.
 
-Curated Vue SFCs (`vue_component`) are indexed from `src/views/*.vue` (**top-level
-only**), `src/system/components/**/*.vue`, and `src/global/components/**/*.vue`
-(PascalCase filenames only). Nested `src/views/**` and typical `src/components/**`
-are **not** curated yet — see [vue-anchor-coverage.md](vue-anchor-coverage.md).
+Curated Vue SFCs (`vue_component`) are indexed from `src/views/**/*.vue`,
+`src/components/**/*.vue`, `src/system/components/**/*.vue`, and
+`src/global/components/**/*.vue` (PascalCase filenames only). When
+`structural_graph` is on, `<script setup>` imports among those trees become
+`imports` edges with a resolved same-repo path in `detail`. See
+[vue-anchor-coverage.md](vue-anchor-coverage.md).
 
 Java code anchors also include curated persistence layers (`/repository/`,
 `/jooq/`, `/mapper/`, `/specification/`) in addition to controllers/services.

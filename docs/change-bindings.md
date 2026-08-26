@@ -17,9 +17,9 @@ per consumer.
 
 > From “maybe related” to “this change touches this confirmed rule.”
 
-Nothing here is shipped yet. Priority is **after** Vue/frontend anchor coverage
-improves ([vue-anchor-coverage.md](vue-anchor-coverage.md)) and after real
-`completion_check` use. Prefer explicit and structural bindings first — no
+Nothing here is shipped yet. Priority is **after** the Vue/frontend anchor thin
+slice ([vue-anchor-coverage.md](vue-anchor-coverage.md) — **available**) and after
+real `completion_check` use. Prefer explicit and structural bindings first — no
 embeddings. Without credible Vue anchors, §-level mapping amplifies noise.
 
 ## Why this is next (after obligations)

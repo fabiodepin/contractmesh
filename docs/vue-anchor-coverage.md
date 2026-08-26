@@ -5,27 +5,40 @@ quality when Vue views and shared components are under-indexed.
 
 > Change bindings on top of a weak Vue graph amplify noise. Fix collectors first.
 
-## Current curated Vue globs (today)
+## Curated Vue globs (shipped thin slice)
 
 From `build_code_anchors.collect_vue_sources`:
 
 | Pattern | Notes |
 | --- | --- |
-| `**/src/views/*.vue` | **Top-level only** — nested `views/report/SalesView.vue` is missed |
+| `**/src/views/**/*.vue` | Nested views included (e.g. `views/email/EmailAuditView.vue`) |
+| `**/src/components/**/*.vue` | Shared UI (e.g. `S4DataGrid`) |
 | `**/src/system/components/**/*.vue` | Covered |
 | `**/src/global/components/**/*.vue` | Covered |
-| `**/src/components/**/*.vue` | **Not curated today** |
 
-PascalCase filenames only (`S4DataGrid.vue` yes; `index.vue` no).
+PascalCase filenames only for **anchors** (`S4DataGrid.vue` yes; `index.vue` no).
+IndexPolicy and `code_anchor_cap_per_repo` / per-repo overrides still gate.
 
-That matches many Fortigate-style layouts poorly when the app uses:
+## Structural import edges
+
+When `index.structural_graph: true`, curated Vue SFCs contribute `imports` edges
+from `<script setup>` only:
+
+- Relative imports (`./`, `../`)
+- Known aliases: `@/` → `src/`, `~/` → `src/`, `@components/` → `src/components/`
+- `detail` holds the **resolved workspace-relative path** (same repo only)
+- No template tag inference, no bare package imports, no cross-repo alias jumps
+
+Proof bar (see `scripts/lib/test_vue_structural_anchors.py`):
 
 ```text
-frontend/src/views/**
-frontend/src/components/**
+EmailAuditView.vue
+  → S4DataGrid     (frontend/src/components/S4DataGrid.vue)
+  → S4Dialog       (frontend/src/components/S4Dialog.vue)
+  → S4FiltersPanel (frontend/src/components/S4FiltersPanel.vue)
 ```
 
-and shared pieces such as `S4DataGrid`, `S4Dialog`, `S4FiltersPanel`.
+Sibling monorepo paths with the same component name must not win resolution.
 
 ## Why this ranks above change-bindings
 
@@ -44,33 +57,20 @@ symbol/structural quality stays weak.
 
 1. **Real obligations on S4** — prove `completion_check` for `frontend/src/views/**`
 2. **Zero-obligation transparency** — `verification: no_applicable_obligations` (**done**)
-3. **Vue collectors / anchors** — this doc (next engineering slice)
-4. **Change bindings** — only after Vue graph is credible
+3. **Vue collectors / anchors** — this doc (**thin slice shipped**)
+4. **Change bindings** — next, now that Vue graph is credible for the proof bar
 
-## Thin slice when implementing
+## Non-goals (explicitly out of this slice)
 
-1. Expand curated globs (manifest-documentable or code defaults):
-   - `**/src/views/**/*.vue`
-   - `**/src/components/**/*.vue` (or workspace-configured include)
-2. Keep PascalCase gate unless a workspace opt-in says otherwise
-3. Respect `code_anchor_cap_per_repo` / per-repo overrides (Vue trees can explode)
-4. Structural edges: view → shared S4\* components (import edges) when
-   `structural_graph` is on
-5. Tests with a small fixture (`views/report/XView.vue` + `components/S4DataGrid.vue`)
-6. `contractmesh index --explain` should report `indexed_as: vue_component` for
-   nested views
-
-IndexPolicy still gates reads. Expanding collectors does not bypass allowlist.
-
-## Non-goals (for this slice)
-
+- Full Vue template parser
+- Inferring components from tags without an import
+- Semantic / embedding “similar component” matching
+- Aggressive cross-repo heuristics
 - Indexing every `.vue` under `node_modules` or storybook
-- Semantic “similar component” matching
-- Replacing allowlist with “index all of frontend”
 
 ## Related docs
 
-- [Manifest reference](manifest-reference.md) — current Vue patterns
+- [Manifest reference](manifest-reference.md) — Vue patterns
 - [Change-to-contract bindings](change-bindings.md) — after Vue coverage
 - [Obligations model](obligations-model.md) — path obligations still work without anchors
 - [Roadmap](../ROADMAP.md)

@@ -1,5 +1,15 @@
 # ContractMesh Release Notes
 
+## Unreleased
+
+- **Vue thin slice (views/** + components/**)** — curated `vue_component` anchors
+  now include nested `src/views/**` and `src/components/**` (plus existing
+  system/global). With `structural_graph`, `<script setup>` imports resolve to
+  same-repo paths (`detail`) for aliases `@/`, `~/`, `@components/` and relative
+  imports. Proof bar: `EmailAuditView` → `S4DataGrid` / `S4Dialog` /
+  `S4FiltersPanel` without sibling-repo false positives. See
+  [docs/vue-anchor-coverage.md](docs/vue-anchor-coverage.md).
+
 ## v0.1.9
 
 - **Configurable code-anchor cap** — `index.code_anchor_cap_per_repo` (default

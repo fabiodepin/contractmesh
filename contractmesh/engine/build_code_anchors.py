@@ -58,7 +58,8 @@ ANCHOR_TYPE_PRIORITY = {
 VUE_COMPONENT_GLOBS = (
     "**/src/global/components/**/*.vue",
     "**/src/system/components/**/*.vue",
-    "**/src/views/*.vue",
+    "**/src/components/**/*.vue",
+    "**/src/views/**/*.vue",
 )
 
 JAVA_CLASS_RE = re.compile(
@@ -936,7 +937,7 @@ def index_vue_file(
 
 
 def collect_vue_sources(workspace: Path, repo_path: str) -> list[Path]:
-    """Curated Vue SFCs: top-level views + system/global components."""
+    """Curated Vue SFCs: views/**, components/**, and system/global components."""
     base = workspace / repo_path
     if not base.is_dir():
         return []
