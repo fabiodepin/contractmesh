@@ -1,0 +1,13 @@
+obligations:
+  - id: use-shared-shell
+    revision: 1
+    summary: New pages must use the shared AppShell component.
+    applies_when:
+      paths:
+        - src/pages/**
+    check:
+      type: reference
+      requires:
+        - src/components/AppShell.tsx
+    severity: warn
+    evidence_mode: structural

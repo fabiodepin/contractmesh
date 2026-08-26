@@ -1,0 +1,14 @@
+name: obligations-fixture
+mode: basic
+workspace_mapping_version: v3
+repos:
+  - path: .
+    name: app
+docs:
+  contracts:
+    - docs/contracts
+index:
+  mode: allowlist
+  include:
+    - src/**
+    - docs/**

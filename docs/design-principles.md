@@ -31,6 +31,7 @@ changelogs so agents can reason about history, not only location.
 
 ```text
 Contracts explain intent.
+Obligations define what must be verifiable before done (planned).
 Code anchors locate implementation.
 Crosslinks connect both.
 Evolution links show what changed and why.

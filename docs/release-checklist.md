@@ -27,6 +27,8 @@ Use this checklist before tagging a ContractMesh release.
 - Run individual checks when debugging failures:
   - `python3 -m unittest scripts.lib.test_fetch_hits`
   - `python3 -m unittest scripts.lib.test_preflight_change`
+  - `python3 -m unittest scripts.lib.test_obligations`
+  - `python3 -m unittest scripts.lib.test_mcp_completion_check`
   - `bash scripts/test-mcp-workspace-knowledge.sh`
   - `bash scripts/test-preflight-smoke.sh`
 - Run CLI smoke checks:

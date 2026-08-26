@@ -99,12 +99,17 @@ evidence. Spec Kit / Kiro / OpenSpec files are not yet first-class indexed
 artifacts.
 
 **Planned:** ingest change specs as `proposed`, `validate_change_spec` against
-confirmed knowledge, post-merge promotion suggestions — never auto-promote.
+confirmed knowledge, **`completion_check`** against contract obligations before
+an agent marks a change done, post-merge promotion suggestions — never
+auto-promote.
+
+> **Ground before. Verify before done.**
 
 ContractMesh does not replace Spec Kit’s constitution, planning, or tasking
 workflow. It is not a feature-spec manager.
 
-See [Spec-driven development and ContractMesh](docs/spec-driven.md).
+See [Spec-driven development and ContractMesh](docs/spec-driven.md) and
+[Contract obligations model](docs/obligations-model.md).
 
 ---
 
@@ -455,6 +460,7 @@ Core tools include:
 | `related_tests` | Find tests associated with retrieved knowledge or affected areas |
 | `index_status` | Inspect index availability and workspace health |
 | `preflight_change` | Review contracts, gaps, tests, and risk before editing a symbol |
+| `completion_check` | Verify changed paths against contract obligations before marking done |
 | `pr_impact` | Map a branch or pull-request diff to affected knowledge and tests |
 | `documentation_impact` | Identify evidence-based documentation review targets |
 

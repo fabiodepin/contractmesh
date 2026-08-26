@@ -20,7 +20,8 @@ See also: [ROADMAP.md](../ROADMAP.md), [RELEASE_NOTES.md](../RELEASE_NOTES.md),
 3. Stronger preflight / decision cards
 4. Actionable drift (low noise)
 5. Thin Spec-driven grounding (`proposed` ingest + `validate_change_spec`)
-6. Only then: promotion suggestions, richer evolution, demand-driven adapters
+6. Contract obligations + `completion_check` (verify before done)
+7. Only then: promotion suggestions, richer evolution, demand-driven adapters
 
 **Strategic differentiator:** typed trust, provenance, source-neutral retrieval.  
 **Strongest proof in the wild:** drift vs implementation + proposed change vs confirmed knowledge.
@@ -90,7 +91,31 @@ Do not promise an official Spec Kit extension or compete on authoring `spec.md` 
 
 ---
 
-## 5. Evolution and engineering memory (after grounding)
+## 5. Contract obligations and completion verification (P1)
+
+Close the agent loop: ground before edit, verify before done.
+
+See [docs/obligations-model.md](../docs/obligations-model.md).
+
+**Invariants:** block only when structural; unresolved ≠ passed; derived
+`agent_policy` only; reproducible evidence.
+
+- [ ] Obligation schema + `FE-UI-SHELL-001.use-shared-shell` fixture (`revision: 1`)
+- [x] Pure engine: `resolve_applicable_obligations` + `evaluate_obligation` (separate)
+- [x] Deterministic tests: same `paths_changed` → same obligations, status, evidence
+- [x] IndexPolicy boundary (`load_workspace_state`, `validate_paths_allowed`)
+- [x] `completion_check` MCP — `paths_changed[]`; engine parity tests
+- [x] Agent rule (soft) — explicit `completion_check` before done; surface `requires_ack`
+- [ ] Hard agent block on `can_mark_done: false` (after soft enforcement validated)
+- [ ] Broader structural checks (`test_exists`, `symbol_touched`, …) after v0
+- [ ] Obligation coverage metrics (future)
+- [ ] PR/CI sinks (after MCP path is proven)
+
+**Non-goals:** generic policy engine, prompt-only checklist, subjective `block`, semantic auto-PASS in v1.
+
+---
+
+## 6. Evolution and engineering memory (after grounding)
 
 - [x] Optional evolution graph and git mining
 - [x] `evolution_trace` MCP — git links remain `inferred`

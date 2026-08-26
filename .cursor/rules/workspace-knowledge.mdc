@@ -25,6 +25,7 @@ For cross-repo, integration, architecture, contract or known-gap questions:
 - Symbol: `fetch_hits("ExampleService", kind=["code_anchor"], include_main_chunk=false)`
 - PR review: `pr_impact(base="main", head="HEAD")`
 - Before editing code: `preflight_change(symbol="ExampleService.greet")`
+- Before marking done: `completion_check(paths_changed=["src/pages/UserPage.tsx"])`
 
 ## Preflight (before patching)
 
@@ -32,6 +33,22 @@ For cross-repo, integration, architecture, contract or known-gap questions:
 2. Read `card.text` first (Risk, Why, Review, Run). Use `details` only when you need full evidence.
 3. If `agent_policy.requires_confirmation` is true (typically `risk: HIGH`), **stop and ask the user to confirm** they reviewed the listed contracts/gaps/tests. Do not patch until confirmed.
 4. Risk thresholds come from `contractmesh.yml` → `preflight:`.
+
+## Completion check (before declaring done)
+
+**Soft enforcement (v1):** the agent must call `completion_check` explicitly. The MCP
+server does not infer session end or auto-run this tool.
+
+Before declaring a code change complete, call `completion_check` with **all**
+changed paths (`paths_changed[]`). If `requires_ack` is true, surface the
+unresolved/failed obligations and their evidence explicitly before completion.
+Never treat `unresolved` as `passed`. Do not rationalize failed obligations away.
+
+Do **not** block or refuse the final response solely on `requires_ack` in this
+phase — acknowledge obligations visibly first. Hard enforcement may follow after
+agent behavior is validated in the wild.
+
+Example: `completion_check(paths_changed=["src/pages/UserPage.tsx"])`
 
 ## Sources consulted
 

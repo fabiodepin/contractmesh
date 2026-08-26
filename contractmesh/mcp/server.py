@@ -15,6 +15,7 @@ from contractmesh.engine.git_workspace_tools import (
     suggest_tests_for_diff as compute_suggest_tests_for_diff,
 )
 from contractmesh.engine.preflight_change import preflight_change as compute_preflight_change
+from contractmesh.engine.obligations.completion_service import compute_completion_check
 from contractmesh.engine.workspace_search import (
     DEFAULT_MAX_CHARS,
     FETCH_HITS_DEFAULT_LIMIT,
@@ -597,6 +598,23 @@ def documentation_impact(
     )
     if message:
         return json.dumps({"error": "git_error", "message": message, **result}, ensure_ascii=False)
+    return json.dumps(result, ensure_ascii=False, indent=2)
+
+
+@mcp.tool()
+def completion_check(paths_changed: list[str] | None = None) -> str:
+    """Verify an implemented change against contract obligations before marking done.
+
+    Input: ``paths_changed`` — workspace-relative paths touched by the change.
+    Returns ``CompletionResult`` JSON on success, or ``{"error": {...}}`` with no
+    traceback. Does not accept agent checklist input; ``agent_policy`` is derived.
+
+    Example: completion_check(paths_changed=["src/pages/UserPage.tsx"])
+
+    The server never infers session end or auto-runs this tool.
+    """
+    paths = paths_changed if paths_changed is not None else []
+    result = compute_completion_check(_workspace(), paths)
     return json.dumps(result, ensure_ascii=False, indent=2)
 
 

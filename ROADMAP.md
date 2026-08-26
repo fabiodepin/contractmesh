@@ -25,7 +25,8 @@ Force the loop that proves the thesis before expanding surface area:
 3. Stronger preflight / decision cards (conflict with confirmed knowledge)
 4. Actionable drift (low noise)
 5. Thin Spec-driven grounding: proposed ingest + validate_change_spec
-6. Only then: promotion suggestions, richer evolution, demand-driven adapters
+6. Contract obligations + completion_check (verify before done)
+7. Only then: promotion suggestions, richer evolution, demand-driven adapters
 ```
 
 **Strategic differentiator:** typed trust, provenance, and source-neutral retrieval
@@ -139,7 +140,50 @@ one exists. Competing on authorship of `spec.md` / plan / tasks is out of scope.
 
 See [docs/spec-driven.md](docs/spec-driven.md).
 
-## 5. Evolution and engineering memory — improving (after grounding)
+## 5. Contract obligations and completion verification — planned (P1)
+
+Close the agent governance loop: today ContractMesh grounds **before** edits
+(`preflight_change`); the next step verifies **before** an agent declares a
+change complete.
+
+> **Ground before. Verify before done.**
+
+**Concepts (see [docs/obligations-model.md](docs/obligations-model.md)):**
+
+- **Contract** — durable knowledge (unchanged role)
+- **Obligation** — verifiable rule derived from a contract (`{contract_id}.{slug}`)
+- **Evidence** — structural proof of `passed`, `failed`, or `unresolved`
+
+**Agent lifecycle trilogy:**
+
+```text
+preflight_change → implement → completion_check → drift / documentation impact
+```
+
+`completion_check` compares the **change** to applicable obligations.
+`list_drift` compares **repository state** to confirmed knowledge. Do not merge
+them.
+
+**Planned (thin slice — v0):**
+
+- Four invariants: block only when structural; unresolved ≠ passed; derived
+  `agent_policy` only; reproducible evidence
+- Engine: `resolve_applicable_obligations` + `evaluate_obligation` (separate steps)
+- Fixture: `FE-UI-SHELL-001.use-shared-shell` (`reference` check, `severity: warn`)
+- **`completion_check` MCP** — `paths_changed[]` input; thin wrapper over engine
+- Deterministic engine tests + MCP/engine parity tests
+
+**After v0:**
+
+- Additional structural check types; `severity: block` where invariant 1 holds
+- Diff-to-paths adapter (feeds same engine)
+- Agent rule integration; PR/CI sinks
+- Obligation coverage metrics in `status` / `index_status`
+
+**Non-goals:** generic policy engine, prompt-only checklist, subjective
+`block` rules, LLM-judged compliance.
+
+## 6. Evolution and engineering memory — improving (after grounding)
 
 Useful memory layer; does not close the thesis alone. Enrich after provenance,
 preflight, drift noise control, and the Spec-driven thin slice are credible.

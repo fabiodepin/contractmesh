@@ -198,6 +198,10 @@ ContractMesh grounding
 tasks / implement / converge
         │
         ▼
+ContractMesh completion_check (available)
+  verify change vs contract obligations before "done"
+        │
+        ▼
 ContractMesh impact / drift review
         │
         ▼
@@ -209,6 +213,7 @@ Useful mental model:
 
 - **spec workspace** — what is being proposed (`proposed` when indexed);
 - **confirmed knowledge** — what has already been accepted;
+- **obligations** — what must be verifiable before the agent marks the change done;
 - **evidence layer** — what the repository indicates;
 - **promotion** — human action that makes durable knowledge authoritative.
 
@@ -216,5 +221,6 @@ Useful mental model:
 
 - [Trust model](trust-model.md)
 - [Contracts-first design](contracts-first.md)
+- [Contract obligations model](obligations-model.md)
 - [Design principles](design-principles.md)
 - [Roadmap](../ROADMAP.md)
