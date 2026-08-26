@@ -79,7 +79,9 @@ drift_check / documentation_impact
 | `list_drift` / drift index | Repository state vs confirmed contracts | Ongoing / post-change review |
 
 Do not merge these concerns. Drift is “system vs knowledge.” Completion is
-“change vs verifiable obligations.”
+“change vs verifiable obligations.” Documentation impact should eventually
+consume the same [change bindings](change-bindings.md) as preflight and
+obligations — not a parallel soft matcher.
 
 ## Obligation identity and versioning
 

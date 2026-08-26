@@ -25,9 +25,22 @@ Force the loop that proves the thesis before expanding surface area:
 3. Stronger preflight / decision cards (conflict with confirmed knowledge)
 4. Actionable drift (low noise)
 5. Thin Spec-driven grounding: proposed ingest + validate_change_spec
-6. Contract obligations + completion_check (verify before done)
-7. Only then: promotion suggestions, richer evolution, demand-driven adapters
+6. Contract obligations + completion_check (verify before done) — use in the wild
+7. Change-to-contract bindings (sharpen documentation_impact / preflight)
+8. Only then: promotion suggestions, richer evolution, demand-driven adapters
 ```
+
+**Near-term priority after obligations:** use `completion_check` in real sessions,
+then reduce docs-impact noise via explicit path/symbol bindings — see
+[docs/change-bindings.md](docs/change-bindings.md). Keep `reanchor_check` parked.
+
+**Agent UX backlog (ordered):** see
+[docs/agent-ux-candidates.md](docs/agent-ux-candidates.md) —
+
+1. Preflight by `paths` / `contract_id` (low risk; may be a small fix)
+2. Canonical examples (good/anti pairs; human-confirmed)
+3. Operational gaps with lifecycle + provenance
+4. Short PR comment loop — **after** change bindings only
 
 **Strategic differentiator:** typed trust, provenance, and source-neutral retrieval
 across heterogeneous engineering knowledge.
@@ -93,6 +106,9 @@ human is willing to promote:
   with confirmed contracts, accepted ADRs, known risks, and ownership before an
   agent writes code (today’s grounding surface; does not wait on Spec-driven
   ingest).
+- **Planned (small UX):** accept `paths_changed` and/or `contract_ids` on
+  `preflight_change` alongside `symbol` — see
+  [docs/agent-ux-candidates.md](docs/agent-ux-candidates.md).
 
 Deep call graphs, universal Tree-sitter parsing, and broad semantic analysis
 remain outside the core product scope.
@@ -182,6 +198,26 @@ them.
 
 **Non-goals:** generic policy engine, prompt-only checklist, subjective
 `block` rules, LLM-judged compliance.
+
+## 5b. Change-to-contract bindings — planned (P1, next after wild use)
+
+Sharpen diff → confirmed knowledge so agents get:
+
+> `SalesView.vue` changed → **required review** `REPORT-BEHAVIOR-001` §4 / §11
+
+instead of noisy “unresolved anchors / maybe related docs.”
+
+**Design:** [docs/change-bindings.md](docs/change-bindings.md)
+
+- Central `resolve_change_bindings(paths_changed, symbols_changed)`
+- Priority: explicit path → symbol → structural → semantic (advisory only)
+- Actions: `required_review` | `recommended_review` | `possible_impact`
+- One binding graph for `preflight_change`, `documentation_impact`,
+  `completion_check` — not a second motor
+
+**Thin slice when implementing:** path + symbol bindings only; no embeddings.
+`required_review` only from deterministic evidence. Unresolved anchors alone
+must not elevate to required review.
 
 ## 6. Evolution and engineering memory — improving (after grounding)
 

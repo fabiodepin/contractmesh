@@ -16,6 +16,8 @@ Use this index to find the right ContractMesh documentation for your task.
 - [Design principles](design-principles.md) — product boundaries and engineering principles.
 - [Contracts-first design](contracts-first.md) — why explicit contracts lead retrieval.
 - [Contract obligations model](obligations-model.md) — verify-before-done governance.
+- [Change-to-contract bindings](change-bindings.md) — sharp diff → § review (planned; priority over re-anchor).
+- [Agent UX candidates](agent-ux-candidates.md) — preflight paths, examples, operational gaps, PR loop.
 - [Re-anchor check](reanchor-check.md) — context freshness during long/wide work (parked).
 - [Spec-driven development](spec-driven.md) — ContractMesh alongside Spec Kit and SDD workflows.
 - [Trust model](trust-model.md) — source types, trust levels, and precedence.

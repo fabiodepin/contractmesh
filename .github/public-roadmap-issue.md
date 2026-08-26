@@ -20,8 +20,17 @@ See also: [ROADMAP.md](../ROADMAP.md), [RELEASE_NOTES.md](../RELEASE_NOTES.md),
 3. Stronger preflight / decision cards
 4. Actionable drift (low noise)
 5. Thin Spec-driven grounding (`proposed` ingest + `validate_change_spec`)
-6. Contract obligations + `completion_check` (verify before done)
-7. Only then: promotion suggestions, richer evolution, demand-driven adapters
+6. Contract obligations + `completion_check` (verify before done) — use in the wild
+7. Change-to-contract bindings (sharpen `documentation_impact` / preflight)
+8. Only then: promotion suggestions, richer evolution, demand-driven adapters
+
+**After obligations:** use `completion_check` in real sessions; then reduce docs
+noise via explicit path/symbol bindings
+([docs/change-bindings.md](../docs/change-bindings.md)). Keep `reanchor_check` parked.
+
+**Agent UX backlog:** [docs/agent-ux-candidates.md](../docs/agent-ux-candidates.md)
+— (1) preflight paths/contract_id, (2) canonical examples, (3) operational gaps,
+(4) short PR loop after change bindings.
 
 **Strategic differentiator:** typed trust, provenance, source-neutral retrieval.  
 **Strongest proof in the wild:** drift vs implementation + proposed change vs confirmed knowledge.
@@ -54,6 +63,7 @@ See also: [ROADMAP.md](../ROADMAP.md), [RELEASE_NOTES.md](../RELEASE_NOTES.md),
 - [x] Baseline `preflight_change` against existing knowledge
 - [ ] Complete typed provenance coverage across MCP responses
 - [ ] Broader preflight / decision-card evidence (conflicts with confirmed contracts, ADRs, known risks, ownership)
+- [ ] Preflight by `paths_changed` / `contract_ids` (not symbol-only) — see [agent-ux-candidates.md](../docs/agent-ux-candidates.md)
 
 **Non-goals:** a full call graph, universal Tree-sitter parsing, and broad
 multi-language semantic analysis in the core.
@@ -112,6 +122,21 @@ See [docs/obligations-model.md](../docs/obligations-model.md).
 - [ ] PR/CI sinks (after MCP path is proven)
 
 **Non-goals:** generic policy engine, prompt-only checklist, subjective `block`, semantic auto-PASS in v1.
+
+---
+
+## 5b. Change-to-contract bindings (P1 — next after wild use of completion_check)
+
+Reduce `documentation_impact` noise: explicit path/symbol scope → high-confidence
+section review (`required_review`), not “unresolved anchors maybe related.”
+
+See [docs/change-bindings.md](../docs/change-bindings.md).
+
+- [ ] Contract/sidecar `scope` + section `applies_to` schema
+- [ ] `resolve_change_bindings` (path + symbol first; IndexPolicy-scoped)
+- [ ] Wire `documentation_impact` / preflight to binding-driven `required_review`
+- [ ] Shared use with obligations `applies_when` (same path rules)
+- [ ] Structural bindings; semantic only as `possible_impact`
 
 ---
 
