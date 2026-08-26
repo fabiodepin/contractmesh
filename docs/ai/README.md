@@ -78,7 +78,7 @@ Generated artifacts:
 | `index_status` | Call first. Checks age, missing chunks and rebuild recommendation. |
 | `fetch_hits` | Main retrieval call. Returns metadata, text and related anchors. |
 | `impact_analysis` | Builds a Change Impact Graph with contracts, ADRs, owners, anchors, tests and gaps. |
-| `preflight_change` | Compact preflight card (`card.text`) + `details` JSON; soft block via `agent_policy` on HIGH risk. |
+| `preflight_change` | Compact preflight card (`card.text`) + `details` JSON; soft block via `agent_policy` on HIGH risk. Accepts `symbol`/`symbols`, `paths`, or `contract_ids`. |
 | `related_tests` | Finds tests related to a behavior query or code symbol. |
 | `orient_workspace` | Summarizes services, routes, layers and top contracts from indexed evidence. |
 | `list_drift` | Lists optional drift findings when `index.drift` is enabled. |

@@ -102,13 +102,14 @@ human is willing to promote:
 - **Available:** `preflight_change` and related retrieval against existing
   knowledge.
 - **Improving:** typed provenance across every MCP response.
+- **Available:** `preflight_change` accepts `symbol` / `symbols`, `paths`, and
+  `contract_ids` (at least one required; IndexPolicy on paths; explicit
+  `contract_ids` are strong caller intent). See
+  [docs/agent-ux-candidates.md](docs/agent-ux-candidates.md).
 - **Improving:** broader preflight and decision-card evidence — surface conflicts
   with confirmed contracts, accepted ADRs, known risks, and ownership before an
   agent writes code (today’s grounding surface; does not wait on Spec-driven
   ingest).
-- **Planned (small UX):** accept `paths_changed` and/or `contract_ids` on
-  `preflight_change` alongside `symbol` — see
-  [docs/agent-ux-candidates.md](docs/agent-ux-candidates.md).
 
 Deep call graphs, universal Tree-sitter parsing, and broad semantic analysis
 remain outside the core product scope.

@@ -298,14 +298,24 @@ def impact_analysis(
 
 @mcp.tool()
 def preflight_change(
-    symbol: str,
+    symbol: str = "",
+    symbols: list[str] | None = None,
+    paths: list[str] | None = None,
+    contract_ids: list[str] | None = None,
     repo: str | list[str] | None = None,
     limit: int = 8,
     rebuild_if_missing: bool = False,
 ) -> str:
-    """Preflight before editing a symbol — compact card + details JSON.
+    """Preflight before editing — compact card + details JSON.
 
-    Example: preflight_change(symbol="EmailAccountService.create")
+    Provide at least one of: symbol, symbols, paths, contract_ids.
+    Examples:
+      preflight_change(symbol="EmailAccountService.create")
+      preflight_change(paths=["src/views/EmailAuditView.vue"])
+      preflight_change(contract_ids=["FE-UI-SHELL-001"])
+
+    contract_ids are strong caller intent (returned without proving relevance).
+    paths are IndexPolicy-scoped targets (files may not be changed yet).
 
     Returns:
     - card.text — scannable summary (Risk, Why, Review, Run)
@@ -324,7 +334,10 @@ def preflight_change(
         _workspace(),
         manifest,
         local_by_id,
-        symbol=symbol,
+        symbol=symbol or None,
+        symbols=symbols,
+        paths=paths,
+        contract_ids=contract_ids,
         repo=repo,
         limit=limit,
     )

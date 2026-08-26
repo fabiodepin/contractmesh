@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Preflight check before editing a symbol — contracts, gaps, tests, drift, risk."""
+"""Preflight check before editing — contracts, gaps, tests, drift, risk.
+
+Targets (at least one required):
+  - symbols — code symbols (legacy ``symbol`` still accepted)
+  - paths — workspace-relative paths (IndexPolicy-scoped; not yet changed)
+  - contract_ids — explicit contract external IDs (strong caller intent)
+"""
 
 from __future__ import annotations
 
@@ -14,9 +20,11 @@ from .documentation_impact import (
     documentation_impact_card_lines,
     format_documentation_impact,
 )
+from .index_policy import load_index_policy
 from .workspace_manifest import load_workspace_manifest
 from .workspace_search import (
     _dedupe_doc_refs,
+    _doc_ref,
     _source_refs,
     impact_analysis,
     list_drift,
@@ -47,6 +55,10 @@ TITLE_PHRASES: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 
+def _normalize_path(path: str) -> str:
+    return path.replace("\\", "/").lstrip("./")
+
+
 def _symbol_search_query(class_symbol: str, contracts: list[dict[str, Any]]) -> str:
     parts = [p.lower() for p in CAMEL_SPLIT_RE.split(class_symbol) if p]
     extra: list[str] = []
@@ -68,6 +80,20 @@ def parse_symbol_target(symbol: str) -> tuple[str, str | None]:
 
 def _preflight_config(workspace: Path) -> dict[str, Any]:
     return load_workspace_manifest(workspace).get("preflight") or {}
+
+
+def _as_str_list(value: str | list[str] | None) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        return [text] if text else []
+    out: list[str] = []
+    for item in value:
+        text = str(item).strip()
+        if text and text not in out:
+            out.append(text)
+    return out
 
 
 def _contract_labels(contracts: list[dict[str, Any]]) -> list[str]:
@@ -201,6 +227,23 @@ def _drift_for_symbol(manifest: dict, class_symbol: str) -> list[dict[str, Any]]
     return matched
 
 
+def _drift_for_contracts(manifest: dict, contracts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    findings = list_drift(manifest).get("findings") or []
+    ids = {
+        str(c.get("external_id") or "")
+        for c in contracts
+        if c.get("external_id")
+    }
+    paths = {str(c.get("path") or "") for c in contracts if c.get("path")}
+    matched: list[dict[str, Any]] = []
+    for item in findings:
+        cid = str(item.get("contract_id") or item.get("external_id") or "")
+        path = str(item.get("path") or "")
+        if (cid and cid in ids) or (path and path in paths):
+            matched.append(item)
+    return matched
+
+
 def _assess_risk(
     *,
     contracts: list[dict[str, Any]],
@@ -212,28 +255,28 @@ def _assess_risk(
     config: dict[str, Any],
 ) -> str:
     score = 0
-    if contracts:
-        score += int(config.get("contract_weight", 2))
-    if len(contracts) >= 2:
-        score += int(config.get("multi_contract_weight", 1))
     if gap_ids:
         score += int(config.get("gap_weight", 3))
     if not tests:
         score += int(config.get("no_tests_weight", 2))
-    elif len(tests) < 2:
-        score += int(config.get("low_tests_weight", 1))
     if drift:
         score += int(config.get("drift_weight", 2))
+    if contracts:
+        score += int(config.get("contract_weight", 2))
+    if len(contracts) > 1:
+        score += int(config.get("multi_contract_weight", 1))
     if adrs:
         score += int(config.get("adr_weight", 1))
     if method:
         score += int(config.get("method_weight", 1))
+    if tests and len(tests) < 2:
+        score += int(config.get("low_tests_weight", 1))
 
-    high_min = int(config.get("high_min_score", 6))
-    medium_min = int(config.get("medium_min_score", 3))
-    if score >= high_min:
+    high = int(config.get("high_min_score", 6))
+    medium = int(config.get("medium_min_score", 3))
+    if score >= high:
         return "HIGH"
-    if score >= medium_min:
+    if score >= medium:
         return "MEDIUM"
     return "LOW"
 
@@ -248,31 +291,28 @@ def _recommendation(
     drift: list[dict[str, Any]],
     risk: str,
 ) -> str:
-    parts: list[str] = []
-    if contracts:
-        primary = _contract_labels(contracts)[0]
-        parts.append(f"Review {primary} before editing {class_symbol}.")
+    bits: list[str] = []
+    target = f"{class_symbol}.{method}" if method else class_symbol
+    if not contracts:
+        bits.append(f"No indexed contract found for {target}; confirm ownership before editing.")
     else:
-        parts.append(f"No indexed contract found for {class_symbol}; confirm ownership before editing.")
-
-    if method:
-        parts.append(f"Method `{method}` may affect behavior covered by linked contracts and tests.")
-
+        labels = ", ".join(_contract_labels(contracts)[:3])
+        bits.append(f"Review {labels} before changing {target}.")
     if gap_ids:
-        parts.append(f"Known gaps apply ({', '.join(gap_ids[:3])}); changes may not be fully enforced yet.")
-
+        bits.append(f"Known gaps in scope: {', '.join(gap_ids[:4])}.")
     if not tests:
-        parts.append("No indexed tests matched — add or run integration tests before merging.")
-
+        bits.append("No indexed tests matched — add or run integration tests before merging.")
+    elif len(tests) == 1:
+        bits.append(f"At least run {_test_label(tests[0])} before merging.")
     if drift:
-        parts.append("Drift detected between docs and implementation; reconcile contracts first.")
-
+        bits.append("Drift findings exist — reconcile contracts and implementation.")
     if risk == "HIGH":
-        parts.append("Treat this as a high-impact change: read contracts, gaps and tests before patching.")
-    elif risk == "LOW" and not gap_ids and not drift:
-        parts.append("Lower indexed risk, but still verify behavior against contracts.")
-
-    return " ".join(parts)
+        bits.append("HIGH risk: do not patch until contracts/gaps/tests are reviewed.")
+    elif risk == "MEDIUM":
+        bits.append("MEDIUM risk: skim linked contracts and run related tests.")
+    else:
+        bits.append("Lower indexed risk, but still verify behavior against contracts.")
+    return " ".join(bits)
 
 
 def _agent_policy(
@@ -284,15 +324,15 @@ def _agent_policy(
 ) -> dict[str, Any]:
     enabled = bool(config.get("soft_block_enabled", True))
     require_for = [str(v).upper() for v in (config.get("soft_block_require") or ["HIGH"])]
-    requires_confirmation = enabled and risk in require_for
+    requires = enabled and risk.upper() in require_for
     policy: dict[str, Any] = {
-        "requires_confirmation": requires_confirmation,
-        "do_not_patch_until_confirmed": requires_confirmation,
+        "requires_confirmation": requires,
+        "do_not_patch_until_confirmed": requires,
     }
-    if requires_confirmation:
-        review_hint = ", ".join(review[:3]) if review else "linked contracts and tests"
+    if requires:
+        topics = ", ".join(review) if review else "linked contracts and tests"
         policy["confirmation_prompt"] = (
-            f"Risk is {risk} for {symbol}. Confirm you reviewed {review_hint} before editing."
+            f"Confirm you reviewed {topics} before editing {symbol}."
         )
     return policy
 
@@ -306,8 +346,10 @@ def _build_card(
     drift_summary: str | list[str],
     docs_lines: list[str] | None = None,
 ) -> dict[str, Any]:
-    drift_line = drift_summary if isinstance(drift_summary, str) else "; ".join(drift_summary[:2]) or "none"
-    card = {
+    drift_line = (
+        ", ".join(drift_summary) if isinstance(drift_summary, list) else str(drift_summary)
+    )
+    card: dict[str, Any] = {
         "risk": risk,
         "why": why,
         "review": review,
@@ -334,8 +376,9 @@ def _documentation_impact_for_preflight(
     class_symbol: str,
     contracts: list[dict[str, Any]],
     drift_items: list[dict[str, Any]],
+    changed_paths: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Preflight has no git diff: only confirmed findings + gaps on linked contracts."""
+    """Preflight docs impact: optional paths + confirmed findings + gaps on linked contracts."""
     confirmed: list[dict[str, Any]] = []
     for item in drift_items:
         drift_type = str(item.get("drift_type") or "")
@@ -356,22 +399,16 @@ def _documentation_impact_for_preflight(
                 }
             )
 
-    # Seed possible impact via synthetic empty code change is wrong.
-    # Instead, attach known_gap_affected by temporarily marking linked contract
-    # paths as unchanged and injecting gap reasons through confirmed/gaps path:
     impact = compute_documentation_impact(
-        changed_paths=[],
+        changed_paths=list(changed_paths or []),
         manifest=manifest,
         confirmed_findings=confirmed,
     )
     if impact.get("state") != STATE_NONE:
         return impact
 
-    # Advisory: known gaps on linked contracts (no code-diff signal).
     buckets: list[dict[str, Any]] = []
     for contract in contracts:
-        gaps = []
-        # contracts from impact may already expose known_gap_ids
         gaps = list(contract.get("known_gap_ids") or [])
         if not gaps:
             for doc in manifest.get("documents", []):
@@ -407,6 +444,12 @@ def _documentation_impact_for_preflight(
     }
 
 
+def _contract_ref_from_doc(doc: dict[str, Any]) -> dict[str, Any]:
+    ref = _doc_ref(doc)
+    ref["kind"] = "contract"
+    return ref
+
+
 def _contracts_for_class_symbol(manifest: dict, class_symbol: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Resolve contracts and code anchors linked to a class symbol."""
     by_id = {d.get("id"): d for d in manifest.get("documents", []) if d.get("id")}
@@ -422,16 +465,7 @@ def _contracts_for_class_symbol(manifest: dict, class_symbol: str) -> tuple[list
         if doc_id in seen_contract:
             return
         seen_contract.add(doc_id)
-        contracts.append(
-            {
-                "doc_id": doc_id,
-                "external_id": doc.get("external_id"),
-                "path": doc.get("path", ""),
-                "title": doc.get("title", ""),
-                "kind": "contract",
-                "owner": doc.get("owner") or {},
-            }
-        )
+        contracts.append(_contract_ref_from_doc(doc))
 
     def absorb_anchor(doc: dict | None) -> None:
         if not doc or doc.get("kind") != "code_anchor":
@@ -468,51 +502,221 @@ def _contracts_for_class_symbol(manifest: dict, class_symbol: str) -> tuple[list
     return contracts, anchors
 
 
+def _contracts_for_external_ids(
+    manifest: dict,
+    contract_ids: list[str],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Resolve contracts by external_id. Explicit IDs are strong caller intent."""
+    by_ext: dict[str, dict[str, Any]] = {}
+    for doc in manifest.get("documents", []):
+        if doc.get("kind") != "contract":
+            continue
+        ext = doc.get("external_id")
+        if ext:
+            by_ext[str(ext)] = doc
+
+    contracts: list[dict[str, Any]] = []
+    missing: list[str] = []
+    seen: set[str] = set()
+    for cid in contract_ids:
+        doc = by_ext.get(cid)
+        if not doc:
+            missing.append(cid)
+            continue
+        doc_id = str(doc.get("id") or "")
+        if doc_id in seen:
+            continue
+        seen.add(doc_id)
+        contracts.append(_contract_ref_from_doc(doc))
+    return contracts, missing
+
+
+def _indexed_docs_for_paths(manifest: dict, paths: list[str]) -> list[dict[str, Any]]:
+    """Exact path match against indexed documents (no similarity heuristics)."""
+    wanted = {_normalize_path(p) for p in paths}
+    matched: list[dict[str, Any]] = []
+    for doc in manifest.get("documents", []):
+        path = _normalize_path(str(doc.get("path") or ""))
+        if path in wanted:
+            matched.append(doc)
+    return matched
+
+
+def _merge_contract_refs(
+    *groups: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    return _dedupe_doc_refs([item for group in groups for item in group])
+
+
+def _display_target(
+    *,
+    class_symbol: str | None,
+    method: str | None,
+    contract_ids: list[str],
+    paths: list[str],
+) -> str:
+    if class_symbol:
+        return f"{class_symbol}.{method}" if method else class_symbol
+    if contract_ids:
+        return contract_ids[0]
+    if paths:
+        return paths[0]
+    return "target"
+
+
+def _validate_paths_for_preflight(workspace: Path, paths: list[str]) -> str | None:
+    """Return error message if any path is invalid or outside IndexPolicy."""
+    if not paths:
+        return None
+    try:
+        from contractmesh.engine.obligations.errors import CompletionCheckError
+        from contractmesh.engine.obligations.paths import validate_paths_allowed
+
+        policy = load_index_policy(workspace)
+        validate_paths_allowed(paths, policy)
+    except CompletionCheckError as exc:
+        if exc.code == "path_not_allowed":
+            return f"path not allowed by IndexPolicy: {exc.path}"
+        return str(exc)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
 def preflight_change(
     workspace: Path,
     manifest: dict,
     local_by_id: dict[str, dict],
     *,
-    symbol: str,
+    symbol: str | None = None,
+    symbols: str | list[str] | None = None,
+    paths: str | list[str] | None = None,
+    contract_ids: str | list[str] | None = None,
     repo: str | list[str] | None = None,
     limit: int = 8,
 ) -> tuple[dict[str, Any], str | None]:
-    """Preflight card: are you sure you want to edit this symbol?"""
-    if not symbol or not symbol.strip():
-        return {}, "symbol is required"
+    """Preflight card before editing code, docs, or contracts.
 
-    class_symbol, method = parse_symbol_target(symbol.strip())
+    Provide at least one of ``symbol`` / ``symbols``, ``paths``, or ``contract_ids``.
+    ``contract_ids`` are strong caller intent (returned without proving relevance).
+    ``paths`` are IndexPolicy-scoped workspace-relative targets (may not be changed yet).
+    """
+    symbol_inputs = _as_str_list(symbols)
+    if symbol and str(symbol).strip():
+        primary = str(symbol).strip()
+        if primary not in symbol_inputs:
+            symbol_inputs.insert(0, primary)
+    path_inputs = [_normalize_path(p) for p in _as_str_list(paths)]
+    contract_id_inputs = _as_str_list(contract_ids)
+
+    if not symbol_inputs and not path_inputs and not contract_id_inputs:
+        return {}, "provide at least one of: symbol, symbols, paths, contract_ids"
+
+    path_err = _validate_paths_for_preflight(workspace, path_inputs)
+    if path_err:
+        return {}, path_err
+
+    explicit_contracts, missing_ids = _contracts_for_external_ids(manifest, contract_id_inputs)
+    if missing_ids:
+        return {}, f"unknown contract_id: {', '.join(missing_ids)}"
+
+    path_docs = _indexed_docs_for_paths(manifest, path_inputs)
+    path_contracts = [_contract_ref_from_doc(d) for d in path_docs if d.get("kind") == "contract"]
+    path_adrs = [_doc_ref(d) for d in path_docs if d.get("kind") == "adr"]
+    path_gap_docs = [_doc_ref(d) for d in path_docs if d.get("kind") == "known_gaps"]
+    path_anchors = [
+        {
+            "doc_id": d.get("id"),
+            "symbol": d.get("symbol"),
+            "path": d.get("path", ""),
+            "kind": "code_anchor",
+            "repo": d.get("repo", ""),
+        }
+        for d in path_docs
+        if d.get("kind") == "code_anchor"
+    ]
+    for anchor in path_anchors:
+        sym = str(anchor.get("symbol") or "").strip()
+        if sym and sym not in symbol_inputs:
+            symbol_inputs.append(sym)
+
+    class_symbol: str | None = None
+    method: str | None = None
+    if symbol_inputs:
+        class_symbol, method = parse_symbol_target(symbol_inputs[0])
+
     preflight_cfg = _preflight_config(workspace)
 
-    impact, err = impact_analysis(
-        workspace,
-        manifest,
-        local_by_id,
-        symbol=class_symbol,
-        repo=repo,
-        limit=limit,
+    impact: dict[str, Any] = {
+        "contracts": [],
+        "adrs": [],
+        "known_gaps": [],
+        "code_anchors": [],
+    }
+    if class_symbol:
+        impact, err = impact_analysis(
+            workspace,
+            manifest,
+            local_by_id,
+            symbol=class_symbol,
+            repo=repo,
+            limit=limit,
+        )
+        if err:
+            return {}, err
+
+    symbol_contracts: list[dict[str, Any]] = []
+    symbol_anchors: list[dict[str, Any]] = []
+    for raw_symbol in symbol_inputs:
+        cls, _ = parse_symbol_target(raw_symbol)
+        sc, sa = _contracts_for_class_symbol(manifest, cls)
+        symbol_contracts.extend(sc)
+        symbol_anchors.extend(sa)
+
+    contracts = _merge_contract_refs(
+        explicit_contracts,
+        path_contracts,
+        impact.get("contracts") or [],
+        symbol_contracts,
     )
-    if err:
-        return {}, err
 
-    symbol_contracts, symbol_anchors = _contracts_for_class_symbol(manifest, class_symbol)
+    tests_result: dict[str, Any] = {"related_tests": []}
+    if class_symbol:
+        tests_result, err = related_tests(
+            workspace,
+            manifest,
+            local_by_id,
+            symbol=class_symbol,
+            repo=repo,
+            limit=limit,
+        )
+        if err:
+            return {}, err
+    elif contracts:
+        anchor_symbol = None
+        for doc in manifest.get("documents", []):
+            ext = doc.get("external_id")
+            if not ext:
+                continue
+            if any(c.get("external_id") == ext for c in contracts):
+                related = list(doc.get("related_anchors") or [])
+                if related:
+                    anchor_symbol = str(related[0])
+                    break
+        if anchor_symbol:
+            tests_result, err = related_tests(
+                workspace,
+                manifest,
+                local_by_id,
+                symbol=anchor_symbol,
+                repo=repo,
+                limit=limit,
+            )
+            if err:
+                return {}, err
 
-    tests_result, err = related_tests(
-        workspace,
-        manifest,
-        local_by_id,
-        symbol=class_symbol,
-        repo=repo,
-        limit=limit,
-    )
-    if err:
-        return {}, err
-
-    contracts = impact.get("contracts") or []
-    if not contracts and symbol_contracts:
-        contracts = symbol_contracts
-    adrs = impact.get("adrs") or []
-    gap_docs = impact.get("known_gaps") or []
+    adrs = _dedupe_doc_refs((impact.get("adrs") or []) + path_adrs)
+    gap_docs = _dedupe_doc_refs((impact.get("known_gaps") or []) + path_gap_docs)
     if not gap_docs and contracts:
         for doc in manifest.get("documents", []):
             if doc.get("kind") != "contract":
@@ -529,8 +733,8 @@ def preflight_change(
                         }
                     )
     gap_ids = _gap_ids(gap_docs)
-    test_items = tests_result.get("related_tests") or []
-    if not test_items and contracts:
+    test_items = list(tests_result.get("related_tests") or [])
+    if not test_items and contracts and class_symbol:
         fallback_query = _symbol_search_query(class_symbol, contracts)
         fallback, err = related_tests(
             workspace,
@@ -543,8 +747,7 @@ def preflight_change(
         )
         if not err:
             test_items = fallback.get("related_tests") or []
-    if not test_items and contracts:
-        # Last resort: query-only, still ranked but may include neighbors.
+    if not test_items and contracts and class_symbol:
         fallback_query = _symbol_search_query(class_symbol, contracts)
         fallback, err = related_tests(
             workspace,
@@ -556,8 +759,33 @@ def preflight_change(
         )
         if not err:
             test_items = fallback.get("related_tests") or []
-    code_anchors = impact.get("code_anchors") or symbol_anchors
-    drift_items = _drift_for_symbol(manifest, class_symbol)
+
+    code_anchors = _dedupe_doc_refs(
+        (impact.get("code_anchors") or []) + symbol_anchors + path_anchors
+    )
+
+    drift_items: list[dict[str, Any]] = []
+    if class_symbol:
+        drift_items.extend(_drift_for_symbol(manifest, class_symbol))
+    drift_items.extend(_drift_for_contracts(manifest, contracts))
+    seen_drift_keys: set[str] = set()
+    deduped_drift: list[dict[str, Any]] = []
+    for item in drift_items:
+        key = str(item.get("summary") or item)
+        if key in seen_drift_keys:
+            continue
+        seen_drift_keys.add(key)
+        deduped_drift.append(item)
+    drift_items = deduped_drift
+
+    display = _display_target(
+        class_symbol=class_symbol,
+        method=method,
+        contract_ids=contract_id_inputs,
+        paths=path_inputs,
+    )
+    why_symbol = class_symbol or (contract_id_inputs[0] if contract_id_inputs else "target")
+
     risk = _assess_risk(
         contracts=contracts,
         gap_ids=gap_ids,
@@ -567,7 +795,7 @@ def preflight_change(
         method=method,
         config=preflight_cfg,
     )
-    why = _why_summary(contracts=contracts, adrs=adrs, gap_ids=gap_ids, class_symbol=class_symbol)
+    why = _why_summary(contracts=contracts, adrs=adrs, gap_ids=gap_ids, class_symbol=why_symbol)
     review = _review_labels(contracts, gap_ids)
     run = _test_labels(test_items)
     if drift_items:
@@ -581,7 +809,7 @@ def preflight_change(
     else:
         drift_summary = "none"
     recommendation = _recommendation(
-        class_symbol=class_symbol,
+        class_symbol=why_symbol,
         method=method,
         contracts=contracts,
         gap_ids=gap_ids,
@@ -591,15 +819,16 @@ def preflight_change(
     )
     agent_policy = _agent_policy(
         risk=risk,
-        symbol=symbol.strip(),
+        symbol=display,
         review=review,
         config=preflight_cfg,
     )
     doc_impact = _documentation_impact_for_preflight(
         manifest,
-        class_symbol=class_symbol,
+        class_symbol=why_symbol,
         contracts=contracts,
         drift_items=drift_items,
+        changed_paths=path_inputs,
     )
     if doc_impact.get("state") == STATE_CONFIRMED:
         agent_policy = dict(agent_policy)
@@ -608,7 +837,7 @@ def preflight_change(
             agent_policy["do_not_patch_until_confirmed"] = True
             agent_policy["confirmation_prompt"] = (
                 agent_policy.get("confirmation_prompt")
-                or f"Confirmed documentation impact for {symbol.strip()}. Review linked docs before editing."
+                or f"Confirmed documentation impact for {display}. Review linked docs before editing."
             )
             agent_policy["documentation_enforcement"] = doc_impact.get("enforcement")
 
@@ -627,7 +856,10 @@ def preflight_change(
     ]
 
     details = {
-        "symbol": symbol.strip(),
+        "symbol": symbol_inputs[0] if symbol_inputs else None,
+        "symbols": symbol_inputs,
+        "paths": path_inputs,
+        "contract_ids": contract_id_inputs,
         "class_symbol": class_symbol,
         "method": method,
         "contracts": contracts,
@@ -654,6 +886,7 @@ def preflight_change(
         "provenance": {
             "sources_consulted": _source_refs(_dedupe_doc_refs(all_refs)),
             "retrieval_strategy": "preflight: impact_analysis + related_tests + drift index + documentation_impact",
+            "explicit_contract_ids": contract_id_inputs,
         },
     }
     if doc_impact.get("state") != STATE_NONE:

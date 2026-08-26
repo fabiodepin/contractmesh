@@ -62,8 +62,8 @@ noise via explicit path/symbol bindings
 - [x] Adapter API schema and null adapter
 - [x] Baseline `preflight_change` against existing knowledge
 - [ ] Complete typed provenance coverage across MCP responses
+- [x] Preflight by `paths` / `contract_ids` (not symbol-only) — see [agent-ux-candidates.md](../docs/agent-ux-candidates.md)
 - [ ] Broader preflight / decision-card evidence (conflicts with confirmed contracts, ADRs, known risks, ownership)
-- [ ] Preflight by `paths_changed` / `contract_ids` (not symbol-only) — see [agent-ux-candidates.md](../docs/agent-ux-candidates.md)
 
 **Non-goals:** a full call graph, universal Tree-sitter parsing, and broad
 multi-language semantic analysis in the core.

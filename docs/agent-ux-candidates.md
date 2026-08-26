@@ -10,7 +10,7 @@ Four related ideas improve how agents and humans use ContractMesh. They are
 
 | Rank | Item | Why | Gate |
 | --- | --- | --- | --- |
-| 1 | **Preflight UX** (`paths` / `contract_id`) | Low risk; removes friction on a core tool already in use | May be a small fix soon; keep symbol as one input among peers |
+| 1 | **Preflight UX** (`paths` / `contract_id`) | Low risk; removes friction on a core tool already in use | **Available** (thin ergonomics fix) |
 | 2 | **Canonical examples** | Agents learn better from good/bad pairs than long prose | Document now; implement after sessions confirm need |
 | 3 | **Operational gaps** | Review/dev findings should survive into the next task | Document lifecycle; avoid infinite informal backlog |
 | 4 | **Short PR human loop** | High value, low noise | **Depends on change bindings** — otherwise noisy comments |
@@ -20,29 +20,26 @@ Related parked/planned work: [change-bindings.md](change-bindings.md),
 
 ---
 
-## 1. Preflight UX — paths and contract IDs (highest)
+## 1. Preflight UX — paths and contract IDs (available)
 
-Today `preflight_change` is centered on `symbol`, which fits Java/service edits
-but fights doc, contract, Vue view, and path-first workflows.
-
-Natural inputs the product already understands:
+`preflight_change` accepts natural targets (thin ergonomics fix — not a new product axis):
 
 ```text
-preflight_change(paths_changed=["docs/contracts/FE-UI-SHELL-001.md"])
+preflight_change(paths=["docs/contracts/FE-UI-SHELL-001.md"])
 preflight_change(contract_ids=["FE-UI-SHELL-001"])
 preflight_change(
-  paths_changed=["src/views/report/SalesView.vue"],
+  paths=["src/views/report/SalesView.vue"],
   symbols=["SalesReportView"]
 )
 ```
 
-This is not a new conceptual capability — it removes the premise that
-everything is a Java method. Symbol remains supported; it is no longer the only
-door.
+Rules:
 
-**When implementing:** thin slice — accept `paths_changed` and/or `contract_ids`
-alongside `symbol`; resolve to the same card shape. Prefer IndexPolicy-scoped
-paths. Align with future `resolve_change_bindings` when that lands.
+- At least one of `symbol` / `symbols`, `paths`, or `contract_ids` is required.
+- `paths` are IndexPolicy-scoped (files may not be changed yet — prefer `paths` over `paths_changed`).
+- `contract_ids` are **strong caller intent**: returned without proving relevance.
+- `symbol` / `symbols` keep prior behavior.
+- Combinations allowed; no new ranking/trust heuristics.
 
 ---
 

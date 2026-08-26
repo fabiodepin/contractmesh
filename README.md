@@ -459,7 +459,7 @@ Core tools include:
 | `impact_analysis` | Identify contracts, components, and knowledge related to a proposed change |
 | `related_tests` | Find tests associated with retrieved knowledge or affected areas |
 | `index_status` | Inspect index availability and workspace health |
-| `preflight_change` | Review contracts, gaps, tests, and risk before editing a symbol |
+| `preflight_change` | Review contracts, gaps, tests, and risk before editing (`symbol` / `paths` / `contract_ids`) |
 | `completion_check` | Verify changed paths against contract obligations before marking done |
 | `pr_impact` | Map a branch or pull-request diff to affected knowledge and tests |
 | `documentation_impact` | Identify evidence-based documentation review targets |

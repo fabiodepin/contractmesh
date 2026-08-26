@@ -25,14 +25,19 @@ For cross-repo, integration, architecture, contract or known-gap questions:
 - Symbol: `fetch_hits("ExampleService", kind=["code_anchor"], include_main_chunk=false)`
 - PR review: `pr_impact(base="main", head="HEAD")`
 - Before editing code: `preflight_change(symbol="ExampleService.greet")`
+- Before editing by path: `preflight_change(paths=["src/pages/UserPage.tsx"])`
+- Before editing a contract: `preflight_change(contract_ids=["FE-UI-SHELL-001"])`
 - Before marking done: `completion_check(paths_changed=["src/pages/UserPage.tsx"])`
 
 ## Preflight (before patching)
 
-1. Call `preflight_change(symbol="ClassName" or "ClassName.method")` before editing indexed symbols.
+1. Call `preflight_change` with at least one of `symbol`/`symbols`, `paths`, or
+   `contract_ids` before editing. Prefer the natural target (path for a view,
+   contract_id for a contract edit, symbol for a service method).
 2. Read `card.text` first (Risk, Why, Review, Run). Use `details` only when you need full evidence.
 3. If `agent_policy.requires_confirmation` is true (typically `risk: HIGH`), **stop and ask the user to confirm** they reviewed the listed contracts/gaps/tests. Do not patch until confirmed.
 4. Risk thresholds come from `contractmesh.yml` → `preflight:`.
+5. Explicit `contract_ids` are strong caller intent — treat returned contracts as the requested grounding, not as inferred relevance.
 
 ## Completion check (before declaring done)
 
