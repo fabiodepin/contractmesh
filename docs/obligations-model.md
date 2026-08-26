@@ -261,6 +261,8 @@ No `symbol` narrowing in v0.
   "status": "warning",
   "can_mark_done": true,
   "requires_ack": true,
+  "applicable_obligations": 1,
+  "verification": "evaluated",
   "obligations": [
     {
       "id": "FE-UI-SHELL-001.use-shared-shell",
@@ -287,6 +289,16 @@ No `symbol` narrowing in v0.
 ```
 
 Aggregate `status` values: `passed` | `warning` | `blocked`.
+
+`verification` distinguishes empty coverage from real evaluation:
+
+| `verification` | Meaning |
+| --- | --- |
+| `evaluated` | At least one applicable obligation was checked |
+| `no_applicable_obligations` | `status` may still be `passed`, but nothing was verified |
+
+Agents must not report “everything passed” when `verification` is
+`no_applicable_obligations` — say that no applicable obligations were found.
 
 | Aggregate `status` | Condition |
 | --- | --- |

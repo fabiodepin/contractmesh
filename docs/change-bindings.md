@@ -17,9 +17,10 @@ per consumer.
 
 > From “maybe related” to “this change touches this confirmed rule.”
 
-Nothing here is shipped yet. Priority is higher than `reanchor_check` because
-noise in `documentation_impact` is an **observed product pain**. Prefer
-explicit and structural bindings first — no embeddings.
+Nothing here is shipped yet. Priority is **after** Vue/frontend anchor coverage
+improves ([vue-anchor-coverage.md](vue-anchor-coverage.md)) and after real
+`completion_check` use. Prefer explicit and structural bindings first — no
+embeddings. Without credible Vue anchors, §-level mapping amplifies noise.
 
 ## Why this is next (after obligations)
 

@@ -18,6 +18,7 @@ CheckType = Literal[
 ]
 ObligationStatus = Literal["passed", "failed", "unresolved"]
 AggregateStatus = Literal["passed", "warning", "blocked"]
+VerificationKind = Literal["evaluated", "no_applicable_obligations"]
 
 TRUST_LEVEL_IMPLEMENTATION = "implementation"
 COLLECTOR_TYPESCRIPT_IMPORT = "typescript_import"
@@ -141,12 +142,16 @@ class CompletionResult:
     requires_ack: bool
     obligations: tuple[ObligationEvaluation, ...]
     agent_policy: AgentPolicy
+    applicable_obligations: int = 0
+    verification: VerificationKind = "no_applicable_obligations"
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "status": self.status,
             "can_mark_done": self.can_mark_done,
             "requires_ack": self.requires_ack,
+            "applicable_obligations": self.applicable_obligations,
+            "verification": self.verification,
             "obligations": [item.as_dict() for item in self.obligations],
             "agent_policy": self.agent_policy.as_dict(),
         }

@@ -48,6 +48,8 @@ Before declaring a code change complete, call `completion_check` with **all**
 changed paths (`paths_changed[]`). If `requires_ack` is true, surface the
 unresolved/failed obligations and their evidence explicitly before completion.
 Never treat `unresolved` as `passed`. Do not rationalize failed obligations away.
+If `verification` is `no_applicable_obligations`, say so explicitly — do not claim
+the change was fully verified when no obligations applied.
 
 Do **not** block or refuse the final response solely on `requires_ack` in this
 phase — acknowledge obligations visibly first. Hard enforcement may follow after

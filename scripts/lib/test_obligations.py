@@ -44,6 +44,11 @@ class TestObligationsEngine(unittest.TestCase):
         self.assertTrue(result.can_mark_done)
         self.assertFalse(result.requires_ack)
         self.assertEqual(result.obligations, ())
+        self.assertEqual(result.applicable_obligations, 0)
+        self.assertEqual(result.verification, "no_applicable_obligations")
+        payload = result.as_dict()
+        self.assertEqual(payload["verification"], "no_applicable_obligations")
+        self.assertEqual(payload["applicable_obligations"], 0)
 
     def test_same_input_same_output(self) -> None:
         paths = ["src/pages/UserPage.tsx"]
@@ -74,6 +79,8 @@ class TestObligationsEngine(unittest.TestCase):
         )
         self.assertEqual(result.status, "passed")
         self.assertEqual(result.obligations, ())
+        self.assertEqual(result.applicable_obligations, 0)
+        self.assertEqual(result.verification, "no_applicable_obligations")
 
     def test_reference_present_passes(self) -> None:
         result = completion_check(
@@ -83,6 +90,8 @@ class TestObligationsEngine(unittest.TestCase):
         )
         self.assertEqual(result.status, "passed")
         self.assertFalse(result.requires_ack)
+        self.assertEqual(result.applicable_obligations, 1)
+        self.assertEqual(result.verification, "evaluated")
         evaluation = result.obligations[0]
         self.assertEqual(evaluation.status, "passed")
         self.assertTrue(evaluation.evidence)

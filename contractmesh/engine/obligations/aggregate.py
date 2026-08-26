@@ -3,7 +3,13 @@
 
 from __future__ import annotations
 
-from .models import AgentPolicy, AggregateStatus, CompletionResult, ObligationEvaluation
+from .models import (
+    AgentPolicy,
+    AggregateStatus,
+    CompletionResult,
+    ObligationEvaluation,
+    VerificationKind,
+)
 
 
 def aggregate_completion_result(
@@ -41,6 +47,11 @@ def aggregate_completion_result(
         for evaluation in ordered
     )
 
+    applicable = len(ordered)
+    verification: VerificationKind = (
+        "evaluated" if applicable > 0 else "no_applicable_obligations"
+    )
+
     agent_policy = AgentPolicy(
         can_mark_done=can_mark_done,
         requires_ack=requires_ack,
@@ -54,4 +65,6 @@ def aggregate_completion_result(
         requires_ack=requires_ack,
         obligations=ordered,
         agent_policy=agent_policy,
+        applicable_obligations=applicable,
+        verification=verification,
     )

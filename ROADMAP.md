@@ -25,19 +25,25 @@ Force the loop that proves the thesis before expanding surface area:
 3. Stronger preflight / decision cards (conflict with confirmed knowledge)
 4. Actionable drift (low noise)
 5. Thin Spec-driven grounding: proposed ingest + validate_change_spec
-6. Contract obligations + completion_check (verify before done) — use in the wild
-7. Change-to-contract bindings (sharpen documentation_impact / preflight)
-8. Only then: promotion suggestions, richer evolution, demand-driven adapters
+6. Contract obligations + completion_check — use in the wild (real S4 obligations)
+7. Vue / frontend anchor coverage (views/** + components/**) — before bindings
+8. Change-to-contract bindings (sharpen documentation_impact / preflight)
+9. Only then: promotion suggestions, richer evolution, demand-driven adapters
 ```
 
-**Near-term priority after obligations:** use `completion_check` in real sessions,
-then reduce docs-impact noise via explicit path/symbol bindings — see
-[docs/change-bindings.md](docs/change-bindings.md). Keep `reanchor_check` parked.
+**Near-term priority (observed S4 feedback):**
+
+1. Configure real obligations; prove `completion_check` on `frontend/src/views/**`
+2. Zero-obligation transparency (`verification: no_applicable_obligations`) — **available**
+3. Improve Vue collectors/anchors — see [docs/vue-anchor-coverage.md](docs/vue-anchor-coverage.md)
+4. Only then [change bindings](docs/change-bindings.md)
+
+Keep `reanchor_check` parked.
 
 **Agent UX backlog (ordered):** see
 [docs/agent-ux-candidates.md](docs/agent-ux-candidates.md) —
 
-1. Preflight by `paths` / `contract_id` (low risk; may be a small fix)
+1. Preflight by `paths` / `contract_id` — **available**
 2. Canonical examples (good/anti pairs; human-confirmed)
 3. Operational gaps with lifecycle + provenance
 4. Short PR comment loop — **after** change bindings only
@@ -200,13 +206,29 @@ them.
 **Non-goals:** generic policy engine, prompt-only checklist, subjective
 `block` rules, LLM-judged compliance.
 
-## 5b. Change-to-contract bindings — planned (P1, next after wild use)
+## 5a. Vue / frontend anchor coverage — planned (P1, before change-bindings)
+
+Observed gap: curated Vue globs miss nested views and typical
+`src/components/**` trees, so related anchors and structural checks under-serve
+frontend monorepos.
+
+**Design:** [docs/vue-anchor-coverage.md](docs/vue-anchor-coverage.md)
+
+- Expand curation: `src/views/**/*.vue`, `src/components/**/*.vue` (PascalCase)
+- Cap-aware; IndexPolicy still gates
+- Prefer import edges among views and shared S4\* components when structural graph is on
+
+Do this **before** change-bindings so §-level mapping has credible anchors.
+
+## 5b. Change-to-contract bindings — planned (P1, after Vue coverage)
 
 Sharpen diff → confirmed knowledge so agents get:
 
 > `SalesView.vue` changed → **required review** `REPORT-BEHAVIOR-001` §4 / §11
 
 instead of noisy “unresolved anchors / maybe related docs.”
+
+Depends on adequate Vue/frontend anchors — see §5a.
 
 **Design:** [docs/change-bindings.md](docs/change-bindings.md)
 

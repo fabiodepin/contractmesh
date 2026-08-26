@@ -54,6 +54,8 @@ class TestMcpCompletionCheck(unittest.TestCase):
         payload = self._mcp([])
         self.assertEqual(payload["status"], "passed")
         self.assertEqual(payload["obligations"], [])
+        self.assertEqual(payload["applicable_obligations"], 0)
+        self.assertEqual(payload["verification"], "no_applicable_obligations")
         self.assertNotIn("error", payload)
 
     def test_engine_mcp_parity_passing_path(self) -> None:

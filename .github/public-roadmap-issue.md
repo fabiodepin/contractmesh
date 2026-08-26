@@ -24,9 +24,12 @@ See also: [ROADMAP.md](../ROADMAP.md), [RELEASE_NOTES.md](../RELEASE_NOTES.md),
 7. Change-to-contract bindings (sharpen `documentation_impact` / preflight)
 8. Only then: promotion suggestions, richer evolution, demand-driven adapters
 
-**After obligations:** use `completion_check` in real sessions; then reduce docs
-noise via explicit path/symbol bindings
-([docs/change-bindings.md](../docs/change-bindings.md)). Keep `reanchor_check` parked.
+**After obligations:** use `completion_check` in real sessions with real
+obligations; zero-obligation transparency is available
+(`verification: no_applicable_obligations`). Next engineering slice: Vue
+anchors ([docs/vue-anchor-coverage.md](../docs/vue-anchor-coverage.md)), then
+change bindings ([docs/change-bindings.md](../docs/change-bindings.md)). Keep
+`reanchor_check` parked.
 
 **Agent UX backlog:** [docs/agent-ux-candidates.md](../docs/agent-ux-candidates.md)
 — (1) preflight paths/contract_id, (2) canonical examples, (3) operational gaps,
@@ -125,7 +128,19 @@ See [docs/obligations-model.md](../docs/obligations-model.md).
 
 ---
 
-## 5b. Change-to-contract bindings (P1 — next after wild use of completion_check)
+## 5a. Vue / frontend anchor coverage (P1 — before change bindings)
+
+Nested `views/**` and `src/components/**` under-indexed today.
+
+See [docs/vue-anchor-coverage.md](../docs/vue-anchor-coverage.md).
+
+- [ ] Expand curated Vue globs (`views/**/*.vue`, `components/**/*.vue`)
+- [ ] Cap-aware indexing + `--explain` for nested SFCs
+- [ ] Structural edges view → shared S4\* components (when structural graph on)
+
+---
+
+## 5b. Change-to-contract bindings (P1 — after Vue coverage)
 
 Reduce `documentation_impact` noise: explicit path/symbol scope → high-confidence
 section review (`required_review`), not “unresolved anchors maybe related.”
