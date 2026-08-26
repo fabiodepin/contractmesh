@@ -129,6 +129,10 @@ See [docs/obligations-model.md](../docs/obligations-model.md).
 - [ ] Optional integrations (e.g. codebase-memory-mcp, fog-context)
 - [ ] Embeddings recall (`trust_level: suggestion`) — not the primary product story
 - [ ] Session memory via optional adapters
+- [ ] **`reanchor_check`** — context freshness when scope grows or anchors go stale
+  (not “session health”; objective signals only). See
+  [docs/reanchor-check.md](../docs/reanchor-check.md). Reopen after real sessions
+  show degradation despite good index.
 
 ---
 

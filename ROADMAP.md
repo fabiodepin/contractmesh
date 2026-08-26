@@ -218,6 +218,11 @@ focus:
   until real demand
 - **codebase-memory-mcp** / **fog-context** integrations — premature until the
   core grounding demo is inevitable without them
+- **`reanchor_check` (context freshness)** — suggest re-fetch contracts and new
+  work slices when scope grows or anchors go stale; reopen only after real
+  sessions show context degradation despite a good index. See
+  [docs/reanchor-check.md](docs/reanchor-check.md). Not “session health” — MCP
+  cannot observe full chat state without explicit/client signals.
 
 ## Non-goals
 
