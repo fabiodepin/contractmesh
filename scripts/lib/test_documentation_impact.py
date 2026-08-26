@@ -105,6 +105,7 @@ class TestDocumentationImpact(unittest.TestCase):
         )
         self.assertEqual(result["state"], STATE_NONE)
         self.assertEqual(result["documents"], [])
+        self.assertEqual(result.get("required_reviews") or [], [])
         self.assertIsNone(result["summary"])
         self.assertIsNone(format_documentation_impact(result))
 

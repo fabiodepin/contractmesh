@@ -16,7 +16,7 @@ Use this index to find the right ContractMesh documentation for your task.
 - [Design principles](design-principles.md) — product boundaries and engineering principles.
 - [Contracts-first design](contracts-first.md) — why explicit contracts lead retrieval.
 - [Contract obligations model](obligations-model.md) — verify-before-done governance.
-- [Change-to-contract bindings](change-bindings.md) — explicit path/symbol → § `required_review` (engine v0; wire docs impact next).
+- [Change-to-contract bindings](change-bindings.md) — explicit path/symbol → § `required_review` (engine + documentation_impact).
 - [Vue anchor coverage](vue-anchor-coverage.md) — nested views + components (thin slice shipped).
 - [Agent UX candidates](agent-ux-candidates.md) — preflight paths, examples, operational gaps, PR loop.
 - [Re-anchor check](reanchor-check.md) — context freshness during long/wide work (parked).

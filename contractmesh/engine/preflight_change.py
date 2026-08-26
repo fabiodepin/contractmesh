@@ -371,12 +371,14 @@ def _build_card(
 
 
 def _documentation_impact_for_preflight(
+    workspace: Path,
     manifest: dict,
     *,
     class_symbol: str,
     contracts: list[dict[str, Any]],
     drift_items: list[dict[str, Any]],
     changed_paths: list[str] | None = None,
+    symbols_changed: list[str] | None = None,
 ) -> dict[str, Any]:
     """Preflight docs impact: optional paths + confirmed findings + gaps on linked contracts."""
     confirmed: list[dict[str, Any]] = []
@@ -401,8 +403,10 @@ def _documentation_impact_for_preflight(
 
     impact = compute_documentation_impact(
         changed_paths=list(changed_paths or []),
+        symbols_changed=list(symbols_changed or []),
         manifest=manifest,
         confirmed_findings=confirmed,
+        workspace=workspace,
     )
     if impact.get("state") != STATE_NONE:
         return impact
@@ -824,21 +828,30 @@ def preflight_change(
         config=preflight_cfg,
     )
     doc_impact = _documentation_impact_for_preflight(
+        workspace,
         manifest,
         class_symbol=why_symbol,
         contracts=contracts,
         drift_items=drift_items,
         changed_paths=path_inputs,
+        symbols_changed=symbol_inputs,
     )
-    if doc_impact.get("state") == STATE_CONFIRMED:
+    if doc_impact.get("state") == STATE_CONFIRMED or doc_impact.get("required_reviews"):
         agent_policy = dict(agent_policy)
         if bool(preflight_cfg.get("soft_block_enabled", True)):
             agent_policy["requires_confirmation"] = True
             agent_policy["do_not_patch_until_confirmed"] = True
-            agent_policy["confirmation_prompt"] = (
-                agent_policy.get("confirmation_prompt")
-                or f"Confirmed documentation impact for {display}. Review linked docs before editing."
-            )
+            if doc_impact.get("required_reviews"):
+                agent_policy["confirmation_prompt"] = (
+                    agent_policy.get("confirmation_prompt")
+                    or f"Required documentation review for {display}. "
+                    "Review bound contract sections before editing."
+                )
+            else:
+                agent_policy["confirmation_prompt"] = (
+                    agent_policy.get("confirmation_prompt")
+                    or f"Confirmed documentation impact for {display}. Review linked docs before editing."
+                )
             agent_policy["documentation_enforcement"] = doc_impact.get("enforcement")
 
     docs_lines = documentation_impact_card_lines(doc_impact)

@@ -22,11 +22,12 @@ No separate inference engine per consumer.
 | Layer | Status |
 | --- | --- |
 | Engine v0 (`resolve_change_bindings` / `compute_change_bindings`) | **Available** — explicit path + symbol only |
-| Wire into `documentation_impact` / preflight | Planned (consume engine; do not fork logic) |
-| Structural relation (layer 2) | Deferred — measure explicit precision first |
+| Wire into `documentation_impact` / preflight | **Available** — consumes engine; no second matcher |
+| Structural relation (layer 2) | Deferred — measure explicit precision in S4 first |
 | Semantic | Advisory only; never alone for `required_review` |
 
-Proof bar: `scripts/lib/test_change_bindings.py` +
+Proof bar: `scripts/lib/test_change_bindings.py`,
+`scripts/lib/test_documentation_impact_bindings.py` +
 `tests/fixtures/change-bindings-workspace/`.
 
 ## Why this axis (after Vue)
@@ -36,7 +37,7 @@ Proof bar: `scripts/lib/test_change_bindings.py` +
 | Real S4 obligations | Use | Prove `completion_check` on `frontend/src/views/**` |
 | Zero-obligation transparency | Available | Validate / correct in the wild |
 | Vue structural anchors | Closed (thin slice) | Credible same-repo import edges |
-| **Change bindings v0** | **Available (engine)** | Explicit → § → `required_review` |
+| **Change bindings v0** | **Available** | Engine + `documentation_impact` consumer |
 | Structural bindings | Layer 2 | Incremental gain; avoid masking FP |
 | `reanchor_check` | Parked | Needs operational evidence of context degradation |
 
@@ -253,9 +254,11 @@ Current model (`none` / `possible` / `confirmed`) mixes:
 Planned evolution:
 
 1. `resolve_change_bindings` is the primary path/symbol mapper (**done for v0**).
-2. `documentation_impact` **consumes** bindings and maps:
-   - `required_review` → high-confidence review target (not “anchor unresolved” spam);
-   - `possible_impact` → soft advisory (includes unresolved anchors without path proof).
+2. `documentation_impact` **consumes** bindings (**done**):
+   - `required_review` → `required_reviews[]` + `explicit_binding` reasons;
+     confidence `high`, enforcement `soft_block` (without claiming confirmed inconsistency);
+   - legacy linked-symbol / gap / test reasons still merge alongside;
+   - `anchor_unresolved` is **not** promoted by this wiring.
 3. Unresolved-anchor findings remain useful for **drift** / index health — not as
    the main “review this Behavior §” signal.
 
@@ -264,8 +267,8 @@ Planned evolution:
 1. Schema: `*.bindings.yml` with `scope` + section `applies_to` — **done**
 2. Pure engine: path + symbol only — **done**
 3. Proof-bar fixture (SalesReportView / UnrelatedView / sibling) — **done**
-4. Wire `documentation_impact` / preflight to prefer binding-driven `required_review` — **next**
-5. **Measure** precision of explicit bindings in the wild
+4. Wire `documentation_impact` / preflight to prefer binding-driven `required_review` — **done**
+5. **Measure** precision / noise reduction of explicit bindings in S4
 6. **Then** layer 2: structural edges as `recommended_review` (separate metrics)
 
 IndexPolicy applies: never bind or read paths the workspace policy denies.
@@ -277,7 +280,7 @@ IndexPolicy applies: never bind or read paths the workspace policy denies.
 - “Smart” inference of which § applies without declared scope
 - Auto-writing section bindings from prose
 - Replacing contracts with a generic dependency graph product
-- Shipping MCP/CLI surface before `documentation_impact` consumes the engine
+- Shipping MCP-only binding APIs before measuring docs-impact noise in the wild
 
 ## Related docs
 

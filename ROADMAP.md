@@ -27,7 +27,7 @@ Force the loop that proves the thesis before expanding surface area:
 5. Thin Spec-driven grounding: proposed ingest + validate_change_spec
 6. Contract obligations + completion_check — use in the wild (real S4 obligations)
 7. Vue / frontend anchor coverage (views/** + components/**) — **available** (thin slice)
-8. Change-to-contract bindings (engine v0 available; wire documentation_impact next)
+8. Change-to-contract bindings — **available**; measure S4 docs-impact noise; structural layer 2 later
 9. Only then: promotion suggestions, richer evolution, demand-driven adapters
 ```
 
@@ -36,7 +36,7 @@ Force the loop that proves the thesis before expanding surface area:
 1. Configure real obligations; prove `completion_check` on `frontend/src/views/**` — **use**
 2. Zero-obligation transparency (`verification: no_applicable_obligations`) — **available** (validate in wild)
 3. Improve Vue collectors/anchors — [docs/vue-anchor-coverage.md](docs/vue-anchor-coverage.md) — **closed**
-4. [Change bindings](docs/change-bindings.md) — **available (engine v0)**; next: wire `documentation_impact` (structural = layer 2)
+4. [Change bindings](docs/change-bindings.md) — **available** (engine + `documentation_impact`); measure S4 noise next; structural = layer 2
 
 Keep `reanchor_check` parked.
 
@@ -226,7 +226,7 @@ aggressive cross-repo heuristics.
 
 Do this **before** change-bindings so §-level mapping has credible anchors.
 
-## 5b. Change-to-contract bindings — available (engine v0); wire consumers next
+## 5b. Change-to-contract bindings — available (engine + documentation_impact)
 
 Sharpen diff → confirmed knowledge so agents get:
 
@@ -236,18 +236,17 @@ instead of noisy “unresolved anchors / maybe related docs.”
 
 **Design:** [docs/change-bindings.md](docs/change-bindings.md)
 
-**Shipped (engine v0):**
+**Shipped:**
 
-- `contractmesh.engine.change_bindings` — `resolve_change_bindings` / `compute_change_bindings`
-- Sidecars: `*.bindings.yml` under contract roots
-- Explicit path + symbol only → contract/section → `required_review`
+- Engine v0: `resolve_change_bindings` / `compute_change_bindings` + `*.bindings.yml`
+- `documentation_impact` / preflight / git wrapper **consume** the engine (no second matcher)
+- Payload: `required_reviews[]` + `explicit_binding` reasons; high confidence; soft_block
 - Proof bar: SalesReportView → §4/§11/§15; UnrelatedView / sibling → none
-- IndexPolicy-scoped; deterministic ordering; evidence names path/symbol + rule
+- `anchor_unresolved` is not promoted by this wiring
 
 **Next:**
 
-- Wire `documentation_impact` / preflight to **consume** bindings (no second motor)
-- Measure explicit precision in the wild
+- Measure how much docs-impact noise drops on S4 with real `*.bindings.yml`
 - **Then** layer 2: structural → separate metrics (avoid masking FP)
 
 Unresolved anchors alone must not elevate to required review.

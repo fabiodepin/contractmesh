@@ -27,6 +27,8 @@ EVIDENCE_RELATED_TEST_CHANGED = "related_test_changed"
 EVIDENCE_ANCHOR_UNRESOLVED = "anchor_unresolved"
 EVIDENCE_KNOWN_GAP_AFFECTED = "known_gap_affected"
 EVIDENCE_SEMANTIC_MISMATCH = "semantic_mismatch"
+# From change-bindings engine (explicit path/symbol → required_review). Not confirmed inconsistency.
+EVIDENCE_EXPLICIT_BINDING = "explicit_binding"
 
 EVIDENCE_KINDS = frozenset(
     {
@@ -37,6 +39,7 @@ EVIDENCE_KINDS = frozenset(
         EVIDENCE_ANCHOR_UNRESOLVED,
         EVIDENCE_KNOWN_GAP_AFFECTED,
         EVIDENCE_SEMANTIC_MISMATCH,
+        EVIDENCE_EXPLICIT_BINDING,
     }
 )
 
@@ -66,6 +69,7 @@ CORE_PAYLOAD_KEYS = (
     "confirmation_kind",
     "documents",
     "summary",
+    "required_reviews",
 )
 
 DEPRECATION_DOCS_DRIFT_CHECK = {
@@ -148,6 +152,7 @@ def empty_documentation_impact() -> dict[str, Any]:
         "confirmation_kind": None,
         "documents": [],
         "summary": None,
+        "required_reviews": [],
     }
 
 
@@ -193,6 +198,12 @@ def core_documentation_impact(payload: dict[str, Any]) -> dict[str, Any]:
                 item["classification"] = reason.get("classification")
             if reason.get("detail") is not None:
                 item["detail"] = reason.get("detail")
+            if reason.get("section") is not None:
+                item["section"] = reason.get("section")
+            if reason.get("binding_type") is not None:
+                item["binding_type"] = reason.get("binding_type")
+            if reason.get("action") is not None:
+                item["action"] = reason.get("action")
             reasons.append(item)
         docs.append(
             {
@@ -204,6 +215,17 @@ def core_documentation_impact(payload: dict[str, Any]) -> dict[str, Any]:
             }
         )
     core["documents"] = docs
+    core["required_reviews"] = [
+        {
+            "contract_id": item.get("contract_id"),
+            "section": item.get("section"),
+            "action": item.get("action"),
+            "binding_type": item.get("binding_type"),
+            "evidence": dict(item.get("evidence") or {}),
+            "repo": item.get("repo"),
+        }
+        for item in (payload.get("required_reviews") or [])
+    ]
     return core
 
 
@@ -239,6 +261,9 @@ def _add_reason(
     detail: str | None = None,
     structural: bool = False,
     source: dict[str, Any] | None = None,
+    section: str | None = None,
+    binding_type: str | None = None,
+    action: str | None = None,
 ) -> None:
     if kind not in EVIDENCE_KINDS:
         raise ValueError(f"unknown evidence kind: {kind}")
@@ -253,7 +278,13 @@ def _add_reason(
         reason["classification"] = "confirmed_structural"
     if source:
         reason["source"] = source
-    # Dedupe by kind + symbols + paths + source path/symbol
+    if section:
+        reason["section"] = str(section)
+    if binding_type:
+        reason["binding_type"] = str(binding_type)
+    if action:
+        reason["action"] = str(action)
+    # Dedupe by kind + symbols + paths + source path/symbol + section
     src = reason.get("source") or {}
     sig = (
         kind,
@@ -262,6 +293,8 @@ def _add_reason(
         reason.get("detail") or "",
         src.get("path") or "",
         src.get("symbol") or "",
+        reason.get("section") or "",
+        reason.get("binding_type") or "",
     )
     existing = {
         (
@@ -271,6 +304,8 @@ def _add_reason(
             r.get("detail") or "",
             (r.get("source") or {}).get("path") or "",
             (r.get("source") or {}).get("symbol") or "",
+            r.get("section") or "",
+            r.get("binding_type") or "",
         )
         for r in entry["reasons"]
     }
@@ -302,6 +337,9 @@ def _infer_confidence(documents: list[dict[str, Any]], state: str) -> str:
         for reason in doc.get("reasons") or []:
             reason_kinds.add(str(reason.get("kind")))
             reason_count += 1
+    # Explicit change-bindings are high-confidence by construction (v0).
+    if EVIDENCE_EXPLICIT_BINDING in reason_kinds:
+        return CONFIDENCE_HIGH
     strong = reason_kinds & CONFIRMED_EVIDENCE_KINDS
     if strong or (reason_count >= 3 and len(documents) >= 2):
         return CONFIDENCE_HIGH
@@ -312,7 +350,10 @@ def _infer_confidence(documents: list[dict[str, Any]], state: str) -> str:
     return CONFIDENCE_LOW
 
 
-def _infer_enforcement(state: str) -> str:
+def _infer_enforcement(state: str, *, required_reviews: list[dict[str, Any]] | None = None) -> str:
+    # Explicit required_review bindings soft-block without claiming confirmed inconsistency.
+    if required_reviews:
+        return ENFORCEMENT_SOFT_BLOCK
     if state == STATE_CONFIRMED:
         return ENFORCEMENT_SOFT_BLOCK
     if state == STATE_POSSIBLE:
@@ -349,9 +390,22 @@ def _aggregate_state(documents: list[dict[str, Any]]) -> str:
     return STATE_POSSIBLE
 
 
-def _summary_for(state: str, documents: list[dict[str, Any]]) -> str | None:
-    if state == STATE_NONE:
+def _summary_for(
+    state: str,
+    documents: list[dict[str, Any]],
+    *,
+    required_reviews: list[dict[str, Any]] | None = None,
+) -> str | None:
+    if state == STATE_NONE and not required_reviews:
         return None
+    if required_reviews:
+        parts: list[str] = []
+        for item in required_reviews[:6]:
+            cid = item.get("contract_id") or "contract"
+            section = item.get("section")
+            parts.append(f"{cid} §{section}" if section else str(cid))
+        joined = ", ".join(parts)
+        return f"Required documentation review: {joined}."
     labels = [d.get("id") or d.get("path") for d in documents[:3] if d.get("id") or d.get("path")]
     joined = ", ".join(str(x) for x in labels if x)
     if state == STATE_CONFIRMED:
@@ -362,14 +416,20 @@ def _summary_for(state: str, documents: list[dict[str, Any]]) -> str | None:
 def compute_documentation_impact(
     *,
     changed_paths: list[str] | None = None,
+    symbols_changed: list[str] | None = None,
     manifest: dict,
     confirmed_findings: list[dict[str, Any]] | None = None,
+    workspace: Path | None = None,
+    bindings: Any | None = None,
 ) -> dict[str, Any]:
     """Build documentation_impact payload from path diff and/or confirmed findings.
 
     Rules:
     - "code changed and linked doc did not" → possible only (linked_symbol_changed).
     - confirmed requires CONFIRMED_EVIDENCE_KINDS (never linked_symbol alone).
+    - Explicit change-bindings (``required_review``) merge in as high-confidence
+      review targets; they never invent structural/semantic evidence and never
+      promote ``anchor_unresolved``.
     """
     changed_paths = [_normalize_path(p) for p in (changed_paths or []) if p]
     changed_set = set(changed_paths)
@@ -582,6 +642,16 @@ def compute_documentation_impact(
                 ),
             )
 
+    # 5) Explicit change-bindings — consume engine only (no second matcher).
+    required_reviews = _merge_explicit_bindings(
+        buckets,
+        manifest=manifest,
+        changed_paths=changed_paths,
+        symbols_changed=symbols_changed,
+        workspace=workspace,
+        bindings=bindings,
+    )
+
     documents = []
     for entry in buckets.values():
         if not entry["reasons"]:
@@ -592,8 +662,11 @@ def compute_documentation_impact(
 
     documents.sort(key=lambda d: (d.get("path") or "", d.get("id") or ""))
     state = _aggregate_state(documents)
+    # Bindings alone yield possible (review targets), never confirmed inconsistency.
+    if state == STATE_NONE and required_reviews:
+        state = STATE_POSSIBLE
     confidence = _infer_confidence(documents, state)
-    enforcement = _infer_enforcement(state)
+    enforcement = _infer_enforcement(state, required_reviews=required_reviews)
     confirmation_kind = _infer_confirmation_kind(documents, state)
 
     return {
@@ -602,23 +675,200 @@ def compute_documentation_impact(
         "enforcement": enforcement,
         "confirmation_kind": confirmation_kind,
         "documents": documents,
-        "summary": _summary_for(state, documents),
+        "summary": _summary_for(state, documents, required_reviews=required_reviews),
+        "required_reviews": required_reviews,
     }
+
+
+def _merge_explicit_bindings(
+    buckets: dict[str, dict[str, Any]],
+    *,
+    manifest: dict,
+    changed_paths: list[str],
+    symbols_changed: list[str] | None,
+    workspace: Path | None,
+    bindings: Any | None,
+) -> list[dict[str, Any]]:
+    """Merge ``required_review`` bindings into document buckets. No new matching."""
+    resolved = bindings
+    if resolved is None:
+        if workspace is None:
+            return []
+        resolved = _load_change_bindings(
+            workspace,
+            paths_changed=changed_paths,
+            symbols_changed=symbols_changed,
+        )
+    if resolved is None:
+        return []
+
+    required_reviews: list[dict[str, Any]] = []
+    by_external = {
+        str(doc.get("external_id")): doc
+        for doc in manifest.get("documents", [])
+        if doc.get("external_id") and doc.get("kind") in DOC_KINDS
+    }
+
+    for binding in resolved.bindings:
+        if binding.action != "required_review":
+            continue
+        if binding.binding_type not in ("explicit_path", "symbol"):
+            continue
+        if not binding.section:
+            continue
+
+        evidence = dict(binding.evidence or {})
+        review_item = {
+            "contract_id": binding.contract_id,
+            "section": binding.section,
+            "action": "required_review",
+            "binding_type": binding.binding_type,
+            "evidence": evidence,
+            "repo": binding.repo,
+            "section_title": binding.section_title or "",
+        }
+        required_reviews.append(review_item)
+
+        doc = by_external.get(binding.contract_id)
+        if doc is None:
+            doc = {
+                "id": binding.contract_id,
+                "external_id": binding.contract_id,
+                "path": "",
+                "kind": "contract",
+                "title": binding.contract_id,
+                "repo": binding.repo or "",
+            }
+        entry = _ensure_doc(buckets, doc)
+        path = evidence.get("path")
+        symbol = evidence.get("symbol")
+        rule = evidence.get("rule")
+        detail_bits = [f"§{binding.section}"]
+        if rule:
+            detail_bits.append(f"rule={rule}")
+        _add_reason(
+            entry,
+            kind=EVIDENCE_EXPLICIT_BINDING,
+            paths=[str(path)] if path else None,
+            symbols=[str(symbol)] if symbol else None,
+            detail="; ".join(detail_bits),
+            section=binding.section,
+            binding_type=binding.binding_type,
+            action="required_review",
+            source=evidence_source(
+                repo=binding.repo,
+                path=str(path) if path else None,
+                symbol=str(symbol) if symbol else None,
+            ),
+        )
+        topic = f"§{binding.section}"
+        if binding.section_title:
+            topic = f"§{binding.section} — {binding.section_title}"
+        if topic not in entry["review_topics"]:
+            entry["review_topics"].append(topic)
+
+    required_reviews.sort(
+        key=lambda item: (
+            str(item.get("contract_id") or ""),
+            _section_sort_key(str(item.get("section") or "")),
+            str(item.get("binding_type") or ""),
+            str((item.get("evidence") or {}).get("path") or ""),
+            str((item.get("evidence") or {}).get("symbol") or ""),
+        )
+    )
+    return required_reviews
+
+
+def _section_sort_key(section_id: str) -> tuple[int, str | int]:
+    if section_id.isdigit():
+        return (0, int(section_id))
+    return (1, section_id)
+
+
+def _load_change_bindings(
+    workspace: Path,
+    *,
+    paths_changed: list[str],
+    symbols_changed: list[str] | None,
+) -> Any | None:
+    """Load bindings via the change-bindings engine; never invent matches here."""
+    from contractmesh.engine.change_bindings import ChangeBindingsError, compute_change_bindings
+    from contractmesh.engine.index_policy import load_index_policy
+
+    try:
+        policy = load_index_policy(workspace)
+        allowed_paths = [
+            path for path in paths_changed if policy.allows(path, count=False)
+        ]
+        if not allowed_paths and not symbols_changed:
+            return None
+        return compute_change_bindings(
+            workspace,
+            paths_changed=allowed_paths or None,
+            symbols_changed=symbols_changed,
+            policy=policy,
+        )
+    except (ChangeBindingsError, FileNotFoundError, ValueError, OSError):
+        # Integration must not fail docs impact when bindings cannot load.
+        return None
 
 
 def format_documentation_impact(result: dict[str, Any]) -> str | None:
     """Human-readable card. Returns None when state is none (silence)."""
     if not result or result.get("state") == STATE_NONE:
         return None
-    lines = ["Docs review recommended", ""]
+    required = list(result.get("required_reviews") or [])
+    lines: list[str] = []
+    if required:
+        lines.extend(["Required documentation review", ""])
+        for item in required:
+            cid = item.get("contract_id") or "contract"
+            section = item.get("section")
+            title = item.get("section_title") or ""
+            label = f"{cid} §{section}" if section else str(cid)
+            if title:
+                label = f"{label} — {title}"
+            lines.append(label)
+            evidence = item.get("evidence") or {}
+            if evidence.get("path"):
+                lines.append(
+                    f"Reason: {evidence['path']} matches explicit scope"
+                    + (f" ({evidence.get('rule')})" if evidence.get("rule") else "")
+                )
+            elif evidence.get("symbol"):
+                lines.append(
+                    f"Reason: symbol {evidence['symbol']} matches explicit scope"
+                )
+            lines.append("Action: review required")
+            lines.append("")
+    else:
+        lines.extend(["Docs review recommended", ""])
+
     for doc in result.get("documents") or []:
+        # Skip duplicate contract headers when required_reviews already listed them.
+        if required and any(
+            (doc.get("id") == item.get("contract_id")) for item in required
+        ):
+            # Still show non-binding reasons if present.
+            extra = [
+                r
+                for r in (doc.get("reasons") or [])
+                if r.get("kind") != EVIDENCE_EXPLICIT_BINDING
+            ]
+            if not extra:
+                continue
         label = doc.get("id") or doc.get("path") or "document"
         lines.append(str(label))
         reasons = doc.get("reasons") or []
         reason_bits: list[str] = []
         for reason in reasons:
             kind = reason.get("kind")
-            if kind == EVIDENCE_LINKED_SYMBOL_CHANGED:
+            if kind == EVIDENCE_EXPLICIT_BINDING:
+                section = reason.get("section")
+                reason_bits.append(
+                    f"explicit binding §{section}" if section else "explicit binding"
+                )
+            elif kind == EVIDENCE_LINKED_SYMBOL_CHANGED:
                 syms = reason.get("symbols") or []
                 reason_bits.append(
                     f"{len(syms)} linked symbol(s) changed"

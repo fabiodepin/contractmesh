@@ -30,6 +30,7 @@ Use this checklist before tagging a ContractMesh release.
   - `python3 -m unittest scripts.lib.test_obligations`
   - `python3 -m unittest scripts.lib.test_mcp_completion_check`
   - `python3 -m unittest scripts.lib.test_change_bindings`
+  - `python3 -m unittest scripts.lib.test_documentation_impact_bindings`
   - `python3 -m unittest scripts.lib.test_vue_structural_anchors`
   - `bash scripts/test-mcp-workspace-knowledge.sh`
   - `bash scripts/test-preflight-smoke.sh`

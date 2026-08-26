@@ -534,7 +534,10 @@ def documentation_impact(
             include_worktree=include_worktree,
         )
         if git_meta.get("git_error") and not paths:
-            return {"git": git_meta, **compute_documentation_impact(manifest=manifest)}, git_meta[
+            return {
+                "git": git_meta,
+                **compute_documentation_impact(manifest=manifest, workspace=workspace),
+            }, git_meta[
                 "git_error"
             ]
 
@@ -542,6 +545,7 @@ def documentation_impact(
         changed_paths=paths,
         manifest=manifest,
         confirmed_findings=_confirmed_findings_from_manifest(manifest),
+        workspace=workspace,
     )
     impact["git"] = git_meta
     impact["changed_files"] = paths
@@ -586,6 +590,7 @@ def pr_impact(
         changed_paths=changed_paths,
         manifest=manifest,
         confirmed_findings=_confirmed_findings_from_manifest(manifest),
+        workspace=workspace,
     )
     # Compat: flatten possible/confirmed docs for older consumers.
     docs_possibly_stale = [

@@ -2,13 +2,18 @@
 
 ## Unreleased
 
+- **documentation_impact consumes change bindings** — when a workspace is available,
+  `compute_documentation_impact` calls `compute_change_bindings` and merges
+  explicit `required_review` into `required_reviews[]` / `explicit_binding`
+  reasons (high confidence, soft_block). No second matcher, no structural
+  fallback, no `anchor_unresolved` promotion. Proof bar mirrors the engine
+  fixture (`SalesReportView` → §4/§11/§15; `UnrelatedView` → none).
 - **Change bindings engine (v0)** — `resolve_change_bindings` /
   `compute_change_bindings` map `paths_changed` / `symbols_changed` to explicit
   contract section bindings (`*.bindings.yml`) with `required_review` only.
   No structural/semantic fallback; IndexPolicy-scoped; deterministic. Proof bar:
   `SalesReportView` → `FE-UI-SHELL-001` §4/§11/§15; `UnrelatedView` and sibling
-  repo → none. Consumers (`documentation_impact`) not wired yet. See
-  [docs/change-bindings.md](docs/change-bindings.md).
+  repo → none. See [docs/change-bindings.md](docs/change-bindings.md).
 - **Vue thin slice (views/** + components/**)** — curated `vue_component` anchors
   now include nested `src/views/**` and `src/components/**` (plus existing
   system/global). With `structural_graph`, `<script setup>` imports resolve to
