@@ -1,67 +1,120 @@
 # ContractMesh
 
-> **Facts first. Inference second.**
-
 [![Tests](https://github.com/fabiodepin/contractmesh/actions/workflows/checks.yml/badge.svg)](https://github.com/fabiodepin/contractmesh/actions/workflows/checks.yml)
 [![PyPI](https://img.shields.io/pypi/v/contractmesh)](https://pypi.org/project/contractmesh/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 ![Local-first](https://img.shields.io/badge/local--first-yes-green.svg)
 ![MCP compatible](https://img.shields.io/badge/MCP-compatible-purple.svg)
 
-ContractMesh is a **trust-aware engineering knowledge layer for AI agents**.
+**Give your coding agent the rules it needs to check before changing code.**
 
-Code search helps agents find implementation.
-ContractMesh helps them retrieve what engineers have decided must remain true:
-behavioral contracts, architecture decisions, ownership boundaries, known gaps,
-compatibility constraints, and related repository evidence.
+ContractMesh connects a proposed change to your team's behavioral contracts,
+architecture decisions, known gaps, and tests. It runs locally and exposes
+that context to coding agents through the Model Context Protocol (MCP).
 
-It preserves the distinction between:
+[Try the demo](#try-the-demo) · [Use in your project](#use-in-your-project) · [Connect your agent](docs/mcp-clients.md) · [Trust model](#trust-model)
 
-- confirmed engineering knowledge;
-- accepted decisions and known risks;
-- generated suggestions awaiting review;
-- evidence inferred from code, graphs, OpenAPI, Git, and structural analysis.
+![ContractMesh flags an open gap and finds the test that fails when a blank name returns a greeting instead of raising ValueError.](docs/assets/preflight.gif)
 
-ContractMesh runs locally, exposes retrieval through MCP, and applies an explicit
-fail-closed indexing policy across the workspace.
+## What would this change break?
 
-It is not another code indexer, vector database, autonomous agent, or hosted
-knowledge portal.
+A developer asks an agent to return `"Hello, guest"` for a blank name.
+The [draft contract](contractmesh/templates/basic/docs/contracts/example-contract.md)
+describes the greeting but leaves blank input unspecified. Where should the agent look next?
 
-It is the engineering knowledge layer agents consult before they change the code.
+1. **Check the risk.** `preflight_change` flags an open gap linked to the contract.
+   The gap in this sample is a placeholder. It explains the high risk rating,
+   but says nothing about blank names.
+2. **Find the evidence.** `related_tests` points to
+   [TestExampleService](contractmesh/templates/basic/tests/test_example.py).
+   One test explicitly expects `greet("")` to raise `ValueError`.
+3. **Make the decision explicit.** Returning a greeting would change existing
+   behavior. The agent can now ask whether callers should still get an error
+   before it rewrites the test.
 
-**Local-first. MCP-native. Allowlist-first.**
+The animation condenses actual MCP responses and a separate Python test run
+in the bundled example. ContractMesh finds the test. Your test runner verifies the change.
 
-Your real `payment-service`, `my-app`, or any other repository stays where it is.
-You do not copy or clone your source code into the ContractMesh repository.
+## Try the demo
 
----
+Use Python 3.10+ and [pipx](https://pipx.pypa.io/) in a fresh directory.
+
+```bash
+pipx install "contractmesh[mcp]"
+mkdir example-test
+cd example-test
+contractmesh init --here --template basic --with-examples
+contractmesh index
+contractmesh check
+```
+
+[Configure your MCP client](docs/mcp-clients.md) to launch `contractmesh mcp`
+with the absolute path to `example-test` as its working directory. Then ask your agent:
+
+> Before editing anything, call `preflight_change` and `related_tests` with
+> `symbol="ExampleService.greet"`. Read the linked contract, gap, and test.
+> What would break if a blank name returned "Hello, guest"? Cite the files.
+
+The preflight card includes the following lines.
+
+```text
+Risk: HIGH
+Why: touches known enforcement gaps
+Review: APP-CONTRACT-001, APP-KG-001
+Run: TestExampleService
+```
+
+<details>
+<summary>Reproduce the test failure without an MCP client</summary>
+
+Run the baseline in `example-test` (macOS or Linux):
+
+```bash
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+```
+
+Both tests pass. In `src/example.py`, change the blank-name branch:
+
+```diff
+-            raise ValueError("name is required")
++            return "Hello, guest"
+```
+
+Run the same command again. `test_greet_returns_message` still passes.
+`test_greet_rejects_empty_name` fails with `AssertionError: ValueError not raised`.
+
+</details>
+
+## How teams use ContractMesh
+
+**Before editing a service.** In a multi-tenant email platform, a preflight
+on mailbox creation surfaced license capacity checks and tenant isolation
+risks. It also suggested an integration test for license limits. That gives
+the agent a concrete case to verify: what happens when a tenant at its limit
+tries to create one more mailbox?
+
+**During review.** Ask an agent to inspect a branch against the decisions
+your team already recorded:
+
+> Run `pr_impact` with `base="main"` and `head="HEAD"`. For each affected
+> contract, show the changed file and the relevant test. Use
+> `documentation_impact` with the same base and head and `include_worktree=false`
+> to identify any decisions we should revisit.
+> Label inferred relationships separately.
+
+**Before marking work complete.** Pass the changed paths to `completion_check`.
+Check how many obligations applied. In the greeting demo, the result for
+`src/example.py` is `passed` with **zero applicable obligations**.
+The test above still matters.
 
 ## Why ContractMesh?
 
-Code search retrieves implementation. ContractMesh retrieves decisions,
-constraints, known risks, and the evidence connected to them.
-
-Most AI development workflows retrieve code and ask the agent to infer everything
-else. ContractMesh retrieves both **confirmed engineering knowledge** and
-**inferred repository evidence**, while preserving the distinction between them.
-
-| Explicit engineering knowledge | Inferred repository evidence |
-|---|---|
-| Contracts | Structural graph |
-| Architecture Decision Records | Code relationships |
-| Known gaps | OpenAPI / Git mining |
-| Human-reviewed decisions | Embeddings (optional) |
-
-Functional rule: **confirmed engineering knowledge before inferred repository evidence.**
-
-Agents may retrieve both, but they should never confuse one with the other.
-
-ContractMesh delivers the most value when teams make engineering decisions,
-constraints, ownership, and known risks explicit.
-
-Bootstrap can help discover and draft missing knowledge, but it does not replace
-human engineering judgment.
+**Facts first. Inference second.** A reviewed decision, a draft suggestion,
+and a relationship inferred from source code carry different weight.
+ContractMesh keeps their provenance visible so an agent can explain why
+it believes a rule applies. Teams choose which paths to index through an
+explicit allowlist. [Bootstrap](docs/bootstrap-with-ai.md) can suggest
+initial drafts for human review.
 
 ### How it complements other tools
 
@@ -74,54 +127,15 @@ human engineering judgment.
 | API contracts and tests | Validating executable interfaces | Records intent, compatibility, and limits tests do not explain |
 | Graphs and impact analysis | Inferring structural relationships | Treats those relationships as evidence, not organizational truth |
 
-Agent memory typically optimizes persistence and recall. ContractMesh additionally
-models provenance, trust, promotion, and the distinction between confirmed
-knowledge and inferred evidence.
-
 ### Spec-driven development
 
-> **Spec Kit drives the change. ContractMesh grounds the change.**
-
-Spec Kit–style tools structure how a proposed change becomes an implementation
-(constitution, spec, plan, tasks, converge). ContractMesh provides an
-independent trust and provenance layer: confirmed decisions, constraints, known
-risks, ownership boundaries, and repository evidence — regardless of which tool
-created the spec.
-
-Specs describe the proposed change. ContractMesh grounds it in existing
-engineering knowledge and evidence.
-
-A plan that passes checks inside one SDD workflow can still contradict confirmed
-contracts, ADRs, or known risks elsewhere in the workspace.
-
-**Today:** `preflight_change` and retrieval consult existing knowledge and
-evidence. Spec Kit / Kiro / OpenSpec files are not yet first-class indexed
-artifacts.
-
-**Planned:** ingest change specs as `proposed`, `validate_change_spec` against
-confirmed knowledge, **`completion_check`** against contract obligations before
-an agent marks a change done, post-merge promotion suggestions — never
-auto-promote.
-
-> **Ground before. Verify before done.**
-
-ContractMesh does not replace Spec Kit’s constitution, planning, or tasking
-workflow. It is not a feature-spec manager.
+If you plan changes with Spec Kit, Kiro, or OpenSpec, use `preflight_change`
+to check a proposal against existing decisions and `completion_check` to
+review applicable obligations after implementation. Direct ingestion of
+those tools' specs is planned.
 
 See [Spec-driven development and ContractMesh](docs/spec-driven.md) and
 [Contract obligations model](docs/obligations-model.md).
-
----
-
-## Philosophy
-
-> **Facts first. Inference second.**
-
-Humans define confirmed engineering knowledge.
-
-AI may propose drafts and discover evidence.
-
-ContractMesh preserves the distinction — and the provenance — across retrieval.
 
 ---
 
@@ -304,60 +318,6 @@ contractmesh mcp
 ```
 
 `bootstrap --suggest` is not required on every run. Use it when you want ContractMesh to propose new knowledge drafts for human review.
-
----
-
-## Quick smoke test
-
-The following commands create a temporary example workspace without requiring an existing repository:
-
-```bash
-mkdir example-test
-cd example-test
-
-contractmesh init --here --template basic --with-examples
-contractmesh index
-contractmesh status
-contractmesh check
-```
-
-This verifies that ContractMesh can initialize, index, inspect, and validate a basic workspace.
-
-The smoke test does not start the MCP server. Run the following separately when you want to test an MCP client connection:
-
-```bash
-contractmesh mcp
-```
-
----
-
-## Example
-
-Suppose an agent is asked:
-
-> Can I safely remove this field?
-
-Without explicit engineering knowledge, the agent may search references in the codebase and conclude that the field appears unused.
-
-That conclusion may ignore external consumers, compatibility guarantees, incomplete migrations, or decisions that are not visible in the implementation.
-
-With ContractMesh, the agent may retrieve:
-
-```text
-Contract
-  External API consumers depend on this field.
-
-ADR-014
-  Compatibility must be preserved until v3.
-
-Known gap
-  The consumer migration has not been completed.
-
-Related tests
-  tests/api/compatibility/
-```
-
-The agent can now reason from documented engineering facts and supporting repository evidence instead of relying only on code-level assumptions.
 
 ---
 
