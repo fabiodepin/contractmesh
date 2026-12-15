@@ -64,7 +64,7 @@ VUE_COMPONENT_GLOBS = (
 
 JAVA_CLASS_RE = re.compile(
     r"^\s*(?:(?:public|protected|private|static|final|abstract|sealed|non-sealed)\s+)*"
-    r"(?:class|interface|enum|record)\s+(\w+)",
+    r"(?:class|@?interface|enum|record)\s+(\w+)",
     re.MULTILINE,
 )
 TS_EXPORT_CLASS_RE = re.compile(
@@ -255,7 +255,7 @@ def extract_java_classes(text: str) -> list[tuple[str, int]]:
     found: list[tuple[str, int]] = []
     for m in JAVA_CLASS_RE.finditer(text):
         name = m.group(1)
-        line = text[: m.start()].count("\n") + 1
+        line = text[: m.start(1)].count("\n") + 1
         found.append((name, line))
     return found
 

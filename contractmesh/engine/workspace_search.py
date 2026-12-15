@@ -1803,6 +1803,7 @@ def index_status(workspace: Path, *, deep: bool = False) -> dict[str, Any]:
                 age_hours=age_hours,
                 missing_chunks=missing_chunks,
             ),
+            "unresolved_symbols": build_stats.get("unresolved_symbols", {}),
             "contract_symbols_unresolved_total": build_stats.get(
                 "contract_symbols_unresolved_total", 0
             ),

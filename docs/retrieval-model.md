@@ -61,3 +61,32 @@ python3 -m unittest scripts.lib.test_mcp_golden_queries
 ```
 
 See [Local development](dev-local.md) for the full contributor workflow.
+
+## Resolving documented symbols
+
+The indexer first collects the usual code and test anchors. If a document
+mentions a missing symbol, a second pass looks for named Java and TSX
+declarations in eligible files. This includes Java annotation types,
+React components and local route guards. The pass respects the workspace
+index policy, skips tests and symlinks, and uses remaining capacity per
+repository. It checks explicit references before inferred names. Existing
+anchors keep their slots.
+
+The second pass prefers a declaration in the document's repository and
+otherwise looks across repositories. Multiple candidates in the selected
+scope remain ambiguous. The extractor uses declaration patterns, so a name
+match is evidence to review. It does not establish runtime behavior.
+
+Run `contractmesh sync --force` after upgrading, then `contractmesh status`.
+The MCP tool `index_status` exposes `unresolved_symbols` with three lists:
+
+- `explicit` contains unresolved names from `related_anchors`.
+- `inferred_only` contains remaining unresolved names extracted from text.
+- `ambiguous` is a subset of the first two groups, counted once in the total.
+
+Only explicit unresolved names generate anchor drift findings. The existing
+unique counter still counts repository and symbol pairs across both groups.
+The total counter counts each name once per source document. Inspect
+`symbol_diagnostics` on a document in the manifest for its origin, reason
+and candidate paths when available. Use `contractmesh index --explain PATH`
+to see which symbols the last build discovered through document references.

@@ -699,6 +699,11 @@ def cmd_status(args: argparse.Namespace) -> int:
             f"Index:      {layout.manifest_path.relative_to(workspace)} "
             f"({st.get('total_docs', 0)} docs{age_s})"
         )
+        diagnostics = st.get("unresolved_symbols")
+        if diagnostics:
+            print(f"Unresolved: {len(diagnostics['explicit'])} explicit, "
+                  f"{len(diagnostics['inferred_only'])} inferred only "
+                  f"({len(diagnostics['ambiguous'])} ambiguous across both groups)")
     else:
         print("Index:      missing (run: contractmesh index)")
     try:

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
+from .workspace_paths import workspace_layout
 from .build_code_anchors import (
     collect_go_sources,
     collect_go_tests,
@@ -176,6 +178,21 @@ def explain_index_path(workspace: Path, path: str | Path) -> dict[str, Any]:
         payload["indexed_as"] = None
         payload["why_not_indexed"] = "no_sql_or_prisma_collector"
         return payload
+
+    if suffix in {".java", ".tsx"}:
+        # Reference-driven coverage depends on the most recent workspace build.
+        index = workspace_layout(workspace).manifest_path
+        if index.is_file():
+            try:
+                docs = json.loads(index.read_text(encoding="utf-8")).get("documents", [])
+            except (OSError, ValueError):
+                docs = []
+            symbols = sorted(d["symbol"] for d in docs if d.get("path") == rel
+                             and d.get("discovery") == "document_reference")
+            if symbols:
+                payload.update(indexed_as="code_anchor", why_not_indexed=None,
+                               referenced_symbols=symbols, discovery="document_reference")
+                return payload
 
     if suffix in {".ts", ".tsx"}:
         # Prefer the most specific configured repo path that contains this file

@@ -62,7 +62,14 @@ def detect_drift(
     """Return drift findings with trust_level detected_mismatch."""
     findings: list[dict[str, Any]] = []
     build_stats = manifest.get("build_stats") or {}
-    unresolved = build_stats.get("contract_symbols_unresolved_unique") or []
+    # Preserve the legacy list/count format for older manifests.
+    diagnostics = build_stats.get("unresolved_symbols")
+    if isinstance(diagnostics, dict):
+        unresolved = diagnostics.get("explicit", [])
+        ambiguous_keys = set(diagnostics.get("ambiguous", []))
+    else:
+        unresolved = build_stats.get("contract_symbols_unresolved_unique") or []
+        ambiguous_keys = set()
     if isinstance(unresolved, int):
         count = unresolved
         if count > 0:
@@ -76,10 +83,12 @@ def detect_drift(
             )
     elif isinstance(unresolved, list):
         for symbol in unresolved:
+            ambiguous = symbol in ambiguous_keys
             findings.append(
                 {
                     "drift_type": "anchor_unresolved",
-                    "summary": f"Contract references anchor '{symbol}' not found in code index",
+                    "summary": (f"Multiple candidate declarations for anchor '{symbol}'"
+                                if ambiguous else f"Contract references anchor '{symbol}' not found in code index"),
                     "source_type": "drift",
                     "trust_level": "detected_mismatch",
                 }
@@ -115,12 +124,14 @@ def detect_drift(
 
 
 def write_drift_suggestions(workspace: Path, findings: list[dict[str, Any]]) -> Path | None:
-    if not findings:
-        return None
     out_dir = workspace / ".contractmesh" / "generated"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "drift-suggestions.md"
+    if not findings and not out_path.exists():
+        return None
     lines = ["# Drift suggestions (generated)", ""]
+    if not findings:
+        lines.append("No drift findings in the current index.")
     for item in findings:
         lines.append(f"- **{item.get('drift_type')}**: {item.get('summary')}")
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")

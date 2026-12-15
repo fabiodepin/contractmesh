@@ -17,7 +17,8 @@ from typing import Any
 
 from .build_code_anchors import collect_code_anchors
 from .chunk_ids import chunk_id_for
-from .build_contract_crosslinks import CROSSLINK_SOURCE_KINDS, apply_contract_crosslinks
+from .build_contract_crosslinks import CROSSLINK_SOURCE_KINDS, apply_contract_crosslinks, document_symbols
+from .referenced_anchors import supplement_anchors
 from .index_policy import IndexPolicy, load_index_policy
 from .workspace_manifest import load_workspace_manifest
 from .trust_metadata import apply_trust_fields
@@ -844,6 +845,11 @@ def main() -> int:
         cap_per_repo=index_flags.get("code_anchor_cap_per_repo"),
         cap_by_repo=index_flags.get("code_anchor_cap_by_repo"),
     )
+    references = document_symbols(workspace, manifest_docs)
+    pending = supplement_anchors(
+        workspace, policy, manifest_docs, references, anchor_entries, anchor_by_repo,
+        index_flags, chunks_root, roles, WEIGHT_BY_KIND["code_anchor"],
+    )
     for m, l, n in anchor_entries:
         apply_trust_fields(m)
         manifest_docs.append(m)
@@ -862,7 +868,14 @@ def main() -> int:
         elif m.get("kind") == "test_anchor":
             test_anchor_by_repo[repo] = test_anchor_by_repo.get(repo, 0) + 1
 
-    crosslink_stats = apply_contract_crosslinks(workspace, manifest_docs)
+    crosslink_stats = apply_contract_crosslinks(
+        workspace, manifest_docs, references=references, pending=pending,
+    )
+    diagnostics = {
+        "explicit": crosslink_stats.explicit_unresolved,
+        "inferred_only": crosslink_stats.inferred_unresolved,
+        "ambiguous": crosslink_stats.ambiguous,
+    }
 
     structural_edges: list[dict] = []
     if index_flags.get("structural_graph"):
@@ -882,11 +895,7 @@ def main() -> int:
                 "documents": manifest_docs,
                 "repos": [{"path": s.rel_path, "name": s.name} for s in repo_specs],
                 "build_stats": {
-                    "contract_symbols_unresolved_unique": (
-                        crosslink_stats.unresolved_symbols
-                        if crosslink_stats.unresolved_symbols is not None
-                        else crosslink_stats.contract_symbols_unresolved_unique
-                    ),
+                    "unresolved_symbols": diagnostics,
                 },
             },
             openapi_enabled=bool(index_flags.get("openapi")),
@@ -919,6 +928,7 @@ def main() -> int:
             "contract_symbols_unresolved_unique": (
                 crosslink_stats.contract_symbols_unresolved_unique
             ),
+            "unresolved_symbols": diagnostics,
             "crosslink_source_kinds": sorted(CROSSLINK_SOURCE_KINDS),
             "structural_edge_count": len(structural_edges),
             "drift_finding_count": len(drift_findings),
@@ -975,6 +985,8 @@ def main() -> int:
         top = ", ".join(f"{k}={v}" for k, v in sorted(test_anchor_by_repo.items())[:8])
         more = " ..." if len(test_anchor_by_repo) > 8 else ""
         print(f"  test_anchors_by_repo: {top}{more}")
+    for origin, names in diagnostics.items():
+        print(f"  unresolved_{origin}={len(names)}")
     print(f"  chunks={total_chunks}")
     print(f"  contracts_with_code_anchors={crosslink_stats.contracts_with_code_anchors}")
     print(f"  anchors_with_related_doc_ids={crosslink_stats.anchors_with_related_doc_ids}")

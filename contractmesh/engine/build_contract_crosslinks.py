@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 CROSSLINK_SOURCE_KINDS = frozenset({"contract", "architecture", "integrations", "adr"})
@@ -63,7 +63,10 @@ class CrosslinkStats:
     contract_symbols_unresolved_total: int = 0
     contract_symbols_unresolved_unique: int = 0
     # "repo:Symbol" keys that failed same-repo and any-repo lookup
-    unresolved_symbols: list[str] | None = None
+    unresolved_symbols: list[str] = field(default_factory=list)
+    explicit_unresolved: list[str] = field(default_factory=list)
+    inferred_unresolved: list[str] = field(default_factory=list)
+    ambiguous: list[str] = field(default_factory=list)
 
 
 def should_link_symbol(name: str, *, from_prose: bool = False) -> bool:
@@ -208,16 +211,40 @@ def rank_code_anchor_ids(
     return sorted(unique, key=sort_key, reverse=True)
 
 
+def document_symbols(workspace: Path, docs: list[dict]) -> dict[str, dict[str, str]]:
+    """Ordered symbol -> origin per document. Explicit intent wins within a document."""
+    result = {}
+    for doc in docs:
+        if doc.get("kind") not in CROSSLINK_SOURCE_KINDS:
+            continue
+        path = workspace / doc.get("path", "")
+        if not path.is_file():
+            continue
+        symbols = dict.fromkeys(preferred_symbols_from_doc(doc), "explicit")
+        for symbol in extract_symbols_from_text(path.read_text(encoding="utf-8", errors="replace")):
+            symbols.setdefault(symbol, "inferred")
+        result[doc["id"]] = symbols
+    return result
+
+
 def apply_contract_crosslinks(
     workspace: Path,
     manifest_docs: list[dict],
+    *,
+    references: dict[str, dict[str, str]] | None = None,
+    pending: dict[tuple[str, str], dict] | None = None,
 ) -> CrosslinkStats:
     """
     Set code_anchors on source docs and related_doc_ids on code_anchor rows.
     Mutates manifest_docs in place.
     """
     stats = CrosslinkStats()
+    if references is None:
+        references = document_symbols(workspace, manifest_docs)
+    pending = pending or {}
     unresolved_unique: set[str] = set()
+    explicit: set[str] = set()
+    ambiguous: set[str] = set()
 
     by_repo_symbol, by_id = build_anchor_registry(manifest_docs)
 
@@ -228,23 +255,10 @@ def apply_contract_crosslinks(
     for doc in manifest_docs:
         if doc.get("kind") not in CROSSLINK_SOURCE_KINDS:
             continue
-        rel = doc.get("path", "")
-        if not rel:
-            continue
-        abs_path = workspace / rel
-        if not abs_path.is_file():
-            continue
-
-        text = abs_path.read_text(encoding="utf-8", errors="replace")
-        preferred = preferred_symbols_from_doc(doc)
-        body_symbols = extract_symbols_from_text(text)
-        symbols = list(preferred)
-        for sym in body_symbols:
-            if sym not in symbols:
-                symbols.append(sym)
-        if not symbols:
-            continue
-
+        symbols = references.get(doc["id"], {})
+        preferred = [sym for sym, origin in symbols.items() if origin == "explicit"]
+        doc["symbol_diagnostics"] = []
+        doc["code_anchors"] = []
         repo = doc.get("repo", "")
         contract_id = doc["id"]
         anchor_ids: list[str] = []
@@ -256,14 +270,24 @@ def apply_contract_crosslinks(
             resolved = resolve_anchor_ids(repo, sym, by_repo_symbol)
             if not resolved:
                 resolved = resolve_anchor_ids_any_repo(sym, by_repo_symbol)
-            if resolved:
+            issue = pending.get((repo, sym))
+            if resolved and not issue:
                 for aid in resolved:
                     if aid not in seen_anchors:
                         seen_anchors.add(aid)
                         anchor_ids.append(aid)
             else:
                 stats.contract_symbols_unresolved_total += 1
-                unresolved_unique.add(f"{repo}:{sym}")
+                key = f"{repo}:{sym}"
+                unresolved_unique.add(key)
+                if symbols[sym] == "explicit":
+                    explicit.add(key)
+                if issue and issue["reason"] == "ambiguous":
+                    ambiguous.add(key)
+                doc["symbol_diagnostics"].append({
+                    "symbol": sym, "origin": symbols[sym],
+                    **(issue or {"reason": "not_found"}),
+                })
 
         if anchor_ids:
             doc["code_anchors"] = rank_code_anchor_ids(
@@ -279,6 +303,9 @@ def apply_contract_crosslinks(
                     related.append(contract_id)
 
     stats.unresolved_symbols = sorted(unresolved_unique)
+    stats.explicit_unresolved = sorted(explicit)
+    stats.inferred_unresolved = sorted(unresolved_unique - explicit)
+    stats.ambiguous = sorted(ambiguous)
     stats.contract_symbols_unresolved_unique = len(unresolved_unique)
     stats.anchors_with_related_doc_ids = sum(
         1 for d in manifest_docs if d.get("kind") == "code_anchor" and d.get("related_doc_ids")
