@@ -90,3 +90,38 @@ The total counter counts each name once per source document. Inspect
 `symbol_diagnostics` on a document in the manifest for its origin, reason
 and candidate paths when available. Use `contractmesh index --explain PATH`
 to see which symbols the last build discovered through document references.
+
+## Test references and symbol diagnostics
+
+When a documented name has no code match or pending code candidate, ContractMesh
+looks for an exact, case-sensitive test symbol. A unique match in the source
+repository takes priority. Otherwise, a unique match across repositories is
+required. Multiple candidates stay ambiguous. A linked test keeps its
+`test_anchor` kind and points back to the document through `related_doc_ids`.
+The document lists these links separately under `test_anchors`.
+
+Use an exact contract ID as the query for `related_tests` or `impact_analysis`.
+Tests cited by that document appear first with `match="document_reference"`.
+Preflight also prioritizes these tests for directly targeted contracts.
+A link records a reference. Run the test to verify behavior.
+
+```sh
+contractmesh sync --force
+contractmesh doctor --symbols
+contractmesh doctor --symbols --json
+```
+
+Use the forced sync once after upgrading. The doctor command reads the last
+manifest without rebuilding. It reports the generation time, unique names
+per repository, document occurrences, candidate paths, evidence and test
+links. The JSON fields `issues` and `test_links` contain individual records.
+MCP `index_status` includes `symbol_categories` and `document_test_links`.
+
+Classification is advisory. Import evidence comes from Java imports, named
+TypeScript package imports and Go standard library os calls in eligible files.
+An import elsewhere in a workspace is a clue. Multiple packages can expose
+the same name. Documentation wording can suggest a configuration directive,
+protocol header, UI label or intentional absence. Conflicting classifications
+are grouped as `mixed`. Names without sufficient evidence stay `unclassified`.
+All these categories remain in the unresolved count. Explicit unresolved
+references still produce drift findings when drift detection is enabled.

@@ -28,6 +28,7 @@ from .workspace_search import (
     _source_refs,
     impact_analysis,
     list_drift,
+    linked_test_refs,
     related_tests,
 )
 
@@ -763,6 +764,11 @@ def preflight_change(
         )
         if not err:
             test_items = fallback.get("related_tests") or []
+
+    direct_ids = {c["doc_id"] for c in explicit_contracts + path_contracts + symbol_contracts
+                  if c.get("doc_id")}
+    if direct_ids:
+        test_items = _dedupe_doc_refs(linked_test_refs(manifest, direct_ids, repo) + test_items)[:limit]
 
     code_anchors = _dedupe_doc_refs(
         (impact.get("code_anchors") or []) + symbol_anchors + path_anchors

@@ -465,6 +465,7 @@ complete tool surface, including optional flag-gated tools.
 | `contractmesh graph` | Initialized project | Export the indexed knowledge graph as JSON |
 | `contractmesh mcp` | Initialized project | Start the MCP server for that workspace |
 | `contractmesh doctor` | Any directory | Diagnose installation and workspace setup |
+| `contractmesh doctor --symbols [--json]` | Indexed project | Inspect [unresolved names, evidence and linked tests](docs/retrieval-model.md#test-references-and-symbol-diagnostics) |
 | `contractmesh self check` | Any directory | Validate the installed ContractMesh package and optional MCP runtime |
 | `contractmesh check --release` | ContractMesh source checkout | Run maintainer and release validation |
 

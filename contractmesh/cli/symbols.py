@@ -1,0 +1,59 @@
+"""Read-only diagnostics for the last completed index build."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+from contractmesh.engine.workspace_paths import workspace_layout
+
+
+def symbol_report(workspace: Path) -> dict:
+    manifest = json.loads(workspace_layout(workspace).manifest_path.read_text(encoding="utf-8"))
+    stats = manifest.get("build_stats", {})
+    if "symbol_categories" not in stats:
+        raise ValueError("Index predates symbol diagnostics")
+    docs = {d["id"]: d for d in manifest["documents"]}
+    issues = []
+    tests = []
+    for doc in docs.values():
+        for issue in doc.get("symbol_diagnostics", []):
+            issues.append({"repo": doc.get("repo"), "document": doc["path"], **issue})
+        for tid in doc.get("test_anchors", []):
+            test = docs[tid]
+            tests.append({"document": doc["path"], "symbol": test["symbol"], "path": test["path"]})
+    return {
+        "generated_at": manifest.get("generated_at"),
+        "unique": stats["contract_symbols_unresolved_unique"],
+        "occurrences": stats["contract_symbols_unresolved_total"],
+        "categories": stats["symbol_categories"],
+        "unresolved_symbols": stats["unresolved_symbols"],
+        "issues": sorted(issues, key=lambda i: (i["origin"], i["category"], i["symbol"], i["document"])),
+        "test_links": tests,
+    }
+
+
+def doctor_symbols(workspace: Path, as_json: bool) -> int:
+    try:
+        report = symbol_report(workspace)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        print(f"[FAIL] {exc}. Run contractmesh sync --force.", file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
+    names = report["unresolved_symbols"]
+    print(f"Symbol diagnostics from {report['generated_at']}")
+    print(f"{report['unique']} unresolved names across {report['occurrences']} document references "
+          f"({len(names['explicit'])} explicit, {len(names['inferred_only'])} inferred only)")
+    print("  ".join(f"{k}={v}" for k, v in sorted(report["categories"].items())))
+    for item in report["issues"]:
+        print(f"  [{item['origin']}/{item['category']}] {item['symbol']}  {item['document']}")
+        if item.get("evidence"):
+            print(f"    {item['evidence']}")
+        for candidate in item.get("candidates", []):
+            print(f"    candidate: {candidate}")
+    print(f"Linked test references: {len(report['test_links'])}")
+    for test in report["test_links"]:
+        print(f"  {test['symbol']}  {test['document']} -> {test['path']}")
+    return 0

@@ -67,6 +67,7 @@ class CrosslinkStats:
     explicit_unresolved: list[str] = field(default_factory=list)
     inferred_unresolved: list[str] = field(default_factory=list)
     ambiguous: list[str] = field(default_factory=list)
+    test_links: int = 0
 
 
 def should_link_symbol(name: str, *, from_prose: bool = False) -> bool:
@@ -248,9 +249,12 @@ def apply_contract_crosslinks(
 
     by_repo_symbol, by_id = build_anchor_registry(manifest_docs)
 
+    tests: dict[str, list[dict]] = {}
     for doc in manifest_docs:
-        if doc.get("kind") == "code_anchor":
+        if doc.get("kind") in {"test_anchor", "code_anchor"}:
             doc["related_doc_ids"] = []
+        if doc.get("kind") == "test_anchor" and doc.get("symbol"):
+            tests.setdefault(doc["symbol"], []).append(doc)
 
     for doc in manifest_docs:
         if doc.get("kind") not in CROSSLINK_SOURCE_KINDS:
@@ -258,6 +262,7 @@ def apply_contract_crosslinks(
         symbols = references.get(doc["id"], {})
         preferred = [sym for sym, origin in symbols.items() if origin == "explicit"]
         doc["symbol_diagnostics"] = []
+        doc["test_anchors"] = []
         doc["code_anchors"] = []
         repo = doc.get("repo", "")
         contract_id = doc["id"]
@@ -271,6 +276,17 @@ def apply_contract_crosslinks(
             if not resolved:
                 resolved = resolve_anchor_ids_any_repo(sym, by_repo_symbol)
             issue = pending.get((repo, sym))
+            # Test evidence is separate from implementation. Never pick between homonyms.
+            if not resolved and not issue and sym in tests:
+                matches = [t for t in tests[sym] if t["repo"] == repo] or tests[sym]
+                if len(matches) == 1:
+                    test = matches[0]
+                    doc["test_anchors"].append(test["id"])
+                    test["related_doc_ids"].append(contract_id)
+                    stats.test_links += 1
+                    continue
+                issue = {"reason": "ambiguous", "candidate_kind": "test_anchor",
+                         "candidates": sorted(t["path"] for t in matches)}
             if resolved and not issue:
                 for aid in resolved:
                     if aid not in seen_anchors:

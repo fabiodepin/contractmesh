@@ -1347,6 +1347,36 @@ def symbol_match_variants(symbol: str) -> list[str]:
     return variants
 
 
+def linked_test_refs(
+    manifest: dict, source_ids: set[str], repo: str | list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Exact documented tests, in source order, scoped to requested test repositories."""
+    if not source_ids:
+        return []
+    filters, _ = normalize_repo_kind_filters(repo, None)
+    by_id = {doc["id"]: doc for doc in manifest.get("documents", [])}
+    result = []
+    for doc in by_id.values():
+        if doc["id"] not in source_ids:
+            continue
+        for test_id in doc.get("test_anchors") or []:
+            test = by_id.get(test_id)
+            if test and test.get("kind") == "test_anchor" and doc_passes_filters(test, filters, []):
+                result.append(_doc_ref(test) | {"match": "document_reference",
+                                                 "source_doc_id": doc["id"]})
+    return _dedupe_doc_refs(result)
+
+
+def _prioritize_document_tests(
+    manifest: dict, query: str, repo: str | list[str] | None, tests: list[dict], limit: int,
+) -> list[dict]:
+    key = (query or "").strip()
+    if not key:
+        return tests
+    exact = {d["id"] for d in manifest["documents"] if key in (d.get("external_id"), d["id"])}
+    return _dedupe_doc_refs(linked_test_refs(manifest, exact, repo) + tests)[:limit]
+
+
 def _matching_test_docs(
     workspace: Path,
     manifest: dict,
@@ -1453,6 +1483,8 @@ def related_tests(
         require_primary_symbol=bool(symbol),
     )
 
+    tests = _prioritize_document_tests(manifest, query, repo, tests, limit)
+
     seed_refs = [search_hit_to_dict(h) for h in seed_hits]
     owners = _owners_from_refs(seed_refs + tests)
     return {
@@ -1550,6 +1582,8 @@ def impact_analysis(
         primary_symbols=primary_symbols,
         require_primary_symbol=bool(symbol),
     )
+    tests = _prioritize_document_tests(manifest, query, repo, tests, limit)
+
     all_refs = (
         _dedupe_doc_refs(contracts)
         + _dedupe_doc_refs(context_docs)
@@ -1803,6 +1837,8 @@ def index_status(workspace: Path, *, deep: bool = False) -> dict[str, Any]:
                 age_hours=age_hours,
                 missing_chunks=missing_chunks,
             ),
+            "document_test_links": build_stats.get("document_test_links", 0),
+            "symbol_categories": build_stats.get("symbol_categories", {}),
             "unresolved_symbols": build_stats.get("unresolved_symbols", {}),
             "contract_symbols_unresolved_total": build_stats.get(
                 "contract_symbols_unresolved_total", 0

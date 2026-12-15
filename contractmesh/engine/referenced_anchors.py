@@ -12,6 +12,7 @@ from .build_code_anchors import (
 )
 from .build_contract_crosslinks import build_anchor_registry
 from .index_policy import IndexPolicy
+from .symbol_diagnostics import ImportEvidence
 
 # Mask comments and multiline literals without moving declaration lines.
 _NON_CODE = re.compile(
@@ -31,15 +32,16 @@ _SKIP = {".git", ".contractmesh", "node_modules", "target", "build", "generated"
 def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
     """Scan eligible files once. Never fall back to filenames or test declarations."""
     found = defaultdict(list)
+    imports = ImportEvidence(wanted)
     if not wanted:
-        return found
+        return found, imports
     for directory, dirs, files in os.walk(workspace):
         root = Path(directory)
         dirs[:] = sorted(d for d in dirs if d not in _SKIP and not (root / d).is_symlink())
         policy.prune_walk_dirs(root, dirs)
         for name in sorted(files):
-            if not name.endswith((".java", ".tsx")) or name.endswith(
-                (".test.tsx", ".spec.tsx", ".stories.tsx", "Test.java", "Tests.java")
+            if not name.endswith((".java", ".tsx", ".ts", ".go")) or name.endswith(
+                (".test.ts", ".spec.ts", ".d.ts", ".test.tsx", ".spec.tsx", ".stories.tsx", "_test.go", "Test.java", "Tests.java")
             ):
                 continue
             path = root / name
@@ -47,8 +49,12 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
             repo, _ = policy.resolve_repo(rel)
             if not repo or not policy.allows(rel) or path.is_symlink() or not path.is_file():
                 continue
-            text = path.read_text(encoding="utf-8", errors="replace")
-            text = _NON_CODE.sub(lambda m: " " + "\n" * m[0].count("\n"), text)
+            raw = path.read_text(encoding="utf-8", errors="replace")
+            # Keep offsets stable for import evidence in the original source.
+            text = _NON_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), raw)
+            imports.observe(rel, raw, text)
+            if name.endswith((".go", ".ts")):
+                continue
             if name.endswith(".java"):
                 for sym, line in extract_java_classes(text):
                     if sym in wanted:
@@ -60,13 +66,13 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
                         line = text.count("\n", 0, match.start()) + 1
                         atype = "ts_type" if kind in ("interface", "type") else "tsx_component"
                         found[sym].append((repo, rel, line, atype))
-    return found
+    return found, imports
 
 
 def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
                        references: dict[str, dict[str, str]], entries: list,
                        counts: dict[str, int], flags: dict, chunks: Path,
-                       roles: dict, weight: int) -> dict[tuple[str, str], dict]:
+                       roles: dict, weight: int) -> tuple[dict[tuple[str, str], dict], ImportEvidence]:
     """Fill spare capacity only. Never break a tie by index order or by remaining space."""
     registry, _ = build_anchor_registry([entry[0] for entry in entries])
     indexed = {symbol for _, symbol in registry}
@@ -78,7 +84,7 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
             key = (doc["repo"], symbol)
             requests[key] = requests.get(key, False) or origin == "explicit"
 
-    candidates = _candidates(workspace, policy, {sym for _, sym in requests})
+    candidates, imports = _candidates(workspace, policy, {sym for _, sym in requests})
     default = resolve_cap_per_repo(flags.get("code_anchor_cap_per_repo"))
     overrides = normalize_cap_by_repo(flags.get("code_anchor_cap_by_repo"))
     pending = {}
@@ -107,4 +113,4 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
         entries.append(entry)
         counts[repo] = counts.get(repo, 0) + 1
         added.add((rel, sym))
-    return pending
+    return pending, imports

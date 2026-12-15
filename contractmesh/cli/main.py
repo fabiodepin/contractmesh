@@ -834,6 +834,17 @@ def cmd_mcp(_args: argparse.Namespace) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
+    if args.symbols:
+        from contractmesh.cli.symbols import doctor_symbols
+
+        try:
+            return doctor_symbols(resolve_workspace_arg(args), args.json)
+        except FileNotFoundError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+    if args.json:
+        print("[FAIL] --json requires --symbols", file=sys.stderr)
+        return 2
     print("== ContractMesh doctor ==")
     print(f"python: {sys.version.split()[0]}")
     print(f"tool: {tool_root()}")
@@ -1071,11 +1082,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="start the local MCP server for AI clients",
         description="Run the workspace-knowledge MCP server over stdio.",
     ).set_defaults(func=cmd_mcp)
-    sub.add_parser(
+    doctor = sub.add_parser(
         "doctor",
         help="diagnose tool install and workspace setup",
         description="Check tool paths, optional MCP venv, and workspace doctor hints.",
-    ).set_defaults(func=cmd_doctor)
+    )
+    doctor.add_argument("--symbols", action="store_true", help="show unresolved references and linked tests")
+    doctor.add_argument("--json", action="store_true", help="print --symbols as JSON")
+    doctor.set_defaults(func=cmd_doctor)
 
     p_bootstrap = sub.add_parser(
         "bootstrap",

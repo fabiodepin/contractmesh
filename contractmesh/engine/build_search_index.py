@@ -19,6 +19,7 @@ from .build_code_anchors import collect_code_anchors
 from .chunk_ids import chunk_id_for
 from .build_contract_crosslinks import CROSSLINK_SOURCE_KINDS, apply_contract_crosslinks, document_symbols
 from .referenced_anchors import supplement_anchors
+from .symbol_diagnostics import classify
 from .index_policy import IndexPolicy, load_index_policy
 from .workspace_manifest import load_workspace_manifest
 from .trust_metadata import apply_trust_fields
@@ -846,7 +847,7 @@ def main() -> int:
         cap_by_repo=index_flags.get("code_anchor_cap_by_repo"),
     )
     references = document_symbols(workspace, manifest_docs)
-    pending = supplement_anchors(
+    pending, imports = supplement_anchors(
         workspace, policy, manifest_docs, references, anchor_entries, anchor_by_repo,
         index_flags, chunks_root, roles, WEIGHT_BY_KIND["code_anchor"],
     )
@@ -871,6 +872,7 @@ def main() -> int:
     crosslink_stats = apply_contract_crosslinks(
         workspace, manifest_docs, references=references, pending=pending,
     )
+    categories = classify(workspace, manifest_docs, imports)
     diagnostics = {
         "explicit": crosslink_stats.explicit_unresolved,
         "inferred_only": crosslink_stats.inferred_unresolved,
@@ -929,6 +931,8 @@ def main() -> int:
                 crosslink_stats.contract_symbols_unresolved_unique
             ),
             "unresolved_symbols": diagnostics,
+            "symbol_categories": categories,
+            "document_test_links": crosslink_stats.test_links,
             "crosslink_source_kinds": sorted(CROSSLINK_SOURCE_KINDS),
             "structural_edge_count": len(structural_edges),
             "drift_finding_count": len(drift_findings),
@@ -985,6 +989,7 @@ def main() -> int:
         top = ", ".join(f"{k}={v}" for k, v in sorted(test_anchor_by_repo.items())[:8])
         more = " ..." if len(test_anchor_by_repo) > 8 else ""
         print(f"  test_anchors_by_repo: {top}{more}")
+    print(f"  document_test_links={crosslink_stats.test_links}")
     for origin, names in diagnostics.items():
         print(f"  unresolved_{origin}={len(names)}")
     print(f"  chunks={total_chunks}")
