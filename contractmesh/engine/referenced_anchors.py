@@ -21,6 +21,8 @@ _NON_CODE = re.compile(
     re.DOTALL,
 )
 
+_TS_NON_CODE = re.compile(_NON_CODE.pattern + r"|'(?:\\.|[^'\\\n])*'", re.DOTALL)
+
 # Named React declarations, including local route guards and exported prop types.
 _JSX = re.compile(
     r"^(?:export\s+(?:default\s+)?)?(?:async\s+)?"
@@ -52,10 +54,15 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
                 continue
             raw = path.read_text(encoding="utf-8", errors="replace")
             # Keep offsets stable for import evidence in the original source.
+            def mask(token: re.Match) -> str:
+                imports.hints.literal(rel, token)
+                return re.sub(r"[^\n]", " ", token[0])
+
             if name.endswith(".php"):
-                text = mask_php(raw)
+                text = mask_php(raw, mask=mask)
             else:
-                text = _NON_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), raw)
+                tokens = _TS_NON_CODE if name.endswith((".tsx", ".ts")) else _NON_CODE
+                text = tokens.sub(mask, raw)
             imports.observe(rel, raw, text)
             if name.endswith(".ts"):
                 continue

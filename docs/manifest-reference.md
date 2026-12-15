@@ -46,6 +46,7 @@ index:
 | `mode` | Active | Template mode (`basic`, `monorepo`, …) |
 | `workspace_mapping_version` | Active | Manifest schema version |
 | `repos` | Active | Indexed repositories (`path`, `name`) |
+| `symbol_rules` | Active | Optional classifications scoped to a document path and symbol |
 | `docs` | Active | Contract, ADR, and known-gap doc roots |
 | `lint` | Active | Doc governance checks |
 | `index` | Active | Index feature flags (see below) |
@@ -267,6 +268,47 @@ preflight:
 
 Controls `preflight_change` risk scoring and soft-block policy. See
 `contractmesh.yml` in the tool repo tests or templates for defaults.
+
+## `symbol_rules`
+
+Use a rule to explain a name that belongs to another system or to correct
+a classification. Each rule targets one exact workspace-relative Markdown
+path and one case-sensitive symbol. The evidence is plain text. ContractMesh
+does not fetch a URL or open another checkout to apply a rule.
+
+```yaml
+symbol_rules:
+  - document: docs/contracts/billing.md
+    symbol: InvoiceClient
+    category: external
+    provider: Billing SDK
+    evidence: Billing SDK 2.4 defines InvoiceClient in its public client API.
+  - document: docs/contracts/ui.md
+    symbol: CompactGrid
+    category: design_reference
+    evidence: The layout guide uses CompactGrid as a visual example.
+```
+
+- Require `document`, `symbol`, `category` and `evidence`. Include `provider`
+  for external names. Write a single line per field using the subset above.
+- Supported categories are `external`, `field`, `literal`, `translation`,
+  `design_reference`, `label`, `configuration`, `header`, `absence` and
+  `unclassified`. Use `unclassified` to withdraw a misleading inference.
+- A rule starts as `configured`. After someone reviews the evidence, they
+  can add both `reviewed_by` (reviewer identifier) and `reviewed_on`
+  (YYYY-MM-DD). The `reviewed` label records that declaration. Git history
+  provides the audit trail. The CLI does not verify reviewer identity.
+- Rules are advisory. They cannot select a candidate in a tie, create a
+  link, override a real declaration, suppress explicit drift or promote
+  the document's trust level. The index policy still controls source reads.
+- Invalid fields, wildcard paths, duplicate targets and incomplete reviews
+  fail validation. After a sync, `contractmesh doctor --symbols` lists
+  zero-based indices of unused rules. Check for moved documents, resolved
+  names or structural issues before removing a stale rule.
+
+Run `contractmesh sync` after editing the manifest. Inspect the original
+automatic classification in `issues[].inference` with
+`contractmesh doctor --symbols --json`.
 
 ## Related docs
 

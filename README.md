@@ -469,6 +469,10 @@ complete tool surface, including optional flag-gated tools.
 | `contractmesh self check` | Any directory | Validate the installed ContractMesh package and optional MCP runtime |
 | `contractmesh check --release` | ContractMesh source checkout | Run maintainer and release validation |
 
+When a name belongs to another system, add a [document-scoped classification](docs/manifest-reference.md#symbol_rules)
+to explain it. Run `contractmesh sync` and `contractmesh doctor --symbols`
+to compare configured decisions with automatic evidence.
+
 For the full CLI syntax:
 
 ```bash

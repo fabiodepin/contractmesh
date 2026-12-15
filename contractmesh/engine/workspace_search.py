@@ -1839,6 +1839,8 @@ def index_status(workspace: Path, *, deep: bool = False) -> dict[str, Any]:
             ),
             "document_test_links": build_stats.get("document_test_links", 0),
             "symbol_categories": build_stats.get("symbol_categories", {}),
+            "symbol_classification_sources": build_stats.get("symbol_classification_sources", {}),
+            "unused_symbol_rules": build_stats.get("unused_symbol_rules", []),
             "unresolved_symbols": build_stats.get("unresolved_symbols", {}),
             "contract_symbols_unresolved_total": build_stats.get(
                 "contract_symbols_unresolved_total", 0

@@ -27,6 +27,8 @@ def symbol_report(workspace: Path) -> dict:
         "unique": stats["contract_symbols_unresolved_unique"],
         "occurrences": stats["contract_symbols_unresolved_total"],
         "categories": stats["symbol_categories"],
+        "classification_sources": stats.get("symbol_classification_sources", {}),
+        "unused_symbol_rules": stats.get("unused_symbol_rules", []),
         "unresolved_symbols": stats["unresolved_symbols"],
         "issues": sorted(issues, key=lambda i: (i["origin"], i["category"], i["symbol"], i["document"])),
         "test_links": tests,
@@ -47,10 +49,22 @@ def doctor_symbols(workspace: Path, as_json: bool) -> int:
     print(f"{report['unique']} unresolved names across {report['occurrences']} document references "
           f"({len(names['explicit'])} explicit, {len(names['inferred_only'])} inferred only)")
     print("  ".join(f"{k}={v}" for k, v in sorted(report["categories"].items())))
+    if report["classification_sources"]:
+        print("Document references by source: " + "  ".join(
+            f"{k}={v}" for k, v in sorted(report["classification_sources"].items())
+        ))
+    if report["unused_symbol_rules"]:
+        print(f"[WARN] unused symbol_rules indices: {report['unused_symbol_rules']}")
     for item in report["issues"]:
         print(f"  [{item['origin']}/{item['category']}] {item['symbol']}  {item['document']}")
         if item.get("evidence"):
-            print(f"    {item['evidence']}")
+            source = item.get("classification_source", "inferred")
+            provider = f" ({item['provider']})" if item.get("provider") else ""
+            print(f"    {source}{provider}: {item['evidence']}")
+        if "rule_index" in item:
+            print(f"    symbol_rules[{item['rule_index']}], automatic category: {item['inference']['category']}")
+        if item.get("reviewed_by"):
+            print(f"    reviewed by {item['reviewed_by']} on {item['reviewed_on']}")
         for candidate in item.get("candidates", []):
             print(f"    candidate: {candidate}")
     print(f"Linked test references: {len(report['test_links'])}")

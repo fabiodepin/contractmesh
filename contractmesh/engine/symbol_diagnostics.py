@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from .php_go_symbols import php_imports, php_packages
+from .symbol_evidence import SourceHints
 
 _JAVA_IMPORT = re.compile(r"^\s*import\s+([\w.]+)\.(\w+)\s*;", re.MULTILINE)
 _JAVA_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.MULTILINE)
@@ -30,6 +31,7 @@ class ImportEvidence:
 
     def __init__(self, wanted: set[str]):
         self.wanted = wanted
+        self.hints = SourceHints(wanted)
         self.packages: set[str] = set()
         self.examples: dict[str, dict[str, str]] = defaultdict(dict)
 
@@ -53,7 +55,10 @@ class ImportEvidence:
                     name = part.strip().split(" as ")[-1].strip()
                     if name in self.wanted:
                         self.examples[name].setdefault(package, path)
-        elif path.endswith(".go") and _OS_IMPORT.search(text):
+        elif path.endswith(".go"):
+            self.hints.go_fields(path, masked)
+            if not _OS_IMPORT.search(text):
+                return
             for name in _OS_CALL.findall(masked):
                 if name in self.wanted:
                     self.examples[name].setdefault("os", path)
@@ -84,9 +89,14 @@ def _context(name: str, text: str) -> dict:
     return {"category": "unclassified"}
 
 
-def classify(workspace: Path, docs: list[dict], imports: ImportEvidence) -> dict[str, int]:
+def classify(
+    workspace: Path, docs: list[dict], imports: ImportEvidence, rules: list[dict],
+) -> tuple[dict[str, int], dict[str, int], list[int]]:
     """One category per repo:symbol. Keep distinct document-level evidence."""
     grouped: dict[tuple[str, str], set[str]] = defaultdict(set)
+    sources = Counter()
+    by_key = {(r["document"], r["symbol"]): (i, r) for i, r in enumerate(rules)}
+    unused = set(range(len(rules)))
     for doc in docs:
         issues = doc.get("symbol_diagnostics")
         if not issues:
@@ -96,7 +106,27 @@ def classify(workspace: Path, docs: list[dict], imports: ImportEvidence) -> dict
             name = issue["symbol"]
             if issue["reason"] != "not_found":
                 issue["category"] = issue["reason"]
+                issue["classification_source"] = "structural"
             else:
-                issue.update(imports.lookup(name) or _context(name, text))
+                inference = imports.lookup(name) or _context(name, text)
+                if inference["category"] == "unclassified":
+                    inference = imports.hints.lookup(name, text) or inference
+                rule = by_key.get((doc["path"], name))
+                if rule is None:
+                    issue.update(inference)
+                    issue["classification_source"] = (
+                        "unknown" if issue["category"] == "unclassified" else "inferred"
+                    )
+                else:
+                    index, decision = rule
+                    unused.discard(index)
+                    issue["inference"] = inference
+                    issue["rule_index"] = index
+                    issue["classification_source"] = "reviewed" if "reviewed_by" in decision else "configured"
+                    for field in ("category", "provider", "evidence", "reviewed_by", "reviewed_on"):
+                        if field in decision:
+                            issue[field] = decision[field]
+            sources[issue["classification_source"]] += 1
             grouped[doc["repo"], name].add(issue["category"])
-    return dict(Counter(next(iter(c)) if len(c) == 1 else "mixed" for c in grouped.values()))
+    categories = Counter(next(iter(c)) if len(c) == 1 else "mixed" for c in grouped.values())
+    return dict(categories), dict(sources), sorted(unused)

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 _PHP_NON_CODE = re.compile(
     r"""//[^\n]*|\#(?!\[)[^\n]*|/\*.*?(?:\*/|\Z)|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|"""
@@ -29,8 +29,8 @@ _GO_INTERFACE = re.compile(
 _GO_SIGNATURE = re.compile(r"(?:^|;)\s*([A-Z]\w*)\s*\(", re.MULTILINE)
 
 
-def mask_php(raw: str) -> str:
-    masked = _PHP_NON_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), raw)
+def mask_php(raw: str, *, mask: Callable[[re.Match], str] | None = None) -> str:
+    masked = _PHP_NON_CODE.sub(mask or (lambda m: re.sub(r"[^\n]", " ", m[0])), raw)
     return masked.replace("<?php", "     ")
 
 

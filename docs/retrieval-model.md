@@ -126,6 +126,25 @@ are grouped as `mixed`. Names without sufficient evidence stay `unclassified`.
 All these categories remain in the unresolved count. Explicit unresolved
 references still produce drift findings when drift detection is enabled.
 
+### Semantic evidence and provenance
+
+The diagnostic pass can identify Go struct fields and typed variable
+accesses, string values near documented defaults or options, translation
+calls and comparisons to a UI design. It uses patterns within eligible
+source files and the document itself. These clues can be incomplete, for
+example when Go variables shadow one another or two packages use the
+same message. They never add code anchors.
+
+`origin` describes where the name appeared in documentation. The separate
+`classification_source` describes how its category was chosen. It can be
+`inferred`, `configured`, `reviewed`, `structural` (ambiguity or capacity)
+or `unknown`. [Document-scoped rules](manifest-reference.md#symbol_rules)
+retain the original inference and evidence. Rules apply only to missing
+names. The CLI's `classification_sources` and MCP's
+`symbol_classification_sources` count document references. Category counts
+use unique repository and symbol pairs. Different categories across
+documents give a single `mixed` entry.
+
 ## PHP types and Go methods
 
 Allow only the source roots needed by the project. For example, a single

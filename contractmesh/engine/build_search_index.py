@@ -20,6 +20,7 @@ from .chunk_ids import chunk_id_for
 from .build_contract_crosslinks import CROSSLINK_SOURCE_KINDS, apply_contract_crosslinks, document_symbols
 from .referenced_anchors import supplement_anchors
 from .symbol_diagnostics import classify
+from .symbol_rules import validate_symbol_rules
 from .index_policy import IndexPolicy, load_index_policy
 from .workspace_manifest import load_workspace_manifest
 from .trust_metadata import apply_trust_fields
@@ -768,6 +769,11 @@ def main() -> int:
 
     workspace = Path(sys.argv[1]).resolve()
     repo_specs = [parse_repo_spec(r) for r in sys.argv[2].split(",") if r]
+    ws_manifest = load_workspace_manifest(workspace)
+    rules = ws_manifest.get("symbol_rules", [])
+    errors = validate_symbol_rules(rules)
+    if errors:
+        raise SystemExit("[FAIL] " + "\n".join(errors))
     layout = ensure_workspace_dirs(workspace)
     generated = layout.index_dir
     chunks_root = layout.chunks_dir
@@ -778,7 +784,6 @@ def main() -> int:
 
     roles = load_roles(workspace / "docs" / "ai" / "repositories.md")
     mapping_version = read_mapping_version(workspace)
-    ws_manifest = load_workspace_manifest(workspace)
     workspace_repo = workspace_repo_label(ws_manifest)
     index_flags = ws_manifest.get("index") or {}
     try:
@@ -872,7 +877,7 @@ def main() -> int:
     crosslink_stats = apply_contract_crosslinks(
         workspace, manifest_docs, references=references, pending=pending,
     )
-    categories = classify(workspace, manifest_docs, imports)
+    categories, sources, unused = classify(workspace, manifest_docs, imports, rules)
     diagnostics = {
         "explicit": crosslink_stats.explicit_unresolved,
         "inferred_only": crosslink_stats.inferred_unresolved,
@@ -932,6 +937,8 @@ def main() -> int:
             ),
             "unresolved_symbols": diagnostics,
             "symbol_categories": categories,
+            "symbol_classification_sources": sources,
+            "unused_symbol_rules": unused,
             "document_test_links": crosslink_stats.test_links,
             "crosslink_source_kinds": sorted(CROSSLINK_SOURCE_KINDS),
             "structural_edge_count": len(structural_edges),
@@ -989,6 +996,8 @@ def main() -> int:
         top = ", ".join(f"{k}={v}" for k, v in sorted(test_anchor_by_repo.items())[:8])
         more = " ..." if len(test_anchor_by_repo) > 8 else ""
         print(f"  test_anchors_by_repo: {top}{more}")
+    if unused:
+        print(f"[WARN] unused symbol_rules indices: {unused}")
     print(f"  document_test_links={crosslink_stats.test_links}")
     for origin, names in diagnostics.items():
         print(f"  unresolved_{origin}={len(names)}")

@@ -66,7 +66,7 @@ def load_contractmesh_yml(path: Path) -> dict[str, Any]:
     data: dict[str, Any] = {}
     section: str | None = None
     subsection: str | None = None
-    current_repo: dict[str, str] | None = None
+    current_entry: dict[str, str] | None = None
 
     for raw in lines:
         if not raw.strip() or raw.lstrip().startswith("#"):
@@ -77,8 +77,11 @@ def load_contractmesh_yml(path: Path) -> dict[str, Any]:
         if indent == 0 and line.endswith(":"):
             section = line[:-1]
             subsection = None
-            if section == "repos":
-                data.setdefault("repos", [])
+            current_entry = None
+            if section in ("repos", "symbol_rules"):
+                if section == "symbol_rules" and section in data:
+                    data[section] = [{}]
+                data.setdefault(section, [])
             else:
                 data.setdefault(section, {})
             continue
@@ -90,18 +93,27 @@ def load_contractmesh_yml(path: Path) -> dict[str, Any]:
             subsection = None
             continue
 
-        if section == "repos":
+        if section in ("repos", "symbol_rules"):
             if indent == 2 and line.startswith("- "):
-                current_repo = {}
-                data.setdefault("repos", []).append(current_repo)
-                rest = line[2:].strip()
-                if rest and ":" in rest:
-                    key, value = rest.split(":", 1)
-                    current_repo[key.strip()] = str(parse_scalar(value))
+                current_entry = {}
+                data[section].append(current_entry)
+                line = line[2:].strip()
+            elif current_entry is None or indent < 4 or (section == "symbol_rules" and indent != 4):
+                if section == "symbol_rules":
+                    data[section].append({})
                 continue
-            if indent >= 4 and current_repo is not None and ":" in line:
-                key, value = line.split(":", 1)
-                current_repo[key.strip()] = str(parse_scalar(value))
+            if ":" in line:
+                key, value = (part.strip() for part in line.split(":", 1))
+                if section == "symbol_rules":
+                    if key in current_entry:
+                        current_entry["!duplicate"] = key
+                    if len(value) >= 2 and value[0] in ("'", '"') and value[-1] == value[0]:
+                        value = value[1:-1]
+                    current_entry[key] = value
+                else:
+                    current_entry[key] = str(parse_scalar(value))
+            elif section == "symbol_rules":
+                current_entry["!malformed"] = line
             continue
 
         if section in ("docs", "lint", "index", "preflight"):
@@ -175,6 +187,7 @@ def normalize_manifest(data: dict[str, Any], source: str) -> dict[str, Any]:
         "mode": data.get("mode", "default"),
         "workspace_mapping_version": data.get("workspace_mapping_version", "v1"),
         "repos": normalized_repos,
+        "symbol_rules": data.get("symbol_rules", []),
         "docs": docs,
         "lint": lint,
         "index": index,
@@ -219,6 +232,9 @@ def validate_manifest(workspace: Path, manifest: dict[str, Any]) -> list[str]:
         if not isinstance(value, list):
             errors.append(f"{manifest['source']}: docs.{key} must be a list")
     from .index_policy import validate_index_security
+    from .symbol_rules import validate_symbol_rules
+
+    errors.extend(validate_symbol_rules(manifest.get("symbol_rules", [])))
 
     repo_names = [r.get("name", "") for r in manifest.get("repos") or []]
     errors.extend(
