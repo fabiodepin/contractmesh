@@ -985,6 +985,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="run contractmesh COMMAND --help for details",
     )
 
+    from contractmesh.cli.automation import register
+
+    register(sub)
     p_init = sub.add_parser(
         "init",
         help="scaffold contractmesh.yml in a project (non-invasive by default)",

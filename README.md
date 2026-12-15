@@ -304,6 +304,24 @@ The command remains running while an MCP client communicates with it. Configure 
 
 See [MCP client setup](docs/mcp-clients.md) for client-specific configuration.
 
+### Keep the index current and guide your agent
+
+After reviewing the workspace policy, enable either integration or both:
+
+```bash
+contractmesh agents init   # add a managed section to AGENTS.md
+contractmesh hooks install # sync now and after local Git operations
+contractmesh hooks status
+```
+
+The Git hooks run after commits, checkouts, merges and rewrites. The generated
+instructions tell agents to run `contractmesh sync` before and after edits,
+so uncommitted changes count too. A repeat sync reuses a healthy, unchanged
+index for up to 24 hours. Existing custom hooks are preserved.
+
+See [Workspace automation](docs/automation.md) for custom hooks, removal,
+and how to use these commands without Git.
+
 ### Typical workflow
 
 After the first setup, the normal flow is:
@@ -311,7 +329,7 @@ After the first setup, the normal flow is:
 ```bash
 cd ~/projects/my-project
 
-contractmesh index
+contractmesh sync
 contractmesh status
 contractmesh check
 contractmesh mcp
@@ -439,6 +457,9 @@ complete tool surface, including optional flag-gated tools.
 | `contractmesh init --here --with-examples` | Empty/demo dir | Also copy scaffold example code, tests, and demo contracts |
 | `contractmesh bootstrap --suggest` | Initialized project | Generate untrusted knowledge drafts for review |
 | `contractmesh index` | Initialized project | Build or refresh the local retrieval index |
+| `contractmesh sync [--force] [--quiet]` | Initialized project | Refresh the index when needed |
+| `contractmesh hooks install` / `status` / `uninstall` | Git root | Manage local post-operation hooks |
+| `contractmesh agents init` | Initialized project | Create or update the ContractMesh section of AGENTS.md |
 | `contractmesh status` | Initialized project | Inspect workspace and index state |
 | `contractmesh check` | Initialized project | Validate workspace configuration and knowledge structure |
 | `contractmesh graph` | Initialized project | Export the indexed knowledge graph as JSON |

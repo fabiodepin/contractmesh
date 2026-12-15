@@ -525,6 +525,14 @@ def load_index(workspace: Path) -> tuple[dict, dict[str, dict]]:
 
 
 def run_build(workspace: Path) -> None:
+    from .sync import build_lock
+
+    with build_lock(workspace):
+        (workspace_layout(workspace).cache_dir / "sync.sha256").unlink(missing_ok=True)
+        _run_build(workspace)
+
+
+def _run_build(workspace: Path, *, quiet: bool = False) -> None:
     from .workspace_manifest import load_workspace_manifest, repo_specs
 
     manifest = load_workspace_manifest(workspace)
@@ -532,12 +540,14 @@ def run_build(workspace: Path) -> None:
     subprocess.run(
         [
             sys.executable,
+            *(["-I"] if sys.flags.isolated else []),
             "-m",
             "contractmesh.engine.build_search_index",
             str(workspace.resolve()),
             repos_csv,
         ],
         check=True,
+        stdout=subprocess.DEVNULL if quiet else None,
     )
 
 

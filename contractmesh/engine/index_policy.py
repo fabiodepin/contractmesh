@@ -424,6 +424,10 @@ class IndexPolicy:
             return True
 
         for include in self.include:
+            # An ancestor such as services/ has not reached the named repo yet.
+            # Keep walking towards it without admitting unrelated siblings.
+            if include.repo and self.repo_paths.get(include.repo, "").startswith(rel + "/"):
+                return True
             if _include_can_match_under(
                 include, rel, repo_name=repo_name, repo_path=repo_path
             ):
