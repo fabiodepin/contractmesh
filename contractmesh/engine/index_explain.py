@@ -179,7 +179,7 @@ def explain_index_path(workspace: Path, path: str | Path) -> dict[str, Any]:
         payload["why_not_indexed"] = "no_sql_or_prisma_collector"
         return payload
 
-    if suffix in {".java", ".tsx"}:
+    if suffix in {".java", ".tsx", ".php", ".go"}:
         # Reference-driven coverage depends on the most recent workspace build.
         index = workspace_layout(workspace).manifest_path
         if index.is_file():
@@ -193,6 +193,10 @@ def explain_index_path(workspace: Path, path: str | Path) -> dict[str, Any]:
                 payload.update(indexed_as="code_anchor", why_not_indexed=None,
                                referenced_symbols=symbols, discovery="document_reference")
                 return payload
+
+    if suffix == ".php":
+        payload.update(indexed_as=None, why_not_indexed="no_documented_php_type_in_last_index")
+        return payload
 
     if suffix in {".ts", ".tsx"}:
         # Prefer the most specific configured repo path that contains this file

@@ -49,6 +49,10 @@ TOKEN_STOPWORDS = frozenset(
     }
 )
 
+GO_METHOD = r"[A-Za-z_]\w*\.[A-Z]\w*"
+GO_METHOD_RE = re.compile(GO_METHOD)
+# A lower-case receiver in prose often denotes a variable field (e.g. cmd.Env).
+BACKTICK_METHOD_RE = re.compile(r"`([A-Z]\w*\.[A-Z]\w*)`")
 BACKTICK_SYMBOL_RE = re.compile(r"`([A-Z][A-Za-z0-9]{2,})`")
 PROSE_SYMBOL_RE = re.compile(
     r"\b([A-Z][a-zA-Z0-9]*(?:ServiceImpl|Service|Controller|Client|Filter|Config|Configuration|Utils|Resolver|Limiter|Guard))\b"
@@ -71,6 +75,8 @@ class CrosslinkStats:
 
 
 def should_link_symbol(name: str, *, from_prose: bool = False) -> bool:
+    if GO_METHOD_RE.fullmatch(name):
+        return not name.split(".")[1].isupper()
     if not PASCAL_RE.match(name) or len(name) < 3:
         return False
     # Skip ALL_CAPS tokens (enums/HTTP verbs already covered, plus ACTIVE/BLOCKED/…)
@@ -101,6 +107,9 @@ def extract_symbols_from_text(text: str) -> list[str]:
     for m in BACKTICK_SYMBOL_RE.finditer(text):
         add(m.group(1), from_prose=False)
 
+    for m in BACKTICK_METHOD_RE.finditer(text):
+        add(m.group(1))
+
     for m in PROSE_SYMBOL_RE.finditer(text):
         add(m.group(1), from_prose=True)
 
@@ -121,9 +130,10 @@ def build_anchor_registry(
         repo = doc.get("repo")
         if not sym or not repo:
             continue
-        key = (repo, sym)
-        if doc["id"] not in by_repo_symbol.setdefault(key, []):
-            by_repo_symbol[key].append(doc["id"])
+        for name in (sym, *doc.get("symbol_aliases", [])):
+            key = (repo, name)
+            if doc["id"] not in by_repo_symbol.setdefault(key, []):
+                by_repo_symbol[key].append(doc["id"])
     return by_repo_symbol, by_id
 
 
@@ -158,7 +168,10 @@ def resolve_anchor_ids_any_repo(
 
 def normalize_anchor_symbol(value: str) -> str:
     """Allow ADR front matter to reference Symbol.method while anchors use Symbol."""
-    return value.strip().split(".", 1)[0]
+    value = value.strip()
+    if GO_METHOD_RE.fullmatch(value) and should_link_symbol(value):
+        return value
+    return value.split(".", 1)[0]
 
 
 def preferred_symbols_from_doc(doc: dict) -> list[str]:

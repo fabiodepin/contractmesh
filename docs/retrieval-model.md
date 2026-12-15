@@ -65,9 +65,9 @@ See [Local development](dev-local.md) for the full contributor workflow.
 ## Resolving documented symbols
 
 The indexer first collects the usual code and test anchors. If a document
-mentions a missing symbol, a second pass looks for named Java and TSX
-declarations in eligible files. This includes Java annotation types,
-React components and local route guards. The pass respects the workspace
+mentions a missing symbol, a second pass looks for declarations in eligible Java,
+TSX, PHP and Go files. This includes Java annotation types, React components
+and local route guards. The pass respects the workspace
 index policy, skips tests and symlinks, and uses remaining capacity per
 repository. It checks explicit references before inferred names. Existing
 anchors keep their slots.
@@ -118,10 +118,51 @@ links. The JSON fields `issues` and `test_links` contain individual records.
 MCP `index_status` includes `symbol_categories` and `document_test_links`.
 
 Classification is advisory. Import evidence comes from Java imports, named
-TypeScript package imports and Go standard library os calls in eligible files.
+TypeScript package imports, PHP namespace imports and Go standard library os calls in eligible files.
 An import elsewhere in a workspace is a clue. Multiple packages can expose
 the same name. Documentation wording can suggest a configuration directive,
 protocol header, UI label or intentional absence. Conflicting classifications
 are grouped as `mixed`. Names without sufficient evidence stay `unclassified`.
 All these categories remain in the unresolved count. Explicit unresolved
 references still produce drift findings when drift detection is enabled.
+
+## PHP types and Go methods
+
+Allow only the source roots needed by the project. For example, a single
+repository can include these patterns alongside its documentation:
+
+```yaml
+index:
+  mode: allowlist
+  include:
+    - docs/**
+    - modules/*/lib/**/*.php
+    - internal/**/*.go
+```
+
+PHP references use the short names of classes, interfaces, traits and enums.
+A simple namespace import such as `use Vendor\Clock as Timer;` can supply
+evidence for an external name. Class names shared by multiple namespaces
+in the same scope stay ambiguous. The collector skips vendor trees, tests,
+and symlinks. It uses declaration patterns without executing PHP.
+
+For Go, prefer qualified names in a document:
+
+```yaml
+related_anchors:
+  - Handler.Apply
+  - FileStore.Update
+```
+
+The indexer recognizes exported methods on pointer and value receivers,
+including generic receiver types, and signatures in named interfaces.
+A bare method name can link through an alias when the receiver is unique
+in scope. If several receivers match, `contractmesh doctor --symbols`
+lists the candidates. Qualified methods remain searchable within the
+remaining anchor budget, without a reverse link from the ambiguous mention.
+The indexer does not infer which concrete type implements an interface.
+Use the qualified name in MCP symbol queries for precise retrieval.
+
+These extractors use source patterns. Grouped PHP imports, dynamic names,
+embedded Go interfaces and complex nested signatures can require manual review.
+Rebuild with `contractmesh sync --force` after upgrading.

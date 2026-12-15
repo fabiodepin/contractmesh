@@ -13,6 +13,7 @@ from .build_code_anchors import (
 from .build_contract_crosslinks import build_anchor_registry
 from .index_policy import IndexPolicy
 from .symbol_diagnostics import ImportEvidence
+from .php_go_symbols import go_methods, mask_php, php_declarations
 
 # Mask comments and multiline literals without moving declaration lines.
 _NON_CODE = re.compile(
@@ -40,8 +41,8 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
         dirs[:] = sorted(d for d in dirs if d not in _SKIP and not (root / d).is_symlink())
         policy.prune_walk_dirs(root, dirs)
         for name in sorted(files):
-            if not name.endswith((".java", ".tsx", ".ts", ".go")) or name.endswith(
-                (".test.ts", ".spec.ts", ".d.ts", ".test.tsx", ".spec.tsx", ".stories.tsx", "_test.go", "Test.java", "Tests.java")
+            if not name.endswith((".java", ".tsx", ".ts", ".go", ".php")) or name.endswith(
+                (".test.ts", ".spec.ts", ".d.ts", ".test.tsx", ".spec.tsx", ".stories.tsx", "_test.go", "Test.java", "Tests.java", "Test.php", "TestCase.php")
             ):
                 continue
             path = root / name
@@ -51,21 +52,34 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
                 continue
             raw = path.read_text(encoding="utf-8", errors="replace")
             # Keep offsets stable for import evidence in the original source.
-            text = _NON_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), raw)
+            if name.endswith(".php"):
+                text = mask_php(raw)
+            else:
+                text = _NON_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), raw)
             imports.observe(rel, raw, text)
-            if name.endswith((".go", ".ts")):
+            if name.endswith(".ts"):
                 continue
-            if name.endswith(".java"):
+            if name.endswith(".go"):
+                for qualified, line, atype in go_methods(text):
+                    method = qualified.split(".")[1]
+                    for sym in (qualified, method):
+                        if sym in wanted:
+                            found[sym].append((repo, rel, line, atype, qualified))
+            elif name.endswith(".php"):
+                for sym, line, atype in php_declarations(text):
+                    if sym in wanted:
+                        found[sym].append((repo, rel, line, atype, sym))
+            elif name.endswith(".java"):
                 for sym, line in extract_java_classes(text):
                     if sym in wanted:
-                        found[sym].append((repo, rel, line, infer_java_anchor_type(rel, sym)))
+                        found[sym].append((repo, rel, line, infer_java_anchor_type(rel, sym), sym))
             else:
                 for match in _JSX.finditer(text):
                     kind, sym = match.groups()
                     if sym in wanted:
                         line = text.count("\n", 0, match.start()) + 1
                         atype = "ts_type" if kind in ("interface", "type") else "tsx_component"
-                        found[sym].append((repo, rel, line, atype))
+                        found[sym].append((repo, rel, line, atype, sym))
     return found, imports
 
 
@@ -88,7 +102,27 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
     default = resolve_cap_per_repo(flags.get("code_anchor_cap_per_repo"))
     overrides = normalize_cap_by_repo(flags.get("code_anchor_cap_by_repo"))
     pending = {}
-    added = set()
+    added = {}
+    extra_methods = []
+
+    def materialize(candidate):
+        repo, rel, line, atype, qualified = candidate
+        key = (rel, qualified)
+        if key in added:
+            return added[key]
+        if counts.get(repo, 0) >= resolve_repo_cap(repo, default_cap=default, cap_by_repo=overrides):
+            return None
+        text = (workspace / rel).read_text(encoding="utf-8", errors="replace")
+        excerpt, end = excerpt_from_line(text, line)
+        language = {".java": "java", ".tsx": "typescript", ".php": "php", ".go": "go"}[Path(rel).suffix]
+        entry = write_anchor(workspace, chunks, repo, rel, qualified, f"{qualified} ({repo})",
+                             excerpt, atype, language, line, end, roles, weight)
+        entry[0]["discovery"] = "document_reference"
+        entries.append(entry)
+        counts[repo] = counts.get(repo, 0) + 1
+        added[key] = entry[0]
+        return entry[0]
+
     for key in sorted(requests, key=lambda k: (not requests[k], k)):
         source, sym = key
         matches = candidates.get(sym, [])
@@ -96,21 +130,24 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
             continue
         matches = [item for item in matches if item[0] == source] or matches
         if len(matches) > 1:
-            pending[key] = {"reason": "ambiguous", "candidates": [item[1] for item in matches]}
+            paths = []
+            for candidate in matches:
+                _, rel, line, atype, qualified = candidate
+                if atype.startswith("go_"):
+                    extra_methods.append(candidate)
+                    paths.append(f"{rel}:{line} ({qualified})")
+                else:
+                    paths.append(rel)
+            pending[key] = {"reason": "ambiguous", "candidates": paths}
             continue
-        repo, rel, line, atype = matches[0]
-        if (rel, sym) in added:
-            continue
-        if counts.get(repo, 0) >= resolve_repo_cap(repo, default_cap=default, cap_by_repo=overrides):
-            pending[key] = {"reason": "capacity", "candidates": [rel]}
-            continue
-        text = (workspace / rel).read_text(encoding="utf-8", errors="replace")
-        excerpt, end = excerpt_from_line(text, line)
-        language = "java" if rel.endswith(".java") else "typescript"
-        entry = write_anchor(workspace, chunks, repo, rel, sym, f"{sym} ({repo})",
-                             excerpt, atype, language, line, end, roles, weight)
-        entry[0]["discovery"] = "document_reference"
-        entries.append(entry)
-        counts[repo] = counts.get(repo, 0) + 1
-        added.add((rel, sym))
+        anchor = materialize(matches[0])
+        if anchor is None:
+            pending[key] = {"reason": "capacity", "candidates": [matches[0][1]]}
+        elif anchor["symbol"] != sym:
+            anchor["symbol_aliases"] = [sym]
+
+    # Keep qualified methods searchable without linking a bare ambiguous name.
+    # Resolve unambiguous requests first so a common verb cannot fill the cap.
+    for candidate in extra_methods:
+        materialize(candidate)
     return pending, imports

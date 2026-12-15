@@ -5,6 +5,8 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from .php_go_symbols import php_imports, php_packages
+
 _JAVA_IMPORT = re.compile(r"^\s*import\s+([\w.]+)\.(\w+)\s*;", re.MULTILINE)
 _JAVA_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.MULTILINE)
 _NAMED_IMPORT = re.compile(
@@ -32,7 +34,12 @@ class ImportEvidence:
         self.examples: dict[str, dict[str, str]] = defaultdict(dict)
 
     def observe(self, path: str, text: str, masked: str) -> None:
-        if path.endswith(".java"):
+        if path.endswith(".php"):
+            self.packages.update(php_packages(masked))
+            for package, name in php_imports(masked):
+                if name in self.wanted:
+                    self.examples[name].setdefault(package, path)
+        elif path.endswith(".java"):
             self.packages.update(_JAVA_PACKAGE.findall(masked))
             for package, name in _JAVA_IMPORT.findall(masked):
                 if name in self.wanted:
