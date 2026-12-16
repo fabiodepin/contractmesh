@@ -15,8 +15,11 @@ def symbol_report(workspace: Path) -> dict:
         raise ValueError("Index predates symbol diagnostics")
     docs = {d["id"]: d for d in manifest["documents"]}
     issues = []
+    resolutions = []
     tests = []
     for doc in docs.values():
+        for symbol, resolution in doc.get("symbol_resolutions", {}).items():
+            resolutions.append({"document": doc["path"], "symbol": symbol, **resolution})
         for issue in doc.get("symbol_diagnostics", []):
             issues.append({"repo": doc.get("repo"), "document": doc["path"], **issue})
         for tid in doc.get("test_anchors", []):
@@ -29,6 +32,8 @@ def symbol_report(workspace: Path) -> dict:
         "categories": stats["symbol_categories"],
         "classification_sources": stats.get("symbol_classification_sources", {}),
         "unused_symbol_rules": stats.get("unused_symbol_rules", []),
+        "unused_symbol_bindings": stats.get("unused_symbol_bindings", []),
+        "resolutions": sorted(resolutions, key=lambda i: (i["symbol"], i["document"])),
         "unresolved_symbols": stats["unresolved_symbols"],
         "issues": sorted(issues, key=lambda i: (i["origin"], i["category"], i["symbol"], i["document"])),
         "test_links": tests,
@@ -55,7 +60,16 @@ def doctor_symbols(workspace: Path, as_json: bool) -> int:
         ))
     if report["unused_symbol_rules"]:
         print(f"[WARN] unused symbol_rules indices: {report['unused_symbol_rules']}")
+    if report["unused_symbol_bindings"]:
+        print(f"[WARN] unused symbol_bindings indices: {report['unused_symbol_bindings']}")
+    for item in report["resolutions"]:
+        print(f"  [resolved/{item['source']}] {item['symbol']}  {item['document']} -> "
+              f"{item['target']} ({item['qualified']}, {item['candidate_count']} candidates)")
+        print(f"    {item['evidence']}")
     for item in report["issues"]:
+        if item["reason"] == "invalid_binding":
+            print(f"[WARN] symbol_bindings[{item['binding_index']}] cannot uniquely match "
+                  f"{item['target']} ({item['qualified']})")
         print(f"  [{item['origin']}/{item['category']}] {item['symbol']}  {item['document']}")
         if item.get("evidence"):
             source = item.get("classification_source", "inferred")

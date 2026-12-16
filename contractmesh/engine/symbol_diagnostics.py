@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .php_go_symbols import php_imports, php_packages
 from .symbol_evidence import SourceHints
+from .symbol_resolution import LocalImports
 
 _JAVA_IMPORT = re.compile(r"^\s*import\s+([\w.]+)\.(\w+)\s*;", re.MULTILINE)
 _JAVA_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.MULTILINE)
@@ -32,6 +33,7 @@ class ImportEvidence:
     def __init__(self, wanted: set[str]):
         self.wanted = wanted
         self.hints = SourceHints(wanted)
+        self.local = LocalImports()
         self.packages: set[str] = set()
         self.examples: dict[str, dict[str, str]] = defaultdict(dict)
 
@@ -42,11 +44,16 @@ class ImportEvidence:
                 if name in self.wanted:
                     self.examples[name].setdefault(package, path)
         elif path.endswith(".java"):
-            self.packages.update(_JAVA_PACKAGE.findall(masked))
+            packages = _JAVA_PACKAGE.findall(masked)
+            self.packages.update(packages)
+            if len(packages) == 1:
+                self.local.java_packages[path] = packages[0]
             for package, name in _JAVA_IMPORT.findall(masked):
                 if name in self.wanted:
                     self.examples[name].setdefault(package, path)
+                    self.local.targets[path, name].add(package)
         elif path.endswith((".tsx", ".ts")):
+            self.local.observe_typescript(path, text, masked, self.wanted)
             for match in _NAMED_IMPORT.finditer(text):
                 if not masked[match.start():match.end()].lstrip().startswith("import"):
                     continue

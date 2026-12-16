@@ -469,6 +469,12 @@ complete tool surface, including optional flag-gated tools.
 | `contractmesh self check` | Any directory | Validate the installed ContractMesh package and optional MCP runtime |
 | `contractmesh check --release` | ContractMesh source checkout | Run maintainer and release validation |
 
+When two declarations share a name, ContractMesh checks imports in the
+document's explicit anchors. Inspect the selection and its evidence with
+`contractmesh doctor --symbols`. For a remaining tie, a
+[document-scoped binding](docs/manifest-reference.md#symbol_bindings)
+can point to one declaration, such as a specific Go interface method.
+
 When a name belongs to another system, add a [document-scoped classification](docs/manifest-reference.md#symbol_rules)
 to explain it. Run `contractmesh sync` and `contractmesh doctor --symbols`
 to compare configured decisions with automatic evidence.

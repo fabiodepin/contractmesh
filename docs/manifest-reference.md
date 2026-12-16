@@ -46,6 +46,7 @@ index:
 | `mode` | Active | Template mode (`basic`, `monorepo`, …) |
 | `workspace_mapping_version` | Active | Manifest schema version |
 | `repos` | Active | Indexed repositories (`path`, `name`) |
+| `symbol_bindings` | Active | Select one eligible declaration for a document and symbol |
 | `symbol_rules` | Active | Optional classifications scoped to a document path and symbol |
 | `docs` | Active | Contract, ADR, and known-gap doc roots |
 | `lint` | Active | Doc governance checks |
@@ -268,6 +269,41 @@ preflight:
 
 Controls `preflight_change` risk scoring and soft-block policy. See
 `contractmesh.yml` in the tool repo tests or templates for defaults.
+
+## `symbol_bindings`
+
+Run `contractmesh doctor --symbols` to inspect unresolved candidates. When
+a contract describes a specific declaration, you can give its exact path
+and record the evidence for that choice. For example, a job contract might
+describe the interface used by the dispatcher.
+
+```yaml
+symbol_bindings:
+  - document: docs/contracts/jobs.md
+    symbol: Apply
+    target: worker/internal/queue/worker.go
+    qualified: Worker.Apply
+    evidence: The dispatcher calls Apply through the Worker interface.
+```
+
+Use one entry per document and symbol. Supply `document`, `symbol`, `target`
+and a single line of `evidence`. Paths are workspace-relative and names are
+case-sensitive. For a bare Go method, include the receiver or interface in
+`qualified`. For a Java type, PHP type or TSX declaration, omit `qualified`.
+A document and symbol pair can appear only once across `symbol_bindings`
+and `symbol_rules`.
+
+The target must match exactly one declaration found by the reference scan
+under the current index policy. The binding takes precedence over import
+evidence in that document. It grants no file access or extra anchor capacity.
+After editing, run `contractmesh sync` and `contractmesh doctor --symbols --json`.
+
+- Check `resolutions` for the chosen anchor, origin, source and evidence.
+- A moved, excluded or mismatched target leaves the reference unresolved
+  with `invalid_binding`. If several candidates remain, it also counts as
+  ambiguous. A full repository reports `capacity`.
+- `unused_symbol_bindings` lists zero-based indices whose document or
+  reference was absent. Check for renamed documents or removed mentions.
 
 ## `symbol_rules`
 

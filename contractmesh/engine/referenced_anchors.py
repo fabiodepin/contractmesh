@@ -13,6 +13,7 @@ from .build_code_anchors import (
 from .build_contract_crosslinks import build_anchor_registry
 from .index_policy import IndexPolicy
 from .symbol_diagnostics import ImportEvidence
+from .symbol_resolution import Candidate, explicit_sources
 from .php_go_symbols import go_methods, mask_php, php_declarations
 
 # Mask comments and multiline literals without moving declaration lines.
@@ -71,51 +72,59 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
                     method = qualified.split(".")[1]
                     for sym in (qualified, method):
                         if sym in wanted:
-                            found[sym].append((repo, rel, line, atype, qualified))
+                            found[sym].append(Candidate(repo, rel, line, atype, qualified))
             elif name.endswith(".php"):
                 for sym, line, atype in php_declarations(text):
                     if sym in wanted:
-                        found[sym].append((repo, rel, line, atype, sym))
+                        found[sym].append(Candidate(repo, rel, line, atype, sym))
             elif name.endswith(".java"):
                 for sym, line in extract_java_classes(text):
                     if sym in wanted:
-                        found[sym].append((repo, rel, line, infer_java_anchor_type(rel, sym), sym))
+                        found[sym].append(Candidate(repo, rel, line, infer_java_anchor_type(rel, sym), sym))
             else:
                 for match in _JSX.finditer(text):
                     kind, sym = match.groups()
                     if sym in wanted:
+                        if re.match(r"export(?!\s+default\b)\s+", match[0]):
+                            imports.local.tsx_exports.add((rel, sym))
                         line = text.count("\n", 0, match.start()) + 1
                         atype = "ts_type" if kind in ("interface", "type") else "tsx_component"
-                        found[sym].append((repo, rel, line, atype, sym))
+                        found[sym].append(Candidate(repo, rel, line, atype, sym))
     return found, imports
 
 
 def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
                        references: dict[str, dict[str, str]], entries: list,
                        counts: dict[str, int], flags: dict, chunks: Path,
-                       roles: dict, weight: int) -> tuple[dict[tuple[str, str], dict], ImportEvidence]:
+                       roles: dict, weight: int, bindings: list[dict],
+                       ) -> tuple[dict[tuple[str, str], dict], ImportEvidence, list[int]]:
     """Fill spare capacity only. Never break a tie by index order or by remaining space."""
-    registry, _ = build_anchor_registry([entry[0] for entry in entries])
+    registry, by_id = build_anchor_registry([entry[0] for entry in entries])
     indexed = {symbol for _, symbol in registry}
+    configured = {(b["document"], b["symbol"]): (i, b) for i, b in enumerate(bindings)}
+    unused = set(range(len(bindings)))
     requests = {}
     for doc in docs:
         for symbol, origin in references.get(doc["id"], {}).items():
-            if symbol in indexed or (symbol.endswith("Service") and symbol + "Impl" in indexed):
+            binding = configured.get((doc["path"], symbol))
+            if not binding and (symbol in indexed or
+                                (symbol.endswith("Service") and symbol + "Impl" in indexed)):
                 continue
-            key = (doc["repo"], symbol)
-            requests[key] = requests.get(key, False) or origin == "explicit"
+            requests[doc["id"], symbol] = (doc, origin, binding)
 
     candidates, imports = _candidates(workspace, policy, {sym for _, sym in requests})
     default = resolve_cap_per_repo(flags.get("code_anchor_cap_per_repo"))
     overrides = normalize_cap_by_repo(flags.get("code_anchor_cap_by_repo"))
     pending = {}
-    added = {}
-    extra_methods = []
+    added = {(a["path"], a["symbol"]): a for a in by_id.values() if a["kind"] == "code_anchor"}
+    extra_methods = set()
 
-    def materialize(candidate):
+    def materialize(candidate: Candidate, *, scoped: bool = False) -> dict | None:
         repo, rel, line, atype, qualified = candidate
         key = (rel, qualified)
         if key in added:
+            if not scoped:
+                added[key].pop("resolution_only", None)
             return added[key]
         if counts.get(repo, 0) >= resolve_repo_cap(repo, default_cap=default, cap_by_repo=overrides):
             return None
@@ -125,36 +134,66 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
         entry = write_anchor(workspace, chunks, repo, rel, qualified, f"{qualified} ({repo})",
                              excerpt, atype, language, line, end, roles, weight)
         entry[0]["discovery"] = "document_reference"
+        if scoped:
+            entry[0]["resolution_only"] = True
         entries.append(entry)
         counts[repo] = counts.get(repo, 0) + 1
         added[key] = entry[0]
         return entry[0]
 
-    for key in sorted(requests, key=lambda k: (not requests[k], k)):
-        source, sym = key
+    def priority(key):
+        doc, origin, _ = requests[key]
+        return origin != "explicit", doc["repo"], key[1], key[0]
+
+    for key in sorted(requests, key=priority):
+        doc_id, sym = key
+        doc, origin, binding = requests[key]
         matches = candidates.get(sym, [])
-        if not matches:
-            continue
-        matches = [item for item in matches if item[0] == source] or matches
+        if not binding:
+            matches = [c for c in matches if c.repo == doc["repo"]] or matches
+        paths = [f"{rel}:{line} ({name})" if kind.startswith("go_") else rel
+                 for _, rel, line, kind, name in matches]
         if len(matches) > 1:
-            paths = []
-            for candidate in matches:
-                _, rel, line, atype, qualified = candidate
-                if atype.startswith("go_"):
-                    extra_methods.append(candidate)
-                    paths.append(f"{rel}:{line} ({qualified})")
-                else:
-                    paths.append(rel)
-            pending[key] = {"reason": "ambiguous", "candidates": paths}
+            extra_methods.update(c for c in matches if c.kind.startswith("go_"))
+
+        decision = None
+        if binding:
+            index, rule = binding
+            unused.discard(index)
+            qualified = rule.get("qualified", sym)
+            selected = [c for c in matches if c.path == rule["target"] and c.qualified == qualified]
+            if len(selected) != 1:
+                pending[key] = {"reason": "invalid_binding", "binding_index": index,
+                                "ambiguous": len(matches) > 1,
+                                "target": rule["target"], "qualified": qualified, "candidates": paths}
+                continue
+            candidate = selected[0]
+            decision = {"source": "configured", "binding_index": index, "evidence": rule["evidence"]}
+        elif len(matches) > 1:
+            sources = explicit_sources(doc, references[doc_id], registry, by_id)
+            result = imports.local.resolve(sym, matches, sources, policy.repo_paths)
+            if not result:
+                pending[key] = {"reason": "ambiguous", "candidates": paths}
+                continue
+            candidate, decision = result
+        elif matches:
+            candidate = matches[0]
+        else:
             continue
-        anchor = materialize(matches[0])
+
+        anchor = materialize(candidate, scoped=bool(decision))
         if anchor is None:
-            pending[key] = {"reason": "capacity", "candidates": [matches[0][1]]}
+            pending[key] = {"reason": "capacity", "candidates": [candidate.path]}
+        elif decision:
+            doc.setdefault("symbol_resolutions", {})[sym] = {
+                "origin": origin, "anchor_id": anchor["id"], "target": anchor["path"],
+                "qualified": anchor["symbol"], "candidate_count": len(matches), **decision,
+            }
         elif anchor["symbol"] != sym:
             anchor["symbol_aliases"] = [sym]
 
     # Keep qualified methods searchable without linking a bare ambiguous name.
     # Resolve unambiguous requests first so a common verb cannot fill the cap.
-    for candidate in extra_methods:
+    for candidate in sorted(extra_methods):
         materialize(candidate)
-    return pending, imports
+    return pending, imports, sorted(unused)

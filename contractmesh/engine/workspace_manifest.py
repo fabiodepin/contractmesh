@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 
+_SYMBOL_SECTIONS = ("symbol_rules", "symbol_bindings")
+
 DEFAULT_DOCS = {
     "contracts": ["docs/ai/contracts"],
     "adrs": ["docs/adrs"],
@@ -78,8 +80,8 @@ def load_contractmesh_yml(path: Path) -> dict[str, Any]:
             section = line[:-1]
             subsection = None
             current_entry = None
-            if section in ("repos", "symbol_rules"):
-                if section == "symbol_rules" and section in data:
+            if section in ("repos", *_SYMBOL_SECTIONS):
+                if section in _SYMBOL_SECTIONS and section in data:
                     data[section] = [{}]
                 data.setdefault(section, [])
             else:
@@ -93,18 +95,18 @@ def load_contractmesh_yml(path: Path) -> dict[str, Any]:
             subsection = None
             continue
 
-        if section in ("repos", "symbol_rules"):
+        if section in ("repos", *_SYMBOL_SECTIONS):
             if indent == 2 and line.startswith("- "):
                 current_entry = {}
                 data[section].append(current_entry)
                 line = line[2:].strip()
-            elif current_entry is None or indent < 4 or (section == "symbol_rules" and indent != 4):
-                if section == "symbol_rules":
+            elif current_entry is None or indent < 4 or (section in _SYMBOL_SECTIONS and indent != 4):
+                if section in _SYMBOL_SECTIONS:
                     data[section].append({})
                 continue
             if ":" in line:
                 key, value = (part.strip() for part in line.split(":", 1))
-                if section == "symbol_rules":
+                if section in _SYMBOL_SECTIONS:
                     if key in current_entry:
                         current_entry["!duplicate"] = key
                     if len(value) >= 2 and value[0] in ("'", '"') and value[-1] == value[0]:
@@ -112,7 +114,7 @@ def load_contractmesh_yml(path: Path) -> dict[str, Any]:
                     current_entry[key] = value
                 else:
                     current_entry[key] = str(parse_scalar(value))
-            elif section == "symbol_rules":
+            elif section in _SYMBOL_SECTIONS:
                 current_entry["!malformed"] = line
             continue
 
@@ -187,7 +189,7 @@ def normalize_manifest(data: dict[str, Any], source: str) -> dict[str, Any]:
         "mode": data.get("mode", "default"),
         "workspace_mapping_version": data.get("workspace_mapping_version", "v1"),
         "repos": normalized_repos,
-        "symbol_rules": data.get("symbol_rules", []),
+        **{section: data.get(section, []) for section in _SYMBOL_SECTIONS},
         "docs": docs,
         "lint": lint,
         "index": index,
@@ -234,7 +236,9 @@ def validate_manifest(workspace: Path, manifest: dict[str, Any]) -> list[str]:
     from .index_policy import validate_index_security
     from .symbol_rules import validate_symbol_rules
 
-    errors.extend(validate_symbol_rules(manifest.get("symbol_rules", [])))
+    errors.extend(validate_symbol_rules(
+        manifest.get("symbol_rules", []), manifest.get("symbol_bindings", []),
+    ))
 
     repo_names = [r.get("name", "") for r in manifest.get("repos") or []]
     errors.extend(

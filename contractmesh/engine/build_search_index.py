@@ -771,7 +771,8 @@ def main() -> int:
     repo_specs = [parse_repo_spec(r) for r in sys.argv[2].split(",") if r]
     ws_manifest = load_workspace_manifest(workspace)
     rules = ws_manifest.get("symbol_rules", [])
-    errors = validate_symbol_rules(rules)
+    bindings = ws_manifest.get("symbol_bindings", [])
+    errors = validate_symbol_rules(rules, bindings)
     if errors:
         raise SystemExit("[FAIL] " + "\n".join(errors))
     layout = ensure_workspace_dirs(workspace)
@@ -852,9 +853,9 @@ def main() -> int:
         cap_by_repo=index_flags.get("code_anchor_cap_by_repo"),
     )
     references = document_symbols(workspace, manifest_docs)
-    pending, imports = supplement_anchors(
+    pending, imports, unused_bindings = supplement_anchors(
         workspace, policy, manifest_docs, references, anchor_entries, anchor_by_repo,
-        index_flags, chunks_root, roles, WEIGHT_BY_KIND["code_anchor"],
+        index_flags, chunks_root, roles, WEIGHT_BY_KIND["code_anchor"], bindings,
     )
     for m, l, n in anchor_entries:
         apply_trust_fields(m)
@@ -878,6 +879,7 @@ def main() -> int:
         workspace, manifest_docs, references=references, pending=pending,
     )
     categories, sources, unused = classify(workspace, manifest_docs, imports, rules)
+    resolution_count = sum(len(d.get("symbol_resolutions", {})) for d in manifest_docs)
     diagnostics = {
         "explicit": crosslink_stats.explicit_unresolved,
         "inferred_only": crosslink_stats.inferred_unresolved,
@@ -939,6 +941,8 @@ def main() -> int:
             "symbol_categories": categories,
             "symbol_classification_sources": sources,
             "unused_symbol_rules": unused,
+            "unused_symbol_bindings": unused_bindings,
+            "symbol_resolution_count": resolution_count,
             "document_test_links": crosslink_stats.test_links,
             "crosslink_source_kinds": sorted(CROSSLINK_SOURCE_KINDS),
             "structural_edge_count": len(structural_edges),
@@ -998,6 +1002,9 @@ def main() -> int:
         print(f"  test_anchors_by_repo: {top}{more}")
     if unused:
         print(f"[WARN] unused symbol_rules indices: {unused}")
+    if unused_bindings:
+        print(f"[WARN] unused symbol_bindings indices: {unused_bindings}")
+    print(f"  symbol_resolutions={resolution_count}")
     print(f"  document_test_links={crosslink_stats.test_links}")
     for origin, names in diagnostics.items():
         print(f"  unresolved_{origin}={len(names)}")

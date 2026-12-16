@@ -74,7 +74,7 @@ anchors keep their slots.
 
 The second pass prefers a declaration in the document's repository and
 otherwise looks across repositories. Multiple candidates in the selected
-scope remain ambiguous. The extractor uses declaration patterns, so a name
+scope require evidence specific to the document. The extractor uses declaration patterns, so a name
 match is evidence to review. It does not establish runtime behavior.
 
 Run `contractmesh sync --force` after upgrading, then `contractmesh status`.
@@ -90,6 +90,33 @@ The total counter counts each name once per source document. Inspect
 `symbol_diagnostics` on a document in the manifest for its origin, reason
 and candidate paths when available. Use `contractmesh index --explain PATH`
 to see which symbols the last build discovered through document references.
+
+### Resolving ties
+
+Suppose `ConsolePage` is an explicit anchor and its contract mentions
+`Panel`. If two TSX files declare `Panel`, a named import in `ConsolePage`
+can identify the matching export. Another contract mentioning `Panel`
+needs its own evidence.
+
+The second pass checks imports only in unique first-pass anchors listed
+in the document's `related_anchors`. Java imports must match the package
+and the importing repository. Named TypeScript imports must identify one
+TSX export in the same repository. Relative paths and the convention
+`@/` → `src/` are supported. ContractMesh does not evaluate build settings
+or follow re-exports. Conflicting or insufficient evidence leaves the tie
+open. No inferred link becomes evidence for another automatic selection.
+
+A [symbol binding](manifest-reference.md#symbol_bindings) can select
+a specific declaration. The choice stays local to the document.
+`contractmesh doctor --symbols --json` lists these decisions in `resolutions`.
+Each row keeps the original `origin` (explicit or inferred) and records a
+`source` of `import` or `configured`. Neither implies human review.
+The manifest stores these records under `symbol_resolutions` on each source
+document. MCP `index_status` reports the number of resolved references in
+`symbol_resolution_count` and any `unused_symbol_bindings`.
+For an exact symbol hit, `impact_analysis` also returns the documents
+linked directly to that anchor. It does not expand their other anchors
+or follow another hop through their related contracts.
 
 ## Test references and symbol diagnostics
 
@@ -162,7 +189,7 @@ index:
 PHP references use the short names of classes, interfaces, traits and enums.
 A simple namespace import such as `use Vendor\Clock as Timer;` can supply
 evidence for an external name. Class names shared by multiple namespaces
-in the same scope stay ambiguous. The collector skips vendor trees, tests,
+in the same scope stay ambiguous without a binding. The collector skips vendor trees, tests,
 and symlinks. It uses declaration patterns without executing PHP.
 
 For Go, prefer qualified names in a document:
@@ -176,7 +203,7 @@ related_anchors:
 The indexer recognizes exported methods on pointer and value receivers,
 including generic receiver types, and signatures in named interfaces.
 A bare method name can link through an alias when the receiver is unique
-in scope. If several receivers match, `contractmesh doctor --symbols`
+in scope. If several receivers match without a binding, `contractmesh doctor --symbols`
 lists the candidates. Qualified methods remain searchable within the
 remaining anchor budget, without a reverse link from the ambiguous mention.
 The indexer does not infer which concrete type implements an interface.

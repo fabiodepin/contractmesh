@@ -1550,11 +1550,24 @@ def impact_analysis(
             related_limit=IMPACT_RELATED_MAX,
         )
     )
-    contracts = [_doc_ref(d) for d in seed_docs if d.get("kind") == "contract"]
-    adrs = [_doc_ref(d) for d in seed_docs if d.get("kind") == "adr"]
+    # Follow direct reverse links only for an exact symbol hit. Keep them out of
+    # the seeds so sibling anchors and transitive contracts cannot flood the graph.
+    exact = resolve_symbol_exact(query, symbol)
+    linked_ids = {
+        doc_id for anchor in primary_seed_docs
+        if exact and anchor.get("kind") == "code_anchor" and anchor.get("symbol") == exact
+        for doc_id in anchor.get("related_doc_ids", [])
+    }
+    evidence_docs = list(seed_docs)
+    if linked_ids:
+        linked_ids.difference_update(d["id"] for d in seed_docs)
+        linked = [d for d in manifest["documents"] if d.get("id") in linked_ids]
+        evidence_docs.extend(linked[:limit])
+    contracts = [_doc_ref(d) for d in evidence_docs if d.get("kind") == "contract"]
+    adrs = [_doc_ref(d) for d in evidence_docs if d.get("kind") == "adr"]
     context_docs = [
         _doc_ref(d)
-        for d in seed_docs
+        for d in evidence_docs
         if d.get("kind") in ("integrations", "architecture")
     ]
     # Only dedicated gap docs here; contracts already expose known_gap_ids on their refs.
@@ -1614,7 +1627,7 @@ def impact_analysis(
             "sources_consulted": _source_refs(all_refs + seed_sources),
             "retrieval_strategy": (
                 "contracts-first deterministic retrieval with trust ranking, "
-                "soft IDF, relative seed cutoff, and primary-related expansion"
+                "soft IDF, relative seed cutoff, direct symbol links and primary-related expansion"
             ),
             "note": "Direct code reads may still be needed before editing.",
         },
@@ -1841,6 +1854,8 @@ def index_status(workspace: Path, *, deep: bool = False) -> dict[str, Any]:
             "symbol_categories": build_stats.get("symbol_categories", {}),
             "symbol_classification_sources": build_stats.get("symbol_classification_sources", {}),
             "unused_symbol_rules": build_stats.get("unused_symbol_rules", []),
+            "unused_symbol_bindings": build_stats.get("unused_symbol_bindings", []),
+            "symbol_resolution_count": build_stats.get("symbol_resolution_count", 0),
             "unresolved_symbols": build_stats.get("unresolved_symbols", {}),
             "contract_symbols_unresolved_total": build_stats.get(
                 "contract_symbols_unresolved_total", 0

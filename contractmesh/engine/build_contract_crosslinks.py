@@ -124,7 +124,8 @@ def build_anchor_registry(
     by_id: dict[str, dict] = {}
     for doc in manifest_docs:
         by_id[doc["id"]] = doc
-        if doc.get("kind") != "code_anchor":
+        # A document-specific selection cannot become a global alias.
+        if doc.get("kind") != "code_anchor" or doc.get("resolution_only"):
             continue
         sym = doc.get("symbol")
         repo = doc.get("repo")
@@ -288,7 +289,10 @@ def apply_contract_crosslinks(
             resolved = resolve_anchor_ids(repo, sym, by_repo_symbol)
             if not resolved:
                 resolved = resolve_anchor_ids_any_repo(sym, by_repo_symbol)
-            issue = pending.get((repo, sym))
+            issue = pending.get((contract_id, sym))
+            decision = doc.get("symbol_resolutions", {}).get(sym)
+            if decision:
+                resolved = [decision["anchor_id"]]
             # Test evidence is separate from implementation. Never pick between homonyms.
             if not resolved and not issue and sym in tests:
                 matches = [t for t in tests[sym] if t["repo"] == repo] or tests[sym]
@@ -311,7 +315,7 @@ def apply_contract_crosslinks(
                 unresolved_unique.add(key)
                 if symbols[sym] == "explicit":
                     explicit.add(key)
-                if issue and issue["reason"] == "ambiguous":
+                if issue and (issue["reason"] == "ambiguous" or issue.get("ambiguous")):
                     ambiguous.add(key)
                 doc["symbol_diagnostics"].append({
                     "symbol": sym, "origin": symbols[sym],
