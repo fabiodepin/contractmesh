@@ -17,23 +17,16 @@ _NAMED_IMPORT = re.compile(
 )
 _OS_IMPORT = re.compile(r'^\s*(?:import\s+)?"os"\s*$', re.MULTILINE)
 _OS_CALL = re.compile(r"\bos\.([A-Z]\w*)\(")
-_DIRECTIVES = frozenset("""
-PrivateTmp BindReadOnlyPaths CapabilityBoundingSet ProtectSystem ProtectHome
-NoNewPrivileges ReadWritePaths ReadOnlyPaths RestrictAddressFamilies
-EnvironmentFile ExecStart ExecStop WorkingDirectory RuntimeDirectory
-RestartSec WantedBy MemoryMax TasksMax KillMode TimeoutStartSec
-""".split())
-_HEADERS = {"Forwarded", "Host", "Origin", "Referer", "Cookie", "Accept", "From",
-            "Subject", "Location", "Via", "Connection", "Date", "Server"}
 
 
 class ImportEvidence:
-    """Keep at most one policy-approved example per package and symbol."""
+    """Keep import examples and policy-approved Go call sites."""
 
     def __init__(self, wanted: set[str]):
         self.wanted = wanted
         self.hints = SourceHints(wanted)
         self.local = LocalImports()
+        self.os_calls: dict[str, set[str]] = defaultdict(set)
         self.packages: set[str] = set()
         self.examples: dict[str, dict[str, str]] = defaultdict(dict)
 
@@ -68,32 +61,34 @@ class ImportEvidence:
                 return
             for name in _OS_CALL.findall(masked):
                 if name in self.wanted:
-                    self.examples[name].setdefault("os", path)
+                    self.os_calls[name].add(path)
 
-    def lookup(self, name: str) -> dict | None:
-        matches = self.examples.get(name, {})
+    @staticmethod
+    def _go_example(name: str, text: str, calls: set[str]) -> str:
+        """An adjacent command or path can distinguish homonymous os calls."""
+        if len(calls) == 1:
+            return next(iter(calls))
+        terms = set()
+        for match in re.finditer(r"`" + re.escape(name) + r"`", text):
+            # Split away from the mention so truncated markup at the far end
+            # of the window cannot turn ordinary prose into a file hint.
+            before = text[max(0, match.start() - 160):match.start()].rpartition("\n")[2]
+            after = text[match.end():match.end() + 90].partition("\n")[0]
+            for parts in (before.rsplit("`", 2), after.split("`", 2)):
+                if len(parts) == 3:
+                    terms.update(re.findall(r"[a-z][a-z0-9_]+", parts[1].lower()))
+        local = [path for path in calls if Path(path).stem.lower() in terms]
+        return local[0] if len(local) == 1 else f"{len(calls)} eligible files"
+
+    def lookup(self, name: str, text: str = "") -> dict | None:
+        matches = dict(self.examples.get(name, {}))
+        if calls := self.os_calls.get(name):
+            matches["os"] = self._go_example(name, text, calls)
         if not matches or self.packages.intersection(matches):
             return None
         sources = [f"{pkg} import in {matches[pkg]}" for pkg in sorted(matches)]
         return {"category": "external", "evidence": " | ".join(sources),
                 "packages": sorted(matches)}
-
-
-def _context(name: str, text: str) -> dict:
-    for match in re.finditer(r"`" + re.escape(name) + r"`", text):
-        prefix = text[max(0, match.start() - 90):match.start()]
-        near = prefix + text[match.end():match.end() + 65]
-        if re.search(r"(?:\*\*no\*\*|\bremoved|\bnever create)\s*$", prefix, re.I):
-            return {"category": "absence", "evidence": "negative wording before the name"}
-        if name in _DIRECTIVES and re.search(r"systemd|\bunit\b|=|\.service\b", near, re.I):
-            return {"category": "configuration", "evidence": "systemd directive in configuration context"}
-        if re.search(r"\b(?:config(?:uration)? (?:key|option)|setting|directive)\s*$", prefix, re.I):
-            return {"category": "configuration", "evidence": "setting or directive named in context"}
-        if name in _HEADERS and re.search(r"header|X-Forwarded|trusted_domains|system-mail|HTTP", near, re.I):
-            return {"category": "header", "evidence": "header name in protocol context"}
-        if re.search(r"\b(?:labels?|placeholder|column chooser|display names?)\b[^.\n]{0,65}$", prefix, re.I):
-            return {"category": "label", "evidence": "UI wording before the name"}
-    return {"category": "unclassified"}
 
 
 def classify(
@@ -111,13 +106,23 @@ def classify(
         text = (workspace / doc["path"]).read_text(encoding="utf-8", errors="replace")
         for issue in issues:
             name = issue["symbol"]
-            if issue["reason"] != "not_found":
+            if issue["reason"] not in ("not_found", "context_only"):
                 issue["category"] = issue["reason"]
                 issue["classification_source"] = "structural"
             else:
-                inference = imports.lookup(name) or _context(name, text)
-                if inference["category"] == "unclassified":
-                    inference = imports.hints.lookup(name, text) or inference
+                if issue["reason"] == "context_only":
+                    category = issue["context"]
+                    lines = sorted({m["line"] for m in doc["symbol_mentions"][name]})
+                    location = ", ".join(map(str, lines))
+                    unit = "line" if len(lines) == 1 else "lines"
+                    inference = {"category": category, "evidence": f"{category} on document {unit} {location}"}
+                    if category == "literal":
+                        evidence = imports.hints.lookup(name, text)
+                        if evidence and evidence["category"] == "literal":
+                            inference = evidence
+                else:
+                    inference = (imports.lookup(name, text) or imports.hints.lookup(name, text)
+                                 or {"category": "unclassified"})
                 rule = by_key.get((doc["path"], name))
                 if rule is None:
                     issue.update(inference)

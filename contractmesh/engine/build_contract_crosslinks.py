@@ -4,8 +4,12 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .symbol_context import context_issue, context_only, mention_category
 
 CROSSLINK_SOURCE_KINDS = frozenset({"contract", "architecture", "integrations", "adr"})
 
@@ -91,29 +95,35 @@ def should_link_symbol(name: str, *, from_prose: bool = False) -> bool:
     return True
 
 
+def _mentions(text: str) -> Iterator[tuple[str, int, int]]:
+    """Preserve extraction priority. Quoted services also match the prose pattern."""
+    seen = set()
+    for pattern in (BACKTICK_SYMBOL_RE, BACKTICK_METHOD_RE, PROSE_SYMBOL_RE):
+        for match in pattern.finditer(text):
+            name = match[1]
+            key = (name, match.start(1))
+            if key not in seen and should_link_symbol(name, from_prose=pattern is PROSE_SYMBOL_RE):
+                seen.add(key)
+                yield name, match.start(), match.end()
+
+
 def extract_symbols_from_text(text: str) -> list[str]:
     """Symbols in document order; backticks first, then prose (deduped)."""
-    seen: set[str] = set()
-    ordered: list[str] = []
+    return list(dict.fromkeys(name for name, _, _ in _mentions(text)))
 
-    def add(sym: str, from_prose: bool = False) -> None:
-        if sym in seen:
-            return
-        if not should_link_symbol(sym, from_prose=from_prose):
-            return
-        seen.add(sym)
-        ordered.append(sym)
 
-    for m in BACKTICK_SYMBOL_RE.finditer(text):
-        add(m.group(1), from_prose=False)
-
-    for m in BACKTICK_METHOD_RE.finditer(text):
-        add(m.group(1))
-
-    for m in PROSE_SYMBOL_RE.finditer(text):
-        add(m.group(1), from_prose=True)
-
-    return ordered
+def _document_mentions(text: str) -> dict[str, list[dict]]:
+    starts = [0] + [match.end() for match in re.finditer("\n", text)]
+    result = {}
+    for name, start, end in _mentions(text):
+        line = bisect_right(starts, start)
+        prefix = text[max(starts[line - 1], start - 120):start]
+        suffix = text[end:end + 90].partition("\n")[0]
+        result.setdefault(name, []).append({
+            "line": line, "column": start - starts[line - 1] + 1,
+            "category": mention_category(name, prefix, suffix),
+        })
+    return result
 
 
 def build_anchor_registry(
@@ -236,8 +246,15 @@ def document_symbols(workspace: Path, docs: list[dict]) -> dict[str, dict[str, s
         if not path.is_file():
             continue
         symbols = dict.fromkeys(preferred_symbols_from_doc(doc), "explicit")
-        for symbol in extract_symbols_from_text(path.read_text(encoding="utf-8", errors="replace")):
+        contexts = {}
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for symbol, mentions in _document_mentions(text).items():
             symbols.setdefault(symbol, "inferred")
+            if any(m["category"] != "reference" for m in mentions):
+                contexts[symbol] = sorted(mentions, key=lambda m: (m["line"], m["column"]))
+        doc.pop("symbol_mentions", None)
+        if contexts:
+            doc["symbol_mentions"] = contexts
         result[doc["id"]] = symbols
     return result
 
@@ -293,6 +310,11 @@ def apply_contract_crosslinks(
             decision = doc.get("symbol_resolutions", {}).get(sym)
             if decision:
                 resolved = [decision["anchor_id"]]
+            elif not issue and (category := context_only(doc, sym, symbols[sym])):
+                # Only an exact code declaration can contradict an absence.
+                # Exclude tests, ServiceImpl fallbacks and unqualified method aliases.
+                paths = [by_id[aid]["path"] for aid in resolved if by_id[aid]["symbol"] == sym]
+                issue = context_issue(category, paths)
             # Test evidence is separate from implementation. Never pick between homonyms.
             if not resolved and not issue and sym in tests:
                 matches = [t for t in tests[sym] if t["repo"] == repo] or tests[sym]

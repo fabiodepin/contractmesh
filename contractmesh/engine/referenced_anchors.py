@@ -14,6 +14,7 @@ from .build_contract_crosslinks import build_anchor_registry
 from .index_policy import IndexPolicy
 from .symbol_diagnostics import ImportEvidence
 from .symbol_resolution import Candidate, explicit_sources
+from .symbol_context import context_issue, context_only
 from .php_go_symbols import go_methods, mask_php, php_declarations
 
 # Mask comments and multiline literals without moving declaration lines.
@@ -153,6 +154,12 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
             matches = [c for c in matches if c.repo == doc["repo"]] or matches
         paths = [f"{rel}:{line} ({name})" if kind.startswith("go_") else rel
                  for _, rel, line, kind, name in matches]
+        # Never materialize a supplemental declaration solely on the strength
+        # of a label or negation. Bindings are explicit, including stale ones.
+        if not binding and (category := context_only(doc, sym, origin)):
+            exact = [path for path, match in zip(paths, matches) if match.qualified == sym]
+            pending[key] = context_issue(category, exact)
+            continue
         if len(matches) > 1:
             extra_methods.update(c for c in matches if c.kind.startswith("go_"))
 

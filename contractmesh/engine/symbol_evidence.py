@@ -12,11 +12,6 @@ _CONSTANT = re.compile(r"\b([A-Z][A-Z0-9_]*)\s*=\s*$")
 _VALUE_CONTEXT = re.compile(
     r"\b(?:defaults?|(?:default|allowed|literal) values?|seed data|kind|mode|option)\b[^\n.]{0,60}$", re.I
 )
-_DESIGN_CONTEXT = re.compile(
-    r"\b(?:matches|mirrors|modeled after|modelled after|based on|visual reference:?)\s+"
-    r"(?:[\w.-]+\s+){0,3}$", re.I
-)
-_UI_TERMS = re.compile(r"\b(?:toolbar|layout|grid|buttons?|sidebar|styling|visual|design|UI)\b", re.I)
 
 
 class SourceHints:
@@ -76,10 +71,6 @@ class SourceHints:
                 return {"category": category, "evidence": hints[category]}
         for match in re.finditer(r"`" + re.escape(name) + r"`", document):
             prefix = document[max(0, match.start() - 100):match.start()]
-            near = prefix + document[match.end():match.end() + 90]
-            if _DESIGN_CONTEXT.search(prefix) and _UI_TERMS.search(near):
-                line = document.count("\n", 0, match.start()) + 1
-                return {"category": "design_reference", "evidence": f"UI comparison on document line {line}"}
             if ("constant" in hints or "literal" in hints) and _VALUE_CONTEXT.search(prefix):
                 return {"category": "literal", "evidence": hints.get("constant") or hints["literal"]}
         return None

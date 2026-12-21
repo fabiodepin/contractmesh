@@ -469,6 +469,11 @@ complete tool surface, including optional flag-gated tools.
 | `contractmesh self check` | Any directory | Validate the installed ContractMesh package and optional MCP runtime |
 | `contractmesh check --release` | ContractMesh source checkout | Run maintainer and release validation |
 
+A contract might use `Login` as a placeholder or say a page is absent.
+ContractMesh [checks the context of each mention](docs/retrieval-model.md#context-before-linking)
+before linking it to code. If a declaration matches a page described as
+absent, `contractmesh doctor --symbols` flags it for review.
+
 When two declarations share a name, ContractMesh checks imports in the
 document's explicit anchors. Inspect the selection and its evidence with
 `contractmesh doctor --symbols`. For a remaining tie, a

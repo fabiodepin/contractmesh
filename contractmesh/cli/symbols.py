@@ -15,9 +15,12 @@ def symbol_report(workspace: Path) -> dict:
         raise ValueError("Index predates symbol diagnostics")
     docs = {d["id"]: d for d in manifest["documents"]}
     issues = []
+    contexts = []
     resolutions = []
     tests = []
     for doc in docs.values():
+        for name, mentions in doc.get("symbol_mentions", {}).items():
+            contexts.append({"document": doc["path"], "symbol": name, "mentions": mentions})
         for symbol, resolution in doc.get("symbol_resolutions", {}).items():
             resolutions.append({"document": doc["path"], "symbol": symbol, **resolution})
         for issue in doc.get("symbol_diagnostics", []):
@@ -36,6 +39,7 @@ def symbol_report(workspace: Path) -> dict:
         "resolutions": sorted(resolutions, key=lambda i: (i["symbol"], i["document"])),
         "unresolved_symbols": stats["unresolved_symbols"],
         "issues": sorted(issues, key=lambda i: (i["origin"], i["category"], i["symbol"], i["document"])),
+        "contexts": sorted(contexts, key=lambda i: (i["symbol"], i["document"])),
         "test_links": tests,
     }
 
@@ -67,6 +71,9 @@ def doctor_symbols(workspace: Path, as_json: bool) -> int:
               f"{item['target']} ({item['qualified']}, {item['candidate_count']} candidates)")
         print(f"    {item['evidence']}")
     for item in report["issues"]:
+        if item.get("possible_contradiction"):
+            print(f"[WARN] {item['document']} describes {item['symbol']} as absent. "
+                  "Review the matching declaration.")
         if item["reason"] == "invalid_binding":
             print(f"[WARN] symbol_bindings[{item['binding_index']}] cannot uniquely match "
                   f"{item['target']} ({item['qualified']})")

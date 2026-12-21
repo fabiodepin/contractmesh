@@ -94,6 +94,19 @@ def detect_drift(
                 }
             )
 
+    for doc in manifest.get("documents", []):
+        for issue in doc.get("symbol_diagnostics", []):
+            if issue.get("possible_contradiction"):
+                findings.append({
+                    "drift_type": "declared_absence",
+                    "summary": (f"{doc['path']} describes {issue['symbol']} as absent. "
+                                "Review the matching declaration."),
+                    "path": doc["path"], "symbol": issue["symbol"],
+                    "contract_id": doc.get("external_id"),
+                    "candidates": issue["candidates"],
+                    "source_type": "drift", "trust_level": "detected_mismatch",
+                })
+
     if openapi_enabled:
         openapi_count = sum(
             1 for d in manifest.get("documents", []) if d.get("kind") == "openapi_spec"

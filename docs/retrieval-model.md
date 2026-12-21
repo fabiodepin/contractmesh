@@ -84,12 +84,55 @@ The MCP tool `index_status` exposes `unresolved_symbols` with three lists:
 - `inferred_only` contains remaining unresolved names extracted from text.
 - `ambiguous` is a subset of the first two groups, counted once in the total.
 
-Only explicit unresolved names generate anchor drift findings. The existing
+Only explicit unresolved names generate `anchor_unresolved` findings. The existing
 unique counter still counts repository and symbol pairs across both groups.
 The total counter counts each name once per source document. Inspect
 `symbol_diagnostics` on a document in the manifest for its origin, reason
 and candidate paths when available. Use `contractmesh index --explain PATH`
 to see which symbols the last build discovered through document references.
+
+### Context before linking
+
+A shared name can have different meanings across documents, or even on
+one line. Consider this contract.
+
+```markdown
+The email field placeholder is `Login`.
+There is **no** `SecurityPage`.
+The toolbar label is `Preview`. Render `Preview` in the content area.
+```
+
+ContractMesh checks each mention before linking an inferred name. It
+recognizes nearby cues for UI labels, stated absences, design comparisons,
+headers, configuration and literal values. The rules use bounded text on
+the same line. They recognize common English phrases and selected Portuguese
+phrases such as `não existe` and `rótulo`. They cannot establish the meaning
+of arbitrary prose.
+
+- A global import or component named `Login` cannot turn this placeholder
+  into an implementation link.
+- An eligible declaration of `SecurityPage` triggers a review warning.
+  With drift enabled the finding is `declared_absence`. A same-name test
+  or a `ServiceImpl` fallback alone cannot trigger that warning. Check
+  whether the declaration is relevant to the scope of the statement.
+- The second mention of `Preview` keeps normal resolution eligible. An
+  explicit `related_anchors` entry or a `symbol_bindings` selection also
+  preserves the normal checks, including diagnostics for stale bindings.
+
+When all mentions are contextual, the reference stays in the diagnostic
+totals with `reason: context_only`. It creates no code or test link, does
+not consume supplemental anchor capacity and cannot cause reverse links
+in `impact_analysis`. A curated anchor remains independently searchable.
+Use `contractmesh doctor --symbols --json` to inspect `contexts`. Entries
+include the category, line and column of each occurrence for names with a
+contextual cue. The manifest stores these under `symbol_mentions`. Locations
+start at one, including the opening backtick for inline code.
+
+For an external Go `os` call with several eligible source files, a nearby
+inline command or path can identify a unique filename stem. For example,
+`queue-clean` near `RemoveAll` can select `queue.go` as evidence. If the
+match is inconclusive, the report gives the number of eligible files.
+This is advisory evidence and never creates a code link.
 
 ### Resolving ties
 
