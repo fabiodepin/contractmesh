@@ -229,6 +229,9 @@ def get_doc_chunks(
             {"error": "doc_not_found", "doc_id": doc_id},
             ensure_ascii=False,
         )
+    if not chunks and max_chunks > 0 and max_chars > 0:
+        return json.dumps({"error": "chunk_not_found", "doc_id": doc_id,
+                           "hint": "contractmesh sync --force"}, ensure_ascii=False)
     return json.dumps(
         {"doc_id": doc_id, "path": doc_path_from_manifest(manifest, doc_id), "chunks": chunks},
         ensure_ascii=False,
@@ -473,7 +476,8 @@ def index_status(deep: bool = False) -> str:
     Check recommend_rebuild, generated_at_age_hours, gaps_by_prefix,
     openapi_spec_count (0 with openapi on → collect/discover specs), missing_chunks_count.
     embedding_status is "disabled" when index.embeddings is off.
-    deep=true adds stale_count (slower).
+    Check chunk_path_collisions. deep=true adds stale_count and verifies
+    document and chunk IDs (invalid_chunk_files_count, slower).
     symbol_review separates pending and explained references. Use symbol_diagnostics for details.
     Includes index_policy (mode/include/exclude/stats from last build when available).
     """

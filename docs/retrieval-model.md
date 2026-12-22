@@ -27,6 +27,22 @@ question
 MCP is only the exposure protocol. The product is the knowledge layer that the
 MCP tools expose.
 
+## Chunk integrity
+
+Each document, code anchor and test anchor has a JSONL file under
+`.contractmesh/index/chunks/`. The filename is the SHA-256 digest of the
+full, case-sensitive document ID. Public document and chunk IDs stay the same.
+Repeated declarations of the same symbol in one file share a public anchor ID.
+The index keeps the last definition for that ID and counts it once.
+Retrieval checks each row's document ID, numbered
+chunk ID and the expected number of rows before returning any text from the file.
+
+`index_status()` reports `chunk_path_collisions` even if both paths exist.
+`index_status(deep=true)` also reads the files and reports
+`invalid_chunk_files_count` (null when unchecked). A collision or invalid
+file sets `recommend_rebuild`. Run `contractmesh sync --force`, then
+`contractmesh check` to verify the rebuilt index.
+
 ## Why Not Just Vector RAG?
 
 Vector retrieval starts with similarity. ContractMesh starts with intent:

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .chunk_ids import chunk_id_for
-from .workspace_paths import chunk_rel_path, workspace_layout
+from .workspace_paths import chunk_rel_path
 from .index_policy import IndexPolicy, load_index_policy
 
 CHUNK_STRATEGY = "code-anchor-v1"
@@ -179,13 +179,6 @@ def anchor_id_for(repo: str, rel_path: str, symbol: str) -> str:
     return f"anchor:{repo}:{norm}#{symbol}"
 
 
-def anchor_chunk_slug(repo: str, rel_path: str, symbol: str) -> str:
-    norm = rel_path.replace("\\", "/")
-    base = norm.replace("/", "-").replace(".", "-")
-    sym = re.sub(r"[^a-zA-Z0-9]+", "-", symbol)
-    return f"{repo}-anchor-{base}-{sym}"[:180]
-
-
 def curated_anchor_keywords(
     repo: str, symbol: str, anchor_type: str, language: str
 ) -> list[str]:
@@ -317,11 +310,9 @@ def write_anchor(
 ) -> tuple[dict, dict, int]:
     doc_id = anchor_id_for(repo, rel_path, symbol)
     keywords = curated_anchor_keywords(repo, symbol, anchor_type, language)
-    slug = anchor_chunk_slug(repo, rel_path, symbol)
     chunk_dir = chunks_root / repo
     chunk_dir.mkdir(parents=True, exist_ok=True)
-    layout = workspace_layout(workspace)
-    chunk_rel = chunk_rel_path(layout, repo, slug)
+    chunk_rel = chunk_rel_path(repo, doc_id)
     chunk_abs = workspace / chunk_rel
 
     row = {
@@ -1115,6 +1106,9 @@ def collect_code_anchors(
                 )
             )
 
+        # A repeated definition in the same file has the same public anchor ID.
+        # Keep its last definition, matching the row written by write_anchor.
+        repo_entries = list({entry[0]["id"]: entry for entry in repo_entries}.values())
         if len(repo_entries) > cap:
             repo_entries.sort(key=anchor_sort_key)
             total = len(repo_entries)

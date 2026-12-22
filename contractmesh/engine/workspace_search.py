@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,7 +22,7 @@ from .build_contract_crosslinks import (
     build_related_anchors_for_hit,
     rank_code_anchor_ids,
 )
-from .chunk_ids import parse_chunk_id
+from .chunk_ids import chunk_id_for, parse_chunk_id
 from .trust_metadata import trust_rank
 from .symbol_review import review_summary
 
@@ -369,6 +370,7 @@ def doc_passes_filters(
 def _iter_chunk_rows(
     workspace: Path, local_by_id: dict[str, dict], doc_id: str
 ) -> list[dict]:
+    """Validate the whole file before exposing any section to search or MCP."""
     loc = local_by_id.get(doc_id)
     if not loc:
         return []
@@ -379,15 +381,21 @@ def _iter_chunk_rows(
     if not abs_chunk.is_file():
         return []
     rows: list[dict] = []
-    with abs_chunk.open(encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                rows.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
+    try:
+        with abs_chunk.open(encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                if (not isinstance(row, dict) or row.get("doc_id") != doc_id
+                        or row.get("chunk_id") != chunk_id_for(doc_id, len(rows))
+                        or not isinstance(row.get("text"), str)):
+                    return []
+                rows.append(row)
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return []
+    if len(rows) != loc.get("chunk_count"):
+        return []
     return rows
 
 
@@ -1793,6 +1801,8 @@ def index_status(workspace: Path, *, deep: bool = False) -> dict[str, Any]:
                 "total_chunks": 0,
                 "embedding_status": None,
                 "missing_chunks_count": 0,
+                "chunk_path_collisions": 0,
+                "invalid_chunk_files_count": None,
                 "stale_check": "skipped",
             }
         )
@@ -1802,6 +1812,9 @@ def index_status(workspace: Path, *, deep: bool = False) -> dict[str, Any]:
     local_by_id: dict[str, dict] = {}
     total_chunks = 0
     missing_chunks = 0
+    seen_paths: set[str] = set()
+    collisions: set[str] = set()
+    invalid_files = 0
     code_anchor_count = 0
     test_anchor_count = 0
     code_anchor_by_repo: dict[str, int] = {}
@@ -1821,8 +1834,17 @@ def index_status(workspace: Path, *, deep: bool = False) -> dict[str, Any]:
             local_by_id[d["id"]] = d
             total_chunks += int(d.get("chunk_count", 0))
             cp = d.get("chunk_path")
-            if cp and not (workspace / cp).is_file():
+            if not cp or not (workspace / cp).is_file():
                 missing_chunks += 1
+                continue
+            # Legacy slugs can alias on another filesystem even when both paths exist.
+            key = unicodedata.normalize("NFC", cp).casefold()
+            if key in seen_paths:
+                collisions.add(key)
+            seen_paths.add(key)
+            if deep and not _iter_chunk_rows(workspace, local_by_id, d["id"]):
+                invalid_files += 1
+    missing_chunks += sum(d["id"] not in local_by_id for d in manifest.get("documents", []))
 
     build_stats = manifest.get("build_stats") or {}
     generated_at = manifest.get("generated_at")
@@ -1854,6 +1876,8 @@ def index_status(workspace: Path, *, deep: bool = False) -> dict[str, Any]:
             "embedding_status": embedding_status,
             "embeddings_enabled": embeddings_enabled,
             "missing_chunks_count": missing_chunks,
+            "chunk_path_collisions": len(collisions),
+            "invalid_chunk_files_count": invalid_files if deep else None,
             "code_anchor_count": code_anchor_count,
             "test_anchor_count": test_anchor_count,
             "code_anchor_by_repo": code_anchor_by_repo,
@@ -1868,10 +1892,6 @@ def index_status(workspace: Path, *, deep: bool = False) -> dict[str, Any]:
             "embeddings_hint": embeddings_status_hint(
                 embeddings_enabled=embeddings_enabled,
                 embedding_status=embedding_status,
-            ),
-            "recommend_rebuild": recommend_index_rebuild(
-                age_hours=age_hours,
-                missing_chunks=missing_chunks,
             ),
             "document_test_links": build_stats.get("document_test_links", 0),
             "symbol_categories": build_stats.get("symbol_categories", {}),
@@ -1925,13 +1945,13 @@ def index_status(workspace: Path, *, deep: bool = False) -> dict[str, Any]:
     else:
         out["stale_check"] = "skipped"
 
-    out["recommend_rebuild"] = recommend_index_rebuild(
+    out["recommend_rebuild"] = bool(collisions or invalid_files) or recommend_index_rebuild(
         age_hours=age_hours,
         missing_chunks=missing_chunks,
         stale_count=stale_count,
     )
 
-    if not out["manifest_exists"] or missing_chunks > 0:
-        out["index_build_hint"] = INDEX_BUILD_HINT
+    if collisions or invalid_files:
+        out["index_build_hint"] = "contractmesh sync --force"
 
     return out

@@ -1,8 +1,3 @@
-class ExampleService:
-    """Minimal code anchor used by the basic workspace scaffold."""
-
-    def greet(self, name: str) -> str:
-        return f"Hello, {name}!"
 """Example application service for ContractMesh basic workspace smoke tests."""
 
 

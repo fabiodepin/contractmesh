@@ -700,6 +700,9 @@ def cmd_status(args: argparse.Namespace) -> int:
             f"Index:      {layout.manifest_path.relative_to(workspace)} "
             f"({st.get('total_docs', 0)} docs{age_s})"
         )
+        if st["chunk_path_collisions"] or st["missing_chunks_count"]:
+            print(f"Chunks:     {st['chunk_path_collisions']} path collisions, "
+                  f"{st['missing_chunks_count']} missing (run: contractmesh sync --force)")
         if review := st.get("symbol_review"):
             print(f"References: {review['pending']} pending, {review['explained']} explained "
                   f"({review['pending_unique']} names need review)")
@@ -765,6 +768,12 @@ def cmd_check(args: argparse.Namespace) -> int:
         return cmd_check_release(args)
     workspace = resolve_workspace_arg(args)
     errors = _validate_workspace_docs(workspace)
+    if not errors:
+        st = index_status(workspace, deep=True)
+        if st["missing_chunks_count"] or st["chunk_path_collisions"] or st["invalid_chunk_files_count"]:
+            errors.append(f"Chunk integrity: {st['missing_chunks_count']} missing, "
+                          f"{st['chunk_path_collisions']} path collisions, "
+                          f"{st['invalid_chunk_files_count']} invalid files. Run contractmesh sync --force.")
     if errors:
         for err in errors:
             print(f"[FAIL] {err}")

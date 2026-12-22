@@ -21,7 +21,9 @@ if you previously ran `contractmesh index`. A manual index build invalidates
 that baseline.
 
 An unchanged index is reused until the next sync after 24 hours, or until
-index files or referenced chunks go missing. Use `--force` after upgrading
+index files or referenced chunks go missing. Sync also rebuilds an older
+index when two entries share a filename after case or Unicode normalization.
+Use `--force` after upgrading
 the tool or restoring files with preserved metadata. Use `--quiet` to
 suppress successful output. Failures return a nonzero exit code.
 

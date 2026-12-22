@@ -326,16 +326,6 @@ def doc_id_for(repo: str, rel_path: str, repo_root_rel: str | None = None) -> st
     return f"doc:{repo}:{slug}"
 
 
-def chunk_slug_for(rel_path: str, repo: str, repo_root_rel: str | None = None) -> str:
-    norm = rel_path.replace("\\", "/")
-    if repo == WORKSPACE_REPO:
-        rest = norm
-    else:
-        prefix = f"{repo_root_rel or repo}/".replace("\\", "/")
-        rest = norm[len(prefix) :] if norm.startswith(prefix) else norm
-    return rest.replace("/", "-").replace(".md", "")
-
-
 def build_links(
     workspace: Path,
     repo: str,
@@ -472,12 +462,10 @@ def index_markdown_file(
     apply_trust_fields(manifest_doc)
 
     raw_chunks = split_chunks(text, title, kind=kind)
-    slug = chunk_slug_for(rel_path, repo, repo_root_rel=repo_root_rel)
     chunk_repo = repo if repo != WORKSPACE_REPO else "_workspace"
     chunk_dir = chunks_root / chunk_repo
     chunk_dir.mkdir(parents=True, exist_ok=True)
-    layout = workspace_layout(workspace)
-    chunk_rel = chunk_rel_path(layout, chunk_repo, slug)
+    chunk_rel = chunk_rel_path(chunk_repo, doc_id)
     chunk_abs = workspace / chunk_rel
 
     with chunk_abs.open("w", encoding="utf-8") as f:
@@ -653,9 +641,7 @@ def _index_openapi_file(
         manifest_doc["role"] = roles[repo]
     apply_trust_fields(manifest_doc)
     text = path.read_text(encoding="utf-8", errors="replace")[:SINGLE_CHUNK_BYTES]
-    slug = chunk_slug_for(rel, repo)
-    layout = workspace_layout(workspace)
-    chunk_rel = chunk_rel_path(layout, repo, slug)
+    chunk_rel = chunk_rel_path(repo, doc_id)
     chunk_abs = workspace / chunk_rel
     chunk_abs.parent.mkdir(parents=True, exist_ok=True)
     row = {

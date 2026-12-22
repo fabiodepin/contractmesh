@@ -88,13 +88,16 @@ def sync_index(workspace: Path, *, force: bool = False, quiet: bool = False) -> 
                 and layout.manifest_path.is_file() and layout.local_index_path.is_file()
                 and 0 <= time.time() - layout.manifest_path.stat().st_mtime < 86400):
             try:
-                if not index_status(workspace)["missing_chunks_count"]:
+                status = index_status(workspace)
+                if not status["missing_chunks_count"] and not status["chunk_path_collisions"]:
                     return False
             except (ValueError, KeyError, TypeError, AttributeError):
                 pass  # Invalid cached JSON. Rebuild from source.
         stamp.unlink(missing_ok=True)
         _run_build(workspace, quiet=quiet)
-        if not layout.local_index_path.is_file() or index_status(workspace)["missing_chunks_count"]:
+        status = index_status(workspace)
+        if (not layout.local_index_path.is_file() or status["missing_chunks_count"]
+                or status["chunk_path_collisions"]):
             raise ValueError("Incomplete index. Run contractmesh sync --force.")
         if fingerprint(workspace) != before:
             raise ValueError("Workspace changed during indexing. Run contractmesh sync again.")

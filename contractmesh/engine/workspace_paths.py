@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -94,8 +95,10 @@ def ensure_workspace_dirs(workspace: Path) -> WorkspaceLayout:
     return layout
 
 
-def chunk_rel_path(layout: WorkspaceLayout, chunk_repo: str, slug: str) -> str:
-    return f".contractmesh/index/chunks/{chunk_repo}/{slug}.jsonl"
+def chunk_rel_path(chunk_repo: str, doc_id: str) -> str:
+    """Keep public IDs intact and filenames bounded on case-insensitive filesystems."""
+    key = hashlib.sha256(doc_id.encode("utf-8")).hexdigest()
+    return f".contractmesh/index/chunks/{chunk_repo}/{key}.jsonl"
 
 
 def relative_to_workspace(workspace: Path, path: Path) -> str:
