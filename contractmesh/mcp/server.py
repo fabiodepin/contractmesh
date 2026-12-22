@@ -16,6 +16,7 @@ from contractmesh.engine.git_workspace_tools import (
 )
 from contractmesh.engine.preflight_change import preflight_change as compute_preflight_change
 from contractmesh.engine.obligations.completion_service import compute_completion_check
+from contractmesh.engine.symbol_review import ReviewUnavailable, symbol_diagnostics as compute_symbol_diagnostics
 from contractmesh.engine.workspace_search import (
     DEFAULT_MAX_CHARS,
     FETCH_HITS_DEFAULT_LIMIT,
@@ -440,6 +441,32 @@ def evolution_trace(
 
 
 @mcp.tool()
+def symbol_diagnostics(
+    status: str = "pending", reason: str | None = None, origin: str | None = None,
+    source: str | None = None, limit: int = 20, offset: int = 0,
+) -> str:
+    """Review symbol references in the last index without rebuilding.
+
+    status: pending (default), explained or all. Filter by reason from
+    index_status.symbol_review.by_reason, origin (explicit or inferred), or
+    source (inferred, configured, reviewed, structural or unknown).
+    Global totals stay fixed. matched counts filtered document references.
+    Use next_offset for more results. limit must be between 1 and 100.
+    """
+    try:
+        manifest, _ = _load_or_error()
+        result = compute_symbol_diagnostics(manifest, status=status, reason=reason, origin=origin,
+                                            source=source, limit=limit, offset=offset)
+    except IndexNotFoundError as exc:
+        result = {"error": "index_not_found", "message": str(exc), "hint": exc.hint}
+    except ReviewUnavailable as exc:
+        result = {"error": "diagnostics_unavailable", "message": str(exc), "hint": "contractmesh sync --force"}
+    except ValueError as exc:
+        result = {"error": "invalid_query", "message": str(exc)}
+    return json.dumps(result, ensure_ascii=False, indent=2)
+
+
+@mcp.tool()
 def index_status(deep: bool = False) -> str:
     """Call first: index health before fetch_hits.
 
@@ -447,6 +474,7 @@ def index_status(deep: bool = False) -> str:
     openapi_spec_count (0 with openapi on → collect/discover specs), missing_chunks_count.
     embedding_status is "disabled" when index.embeddings is off.
     deep=true adds stale_count (slower).
+    symbol_review separates pending and explained references. Use symbol_diagnostics for details.
     Includes index_policy (mode/include/exclude/stats from last build when available).
     """
     return json.dumps(

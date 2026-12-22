@@ -76,6 +76,7 @@ Generated artifacts:
 | Tool | Use |
 | --- | --- |
 | `index_status` | Call first. Checks age, missing chunks and rebuild recommendation. |
+| `symbol_diagnostics` | [Review pending or explained symbol references](../retrieval-model.md#reviewing-symbol-references) by reason, origin or classification source. |
 | `fetch_hits` | Main retrieval call. Returns metadata, text and related anchors. |
 | `impact_analysis` | Builds a Change Impact Graph with contracts, ADRs, owners, anchors, tests and gaps. |
 | `preflight_change` | Compact preflight card (`card.text`) + `details` JSON; soft block via `agent_policy` on HIGH risk. Accepts `symbol`/`symbols`, `paths`, or `contract_ids`. |

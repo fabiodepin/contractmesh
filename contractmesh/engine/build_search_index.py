@@ -21,6 +21,7 @@ from .chunk_ids import chunk_id_for
 from .build_contract_crosslinks import CROSSLINK_SOURCE_KINDS, apply_contract_crosslinks, document_symbols
 from .referenced_anchors import supplement_anchors
 from .symbol_diagnostics import classify
+from .symbol_review import review_summary
 from .symbol_rules import validate_symbol_rules
 from .index_policy import IndexPolicy, load_index_policy
 from .workspace_manifest import load_workspace_manifest
@@ -1013,6 +1014,9 @@ def main() -> int:
         print(f"[WARN] unused symbol_rules indices: {unused}")
     if unused_bindings:
         print(f"[WARN] unused symbol_bindings indices: {unused_bindings}")
+    if review := review_summary(manifest):
+        print(f"  symbol_references_pending={review['pending']}")
+        print(f"  symbol_references_explained={review['explained']}")
     print(f"  symbol_resolutions={resolution_count}")
     print(f"  document_test_links={crosslink_stats.test_links}")
     for origin, names in diagnostics.items():

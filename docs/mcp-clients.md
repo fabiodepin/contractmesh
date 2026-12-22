@@ -112,6 +112,7 @@ Use a stdio-compatible MCP server entry:
 | Tool | Use |
 | --- | --- |
 | `index_status` | Check index health before retrieval. |
+| `symbol_diagnostics` | [Review pending or explained symbol references](retrieval-model.md#reviewing-symbol-references) by reason, origin or classification source. |
 | `fetch_hits` | Retrieve grounded docs, chunks and related anchors. |
 | `impact_analysis` | Build a Change Impact Graph with contracts, ADRs, owners, anchors, tests and gaps before changing behavior. |
 | `preflight_change` | Preflight card before editing (`symbol` / `symbols` / `paths` / `contract_ids`). |

@@ -196,6 +196,67 @@ are grouped as `mixed`. Names without sufficient evidence stay `unclassified`.
 All these categories remain in the unresolved count. Explicit unresolved
 references still produce drift findings when drift detection is enabled.
 
+### Reviewing symbol references
+
+`contractmesh status` and MCP `index_status` separate references that need
+review from those with explanations. Use `contractmesh doctor --symbols`
+for the full report, or narrow the results.
+
+```sh
+contractmesh doctor --symbols --pending
+contractmesh doctor --symbols --reason invalid_binding --json
+contractmesh doctor --symbols --pending --origin explicit
+contractmesh doctor --symbols --explained --source configured
+```
+
+The JSON field `symbol_review` summarizes the whole index. Its `pending`
+and `explained` counts add up to `occurrences`, one per document and
+symbol. `pending_unique` counts repository and symbol pairs with at least
+one pending reference. `explained_only_unique` counts the rest. These add
+up to `unique`. If two contracts mention `Clock` and only one requires an
+explicit link, both references keep their own status. The name counts
+once as pending until the explicit link has a destination.
+
+Each issue keeps its original `origin`, `reason`, `category` and
+`classification_source`. The additional `review_status` is `pending` or
+`explained`. A pending issue can have multiple `review_reasons`. For
+example, an invalid binding can leave an explicit name ambiguous.
+`symbol_review.by_reason` counts each applicable reason, so its entries
+can overlap.
+
+| Review reason | What to check |
+| --- | --- |
+| `explicit_unresolved` | An explicit reference still needs a target, even with a classification rule. |
+| `ambiguous` | Multiple candidate declarations or tests remain. |
+| `invalid_binding` | A configured target failed to match uniquely. |
+| `capacity` | The index could not add a candidate within the anchor cap. |
+| `unclassified` | A reference lacks a usable classification or evidence. |
+| `possible_contradiction` | A document describes an absent declaration that appears in eligible code. |
+| `mixed_context` | Mentions in one document give conflicting contextual cues. |
+
+Other references with evidence are explained. The `explained_by_source`
+counts distinguish inference, configuration and recorded human review.
+Ties between example imports do not by themselves create a declaration
+ambiguity. Explanations never create links or suppress drift. Unused rules
+and bindings remain separate warnings because they may have no current
+reference.
+
+Filters combine. `--origin` selects `explicit` or `inferred`. `--source`
+selects `inferred`, `configured`, `reviewed`, `structural` or `unknown`.
+`--reason` accepts a review reason from the table. The CLI shows all rows
+by default. MCP `symbol_diagnostics()` defaults to pending references.
+Use `symbol_diagnostics(status="all")` or `status="explained"` to change
+the view. The MCP tool accepts `origin`, `source` and `reason` and returns
+20 rows by default. Pass `next_offset` as `offset` for the next page.
+The maximum `limit` is 100.
+
+`matched` counts filtered references and `returned` counts rows on the
+current page. Summary totals stay global. A filtered CLI report limits
+`issues`, `contexts` and `local_usages` to matching pairs and leaves
+`resolutions` and `test_links` empty. The full CLI JSON preserves the
+original lists and ordering. Both interfaces read the last completed
+index. If review data is unavailable, run `contractmesh sync --force`.
+
 ### Choosing evidence for a document
 
 `contractmesh doctor --symbols` shows where a source example came from.

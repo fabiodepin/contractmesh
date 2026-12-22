@@ -465,9 +465,17 @@ complete tool surface, including optional flag-gated tools.
 | `contractmesh graph` | Initialized project | Export the indexed knowledge graph as JSON |
 | `contractmesh mcp` | Initialized project | Start the MCP server for that workspace |
 | `contractmesh doctor` | Any directory | Diagnose installation and workspace setup |
-| `contractmesh doctor --symbols [--json]` | Indexed project | Inspect [unresolved names, evidence and linked tests](docs/retrieval-model.md#test-references-and-symbol-diagnostics) |
+| `contractmesh doctor --symbols [--json]` | Indexed project | Inspect [pending and explained references](docs/retrieval-model.md#reviewing-symbol-references), evidence and linked tests |
 | `contractmesh self check` | Any directory | Validate the installed ContractMesh package and optional MCP runtime |
 | `contractmesh check --release` | ContractMesh source checkout | Run maintainer and release validation |
+
+Start with `contractmesh doctor --symbols --pending` to see what needs
+review. A missing local anchor can be expected. For example, a reference
+to the Java type `Clock` may already be explained by an import. Listing
+`Clock` explicitly in `related_anchors` still requires a destination.
+Run `contractmesh doctor --symbols --explained --source configured` to
+inspect project classifications. MCP clients can call `symbol_diagnostics()`
+to see pending references.
 
 A contract might use `Login` as a placeholder or say a page is absent.
 ContractMesh [checks the context of each mention](docs/retrieval-model.md#context-before-linking)

@@ -17,6 +17,7 @@ from pathlib import Path
 
 from contractmesh.engine.bootstrap_suggest import suggest_bootstrap, write_bootstrap_suggestions
 from contractmesh.engine.export_workspace_graph import export_graph
+from contractmesh.engine.symbol_review import ORIGINS, REASONS, SOURCES
 from contractmesh.engine.workspace_manifest import load_workspace_manifest, repo_specs, validate_manifest
 from contractmesh.engine.workspace_paths import (
     WORKSPACE_NOT_FOUND_MSG,
@@ -699,9 +700,14 @@ def cmd_status(args: argparse.Namespace) -> int:
             f"Index:      {layout.manifest_path.relative_to(workspace)} "
             f"({st.get('total_docs', 0)} docs{age_s})"
         )
+        if review := st.get("symbol_review"):
+            print(f"References: {review['pending']} pending, {review['explained']} explained "
+                  f"({review['pending_unique']} names need review)")
+        else:
+            print("References: review unavailable (run: contractmesh sync --force)")
         diagnostics = st.get("unresolved_symbols")
         if diagnostics:
-            print(f"Unresolved: {len(diagnostics['explicit'])} explicit, "
+            print(f"No anchor:  {len(diagnostics['explicit'])} explicit, "
                   f"{len(diagnostics['inferred_only'])} inferred only "
                   f"({len(diagnostics['ambiguous'])} ambiguous across both groups)")
     else:
@@ -838,12 +844,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         from contractmesh.cli.symbols import doctor_symbols
 
         try:
-            return doctor_symbols(resolve_workspace_arg(args), args.json)
+            return doctor_symbols(resolve_workspace_arg(args), args.json, status=args.status,
+                                  reason=args.reason, origin=args.origin, source=args.source)
         except FileNotFoundError as exc:
             print(str(exc), file=sys.stderr)
             return 1
-    if args.json:
-        print("[FAIL] --json requires --symbols", file=sys.stderr)
+    if args.json or args.status != "all" or args.reason or args.origin or args.source:
+        message = "--json requires --symbols" if args.json else "symbol filters require --symbols"
+        print(f"[FAIL] {message}", file=sys.stderr)
         return 2
     print("== ContractMesh doctor ==")
     print(f"python: {sys.version.split()[0]}")
@@ -1089,7 +1097,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     doctor.add_argument("--symbols", action="store_true", help="show unresolved references and linked tests")
     doctor.add_argument("--json", action="store_true", help="print --symbols as JSON")
-    doctor.set_defaults(func=cmd_doctor)
+    view = doctor.add_mutually_exclusive_group()
+    view.add_argument("--pending", dest="status", action="store_const", const="pending",
+                      help="show only --symbols references that need review")
+    view.add_argument("--explained", dest="status", action="store_const", const="explained",
+                      help="show only --symbols references with an explanation")
+    doctor.add_argument("--reason", choices=REASONS, help="filter --symbols by review reason")
+    doctor.add_argument("--origin", choices=ORIGINS, help="filter --symbols by reference origin")
+    doctor.add_argument("--source", choices=SOURCES, help="filter --symbols by classification source")
+    doctor.set_defaults(func=cmd_doctor, status="all")
 
     p_bootstrap = sub.add_parser(
         "bootstrap",

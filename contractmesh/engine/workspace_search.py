@@ -23,6 +23,7 @@ from .build_contract_crosslinks import (
 )
 from .chunk_ids import parse_chunk_id
 from .trust_metadata import trust_rank
+from .symbol_review import review_summary
 
 GAP_ID_RE = re.compile(r"\b[A-Z]{2,5}(?:-[A-Z0-9]+){1,5}-[0-9]{2,}\b")
 PASCAL_TOKEN_RE = re.compile(r"^[A-Z][a-zA-Z0-9]+$")
@@ -1874,6 +1875,7 @@ def index_status(workspace: Path, *, deep: bool = False) -> dict[str, Any]:
             ),
             "document_test_links": build_stats.get("document_test_links", 0),
             "symbol_categories": build_stats.get("symbol_categories", {}),
+            "symbol_review": review_summary(manifest),
             "external_evidence_scopes": build_stats.get("external_evidence_scopes", {}),
             "symbol_classification_sources": build_stats.get("symbol_classification_sources", {}),
             "unused_symbol_rules": build_stats.get("unused_symbol_rules", []),
