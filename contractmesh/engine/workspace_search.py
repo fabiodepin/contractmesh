@@ -1500,6 +1500,24 @@ def related_tests(
     }, None
 
 
+def local_usage_refs(
+    manifest: dict, *, symbols: set[str], repo: str | list[str] | None, limit: int,
+    paths: set[str] | None = None, contract_ids: set[str] | None = None,
+) -> list[dict]:
+    """Look up exact use sites separately, without expanding the impact graph."""
+    repos, _ = normalize_repo_kind_filters(repo, None)
+    references = []
+    for row in manifest.get("local_usages", []):
+        if repos and row["repo"].lower() not in repos:
+            continue
+        names = (row["local_symbol"], row["function"], row["qualified_symbol"], row["symbol"])
+        if (symbols.intersection(names)
+                or (paths and (row["path"] in paths or row["document"] in paths))
+                or (contract_ids and row.get("external_id") in contract_ids)):
+            references.append(row)
+    return references[:max(0, limit)]
+
+
 def impact_analysis(
     workspace: Path,
     manifest: dict,
@@ -1613,6 +1631,10 @@ def impact_analysis(
         "symbol": symbol,
         "summary": "Review these owners, contracts, ADRs, anchors, tests and known gaps before changing the rule.",
         "contracts": _dedupe_doc_refs(contracts),
+        "local_usages": local_usage_refs(
+            manifest, symbols={exact or query.strip()}, repo=repo, limit=limit,
+            contract_ids={query.strip()} if query.strip() else None,
+        ),
         "context_docs": _dedupe_doc_refs(context_docs),
         "adrs": _dedupe_doc_refs(adrs),
         "owners": _owners_from_refs(all_refs + seed_sources),
@@ -1857,6 +1879,7 @@ def index_status(workspace: Path, *, deep: bool = False) -> dict[str, Any]:
             "unused_symbol_rules": build_stats.get("unused_symbol_rules", []),
             "unused_symbol_bindings": build_stats.get("unused_symbol_bindings", []),
             "symbol_resolution_count": build_stats.get("symbol_resolution_count", 0),
+            "local_usage_count": build_stats.get("local_usage_count", 0),
             "unresolved_symbols": build_stats.get("unresolved_symbols", {}),
             "contract_symbols_unresolved_total": build_stats.get(
                 "contract_symbols_unresolved_total", 0

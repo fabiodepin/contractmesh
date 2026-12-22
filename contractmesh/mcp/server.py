@@ -270,8 +270,9 @@ def impact_analysis(
 
     Use for questions like: "What do I need to change to modify this rule?"
     Returns contracts, ADRs, owners, services, code anchors, test anchors,
-    known gaps and provenance. This is deterministic evidence gathering, not an
-    autonomous edit plan.
+    known gaps and provenance. Exact symbols and contract IDs can also
+    return inferred local_usages for separate review. These suggestions
+    never add contracts or implementation links.
     """
     try:
         manifest, local_by_id = _load_or_error(rebuild_if_missing)
@@ -320,7 +321,7 @@ def preflight_change(
     Returns:
     - card.text — scannable summary (Risk, Why, Review, Run)
     - agent_policy — soft block when risk is HIGH (requires_confirmation)
-    - details — full contracts, gaps, tests, drift, provenance
+    - details — contracts, gaps, tests, drift, provenance and separate local_usages suggestions
     """
     try:
         manifest, local_by_id = _load_or_error(rebuild_if_missing)

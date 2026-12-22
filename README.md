@@ -486,6 +486,12 @@ that file and line first. The icon import remains available under
 `evidence_selection.alternatives` in `--json`. [Evidence scope and ties](docs/retrieval-model.md#choosing-evidence-for-a-document)
 show how much the document tells you about the choice.
 
+For Go, `impact_analysis(symbol="ClearQueue")` can show where
+`ClearQueue` calls `os.RemoveAll` and which contract describes the
+`queue-clear` operation. Review [local usage suggestions](docs/retrieval-model.md#local-usage-suggestions)
+under `local_usages`. They keep the external declaration separate from
+the local code that uses it.
+
 When a name belongs to another system, add a [document-scoped classification](docs/manifest-reference.md#symbol_rules)
 to explain it. Run `contractmesh sync` and `contractmesh doctor --symbols`
 to compare configured decisions with automatic evidence.

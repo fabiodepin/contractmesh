@@ -879,7 +879,7 @@ def main() -> int:
     crosslink_stats = apply_contract_crosslinks(
         workspace, manifest_docs, references=references, pending=pending,
     )
-    categories, sources, unused = classify(workspace, manifest_docs, imports, rules)
+    categories, sources, unused, local_usages = classify(workspace, manifest_docs, imports, rules)
     external_scopes = Counter(
         issue["evidence_selection"]["scope"]
         for doc in manifest_docs for issue in doc.get("symbol_diagnostics", [])
@@ -933,6 +933,7 @@ def main() -> int:
         "workspace_mapping_version": mapping_version,
         "generated_at": generated_at,
         "document_count": len(manifest_docs),
+        "local_usages": local_usages,
         "documents": manifest_docs,
         "build_stats": {
             "contracts_with_code_anchors": crosslink_stats.contracts_with_code_anchors,
@@ -950,6 +951,7 @@ def main() -> int:
             "unused_symbol_rules": unused,
             "unused_symbol_bindings": unused_bindings,
             "symbol_resolution_count": resolution_count,
+            "local_usage_count": len(local_usages),
             "document_test_links": crosslink_stats.test_links,
             "crosslink_source_kinds": sorted(CROSSLINK_SOURCE_KINDS),
             "structural_edge_count": len(structural_edges),

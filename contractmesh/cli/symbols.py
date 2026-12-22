@@ -42,6 +42,7 @@ def symbol_report(workspace: Path) -> dict:
         "issues": sorted(issues, key=lambda i: (i["origin"], i["category"], i["symbol"], i["document"])),
         "contexts": sorted(contexts, key=lambda i: (i["symbol"], i["document"])),
         "test_links": tests,
+        "local_usages": manifest.get("local_usages", []),
     }
 
 
@@ -100,6 +101,14 @@ def doctor_symbols(workspace: Path, as_json: bool) -> int:
             print(f"    reviewed by {item['reviewed_by']} on {item['reviewed_on']}")
         for candidate in item.get("candidates", []):
             print(f"    candidate: {candidate}")
+    if report["local_usages"]:
+        print("Inferred local usage suggestions (review separately):")
+        for usage in report["local_usages"]:
+            print(f"  {usage['qualified_symbol']}  {usage['document']}:{usage['document_line']}")
+            print(f"    {usage['function']} at {usage['path']}:{usage['line']}")
+            if usage["kind"] == "field_argument":
+                print(f"    passed to {usage['local_symbol']} at line {usage['anchor_line']}")
+            print(f"    {usage['reason']}")
     print(f"Linked test references: {len(report['test_links'])}")
     for test in report["test_links"]:
         print(f"  {test['symbol']}  {test['document']} -> {test['path']}")

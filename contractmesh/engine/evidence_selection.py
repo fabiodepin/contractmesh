@@ -28,6 +28,12 @@ def _words(text: str) -> set[str]:
     return {w.lower() for w in _WORDS.findall(text) if len(w) >= 4 or w.lower() == "php"}
 
 
+def adjacent_code(before: str, after: str) -> list[str]:
+    """Only complete adjacent inline spans can identify a Go operation."""
+    sides = before[-160:].rsplit("`", 2), after[:90].split("`", 2)
+    return [side[1] for side in sides if len(side) == 3]
+
+
 class _Clues(NamedTuple):
     parts: set[str]
     inline: set[str]
@@ -95,9 +101,8 @@ class EvidenceContext:
                 inline.update(side[1:len(side) - 1:2])
             prose.update(_words(before + " " + after))
             # Go os calls require an adjacent command/path with a whole stem.
-            for side in (before[-160:].rsplit("`", 2), after[:90].split("`", 2)):
-                if len(side) == 3:
-                    adjacent.update(re.findall(r"[a-z][a-z0-9_]+", side[1].lower()))
+            for token in adjacent_code(before, after):
+                adjacent.update(re.findall(r"[a-z][a-z0-9_]+", token.lower()))
         parts = {part.lower() for token in inline for part in re.split(r"[/\\=:]", token)}
         return _Clues(parts, _words(" ".join(inline)), prose, adjacent)
 

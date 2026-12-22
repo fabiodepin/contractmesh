@@ -236,6 +236,46 @@ per document and symbol. This counts automatically classified external
 references only. Fields, translations and literal examples use the same
 selection logic without contributing to that count.
 
+### Local usage suggestions
+
+A contract can describe `queue-clear` and mention `RemoveAll`. Suppose
+`ClearQueue` in `internal/queue.go` calls `os.RemoveAll(dir)`. The package
+`os` provides the function. The local code anchor is `ClearQueue`.
+`contractmesh doctor --symbols` lists this as a suggestion for review.
+`RemoveAll` stays in the diagnostic totals.
+
+The manifest and `doctor --symbols --json` expose `local_usages` separately.
+MCP `impact_analysis` returns matching suggestions for an exact function
+name, external name (including `os.RemoveAll`) or contract ID. The `repo`
+filter applies to the repository containing the use. `preflight_change`
+includes `details.local_usages` for the requested symbols, paths or contract
+IDs. `index_status` reports `local_usage_count`. All suggestions have
+`trust_level` set to `inferred`. They never expand the returned contracts,
+add reverse links, resolve names, suppress drift or change risk scores.
+
+Each suggestion identifies the document and its line, the qualified name,
+the source file and use line, the enclosing `function`, the indexed
+`local_symbol` and a reason. Lines start at one. There are two Go cases.
+
+- `call` requires a real `os` import and an adjacent inline command or path
+  component with at least two matching terms. These must identify the
+  filename stem and the exported function that contains the call. A generic
+  `RemoveAll` mention alone is insufficient.
+- `field_argument` records a typed field read and the function that receives
+  it. For example, a private reader could pass `st.Blocks` and `st.Bavail`
+  to `MeasureCapacity`. A document mentioning capacity, `Blocks` and `Bavail`
+  can support a suggestion for `MeasureCapacity`. The reader is recorded as
+  `function` and the consumer as `local_symbol`. The field must appear as
+  a direct argument in the position of a like-named parameter.
+
+The analysis uses masked, policy-eligible source and requires one selected
+location, a matching indexed function in the same file and distinct
+document evidence. It skips tied candidates, configured decisions and
+context-only mentions. It recognizes simple top-level Go functions, plain
+single-component imports and explicit `var` declarations for typed fields.
+Aliases, closures, indirect flows and cross-file calls are outside this
+analysis. These static patterns cannot establish runtime behavior.
+
 ### Semantic evidence and provenance
 
 The diagnostic pass can identify Go struct fields and typed variable

@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from .evidence_selection import Evidence, EvidenceContext
+from .go_usage import GoUsages
 from .php_go_symbols import mask_php, php_imports, php_packages
 from .symbol_evidence import SourceHints
 from .symbol_resolution import LocalImports
@@ -32,7 +33,8 @@ class ImportEvidence:
         self.repo_by_path: dict[str, str] = {}
         self.packages: set[str] = set()
         self.php_types: set[tuple[str, str]] = set()
-        self.os_strings: dict[str, list[int]] = defaultdict(list)
+        self.go_strings: dict[str, list[tuple[str, int]]] = defaultdict(list)
+        self.usages = GoUsages(wanted)
         self.os_calls: dict[str, list[Evidence]] = defaultdict(list)
         self.examples: dict[str, dict[tuple[str, str], Evidence]] = defaultdict(dict)
         self.embedded: dict[str, dict[tuple[str, str], Evidence]] = defaultdict(dict)
@@ -41,8 +43,8 @@ class ImportEvidence:
         self.hints.literal(path, token)
         if not path.endswith(".go"):
             return
-        if token[0] == '"os"':
-            self.os_strings[path].append(token.start())
+        if re.fullmatch(r'"[a-z]\w*"', token[0]):
+            self.go_strings[path].append((token[0][1:-1], token.start()))
         # Never treat arbitrary strings as imports. A qualified container lookup
         # can corroborate a real PHP import, without executing or saving the text.
         if not token[0].startswith("`") or "->get(" not in token[0]:
@@ -91,10 +93,14 @@ class ImportEvidence:
             self.hints.go_fields(path, masked)
             # Check real string tokens against the masked import prefix. A raw
             # payload or comment containing import "os" cannot qualify a call.
-            if not any(_GO_IMPORT_PREFIX.search(masked, 0, offset) for offset in self.os_strings.pop(path, ())):
-                return
             functions = iter(_GO_FUNCTION.finditer(masked))
             current, following = "", next(functions, None)
+            import_end = following.start() if following else len(masked)
+            go_imports = {name for name, offset in self.go_strings.pop(path, ())
+                          if offset < import_end and _GO_IMPORT_PREFIX.search(masked, 0, offset)}
+            self.usages.observe(path, masked, go_imports)
+            if "os" not in go_imports:
+                return
             for match in _OS_CALL.finditer(masked):
                 if match[1] in self.wanted:
                     while following and following.start() < match.start():
@@ -117,11 +123,14 @@ class ImportEvidence:
 
 def classify(
     workspace: Path, docs: list[dict], imports: ImportEvidence, rules: list[dict],
-) -> tuple[dict[str, int], dict[str, int], list[int]]:
+) -> tuple[dict[str, int], dict[str, int], list[int], list[dict]]:
     """One category per repo:symbol. Keep distinct document-level evidence."""
     grouped: dict[tuple[str, str], set[str]] = defaultdict(set)
     sources = Counter()
     by_id = {d["id"]: d for d in docs}
+    anchors = {(d["repo"], d["path"], d["symbol"], d["line_start"]): d
+               for d in docs if d.get("anchor_type") == "go_func" and d["kind"] == "code_anchor"}
+    suggestions = []
     by_key = {(r["document"], r["symbol"]): (i, r) for i, r in enumerate(rules)}
     unused = set(range(len(rules)))
     for doc in docs:
@@ -164,7 +173,9 @@ def classify(
                     for field in ("category", "provider", "evidence", "reviewed_by", "reviewed_on"):
                         if field in decision:
                             issue[field] = decision[field]
+            if usage := imports.usages.suggest(doc, issue, context, anchors):
+                suggestions.append(usage)
             sources[issue["classification_source"]] += 1
             grouped[doc["repo"], name].add(issue["category"])
     categories = Counter(next(iter(c)) if len(c) == 1 else "mixed" for c in grouped.values())
-    return dict(categories), dict(sources), sorted(unused)
+    return dict(categories), dict(sources), sorted(unused), suggestions

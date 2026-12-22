@@ -29,6 +29,7 @@ from .workspace_search import (
     impact_analysis,
     list_drift,
     linked_test_refs,
+    local_usage_refs,
     related_tests,
 )
 
@@ -611,6 +612,7 @@ def preflight_change(
         primary = str(symbol).strip()
         if primary not in symbol_inputs:
             symbol_inputs.insert(0, primary)
+    requested_symbols = set(symbol_inputs)
     path_inputs = [_normalize_path(p) for p in _as_str_list(paths)]
     contract_id_inputs = _as_str_list(contract_ids)
 
@@ -887,6 +889,10 @@ def preflight_change(
         "test_anchors": test_items,
         "drift_findings": drift_items,
         "code_anchors": code_anchors,
+        "local_usages": local_usage_refs(
+            manifest, symbols=requested_symbols, paths=set(path_inputs),
+            contract_ids=set(contract_id_inputs), repo=repo, limit=limit,
+        ),
         "documentation_impact": doc_impact,
         "risk": risk,
         "risk_config": {
