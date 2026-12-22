@@ -6,41 +6,110 @@
 ![Local-first](https://img.shields.io/badge/local--first-yes-green.svg)
 ![MCP compatible](https://img.shields.io/badge/MCP-compatible-purple.svg)
 
-**Give your coding agent the rules it needs to check before changing code.**
+**Show your coding agent which rules and tests a change could affect.**
 
-ContractMesh connects a proposed change to your team's behavioral contracts,
-architecture decisions, known gaps, and tests. It runs locally and exposes
-that context to coding agents through the Model Context Protocol (MCP).
+ContractMesh links code to behavioral contracts, architecture decisions,
+known gaps, and tests. It builds a local index that you can inspect from
+the CLI or query through the Model Context Protocol (MCP).
 
-[Try the demo](#try-the-demo) · [Use in your project](#use-in-your-project) · [Connect your agent](docs/mcp-clients.md) · [Trust model](#trust-model)
+[MailPlatform results](#mailplatform-results) · [Try the demo](#try-the-demo) · [Use in your project](#use-in-your-project) · [Connect your agent](docs/mcp-clients.md)
 
-![ContractMesh flags an open gap and finds the test that fails when a blank name returns a greeting instead of raising ValueError.](docs/assets/preflight.gif)
+## MailPlatform results
 
-## What would this change break?
+> Two requests try to create a mailbox at the same time. The tenant has
+> one license seat left. Can both requests succeed?
 
-A developer asks an agent to return `"Hello, guest"` for a blank name.
-The [draft contract](contractmesh/templates/basic/docs/contracts/example-contract.md)
-describes the greeting but leaves blank input unspecified. Where should the agent look next?
+**Only one should succeed.** To check the rule in MailPlatform, we called
+`preflight_change(symbol="EmailAccountService.create")`. It flagged tenant
+isolation and provisioning risks, linked the licensing and mailbox contracts,
+and suggested `LicenseCapacityEnforcementIntegrationTest`.
 
-1. **Check the risk.** `preflight_change` flags an open gap linked to the contract.
-   The gap in this sample is a placeholder. It explains the high risk rating,
-   but says nothing about blank names.
-2. **Find the evidence.** `related_tests` points to
-   [TestExampleService](contractmesh/templates/basic/tests/test_example.py).
-   One test explicitly expects `greet("")` to raise `ValueError`.
-3. **Make the decision explicit.** Returning a greeting would change existing
-   behavior. The agent can now ask whether callers should still get an error
-   before it rewrites the test.
+That test sends two concurrent requests. It expects one success, one
+capacity error, and exactly one seat in use. The agent now has a concrete
+regression test to run before and after the change.
 
-The animation condenses actual MCP responses and a separate Python test run
-in the bundled example. ContractMesh finds the test. Your test runner verifies the change.
+### From documentation to source
+
+In the original MailPlatform index, **119 symbol names** across 26 contracts
+and 3 architecture decision records (ADRs) lacked a local target. After
+improvements to the indexer and workspace configuration, **85 names linked
+to code or tests** and **34 had explanations**.
+
+| Outcome for the original set | Distinct names | Document references |
+|---|---:|---:|
+| Linked to a code declaration | 77 | 122 |
+| Linked to a test | 8 | 8 |
+| Explained without a local target | 34 | 38 |
+| Pending review | 0 | 0 |
+| **Total** | **119** | **168** |
+
+A name counts once per repository. For example, `JdbcTemplate` appeared in
+two documents, so it counted as one name and two references.
+
+**Zero pending** means the [review queue](#inspect-the-review-queue) was
+empty under this project's rules. Of the 38 explanations, 35 were inferred
+and 3 came from configuration. None had a recorded human review.
+
+<details>
+<summary>How we checked the 119 names against the final index</summary>
+
+We checked each original document and symbol pair against the final
+MailPlatform index using local snapshots from December 15 and 22, 2026.
+The final index contained 1,062 code anchors and 663 test anchors. An
+anchor points to a specific location in a file. All 22 names explicitly
+requested in `related_anchors` had targets.
+
+| Change | Result in MailPlatform |
+|---|---|
+| [Look for declarations mentioned in documents](docs/retrieval-model.md#resolving-documented-symbols) within the allowed paths | Found 51 React/TSX and 20 Java names, covering 115 references. |
+| [Recognize test references](docs/retrieval-model.md#test-references-and-symbol-diagnostics) | Linked 8 names to existing tests, including `LicenseReleaseEvidenceIntegrationTest`. |
+| [Index PHP types and qualified Go methods](docs/retrieval-model.md#php-types-and-go-methods) | Allowing PHP only in selected Nextcloud app libraries and the Z-Push backend added 3 PHP names. |
+| [Resolve ambiguous declarations](docs/retrieval-model.md#resolving-ties) | Imports selected `LicenseType` in two documents and `StatusBadge` in one. A [binding for one document](docs/manifest-reference.md#symbol_bindings) selected `Handler.Apply` from 37 candidates for `Apply`. |
+| [Classify the remaining mentions](docs/manifest-reference.md#symbol_rules) | Context explained external APIs, labels, and intentional absences. Of the last 7 unclassified names, 4 had evidence in the text and 3 needed project rules for Nextcloud. |
+
+These numbers measure link coverage in one workspace. A match can still be
+wrong, and a link alone says nothing about whether the code honors the rule.
+
+</details>
+
+<details>
+<summary>How ContractMesh distinguishes a Java type, a Go call site, and a UI label</summary>
+
+**Which `Clock` does the DNS contract mean?** The document mentions DKIM.
+Of 19 candidates, ContractMesh ranked the `java.time.Clock` import in the
+DKIM service first. The React icon remained visible as an alternative.
+
+In a separate check, six external references had an import in a file
+explicitly linked by the document. [Contextual ranking](docs/retrieval-model.md#choosing-evidence-for-a-document)
+put one of those files first in **6 of 6 cases**, up from **1 of 6**.
+Two still had ties, which the report preserves.
+
+**Where does MailPlatform use `os.RemoveAll`?** Go's standard library owns
+the declaration. ContractMesh suggested three local Go usages across the
+workspace. One came from `impact_analysis(symbol="RemoveMaildir")`, which
+showed the call under [`local_usages`](docs/retrieval-model.md#local-usage-suggestions)
+and left `contracts` empty. The agent gets a call site to inspect without
+turning an inferred usage into a confirmed contract link.
+
+**Does a button labeled `Login` imply a dependency on a `Login` component?**
+In an isolated copy, adding a component with that name created no link to
+the label. When we added a page that a contract described as absent,
+[the context check](docs/retrieval-model.md#context-before-linking) flagged
+a possible contradiction for review.
+
+</details>
 
 ## Try the demo
 
-Use Python 3.10+ and [pipx](https://pipx.pypa.io/) in a fresh directory.
+![ContractMesh flags an open gap and finds the test that fails when a blank name returns a greeting instead of raising ValueError.](docs/assets/preflight.gif)
+
+The animation uses the bundled Python example. The [draft contract](contractmesh/templates/basic/docs/contracts/example-contract.md)
+leaves blank names unspecified. The [test](contractmesh/templates/basic/tests/test_example.py)
+expects `ValueError`. Returning `"Hello, guest"` would change existing behavior.
+
+After [installation](#install), create a disposable workspace.
 
 ```bash
-pipx install "contractmesh[mcp]"
 mkdir example-test
 cd example-test
 contractmesh init --here --template basic --with-examples
@@ -49,13 +118,13 @@ contractmesh check
 ```
 
 [Configure your MCP client](docs/mcp-clients.md) to launch `contractmesh mcp`
-with the absolute path to `example-test` as its working directory. Then ask your agent:
+in `example-test` using its absolute path. Give your agent this prompt.
 
 > Before editing anything, call `preflight_change` and `related_tests` with
 > `symbol="ExampleService.greet"`. Read the linked contract, gap, and test.
 > What would break if a blank name returned "Hello, guest"? Cite the files.
 
-The preflight card includes the following lines.
+The preflight card includes these lines.
 
 ```text
 Risk: HIGH
@@ -64,16 +133,20 @@ Review: APP-CONTRACT-001, APP-KG-001
 Run: TestExampleService
 ```
 
+The sample gap is a placeholder. It explains the risk rating, while the
+test supplies the evidence about blank names. The animation condenses the
+MCP responses and a separate Python test run.
+
 <details>
 <summary>Reproduce the test failure without an MCP client</summary>
 
-Run the baseline in `example-test` (macOS or Linux):
+Run the baseline in `example-test` on macOS or Linux.
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-Both tests pass. In `src/example.py`, change the blank-name branch:
+Both tests pass. In `src/example.py`, change the blank-name branch.
 
 ```diff
 -            raise ValueError("name is required")
@@ -85,47 +158,153 @@ Run the same command again. `test_greet_returns_message` still passes.
 
 </details>
 
-## How teams use ContractMesh
+## Install
 
-**Before editing a service.** In a multi-tenant email platform, a preflight
-on mailbox creation surfaced license capacity checks and tenant isolation
-risks. It also suggested an integration test for license limits. That gives
-the agent a concrete case to verify: what happens when a tenant at its limit
-tries to create one more mailbox?
+Use Python 3.10 or newer. For the published package, [pipx](https://pipx.pypa.io/)
+installs the CLI and its MCP dependencies in an isolated environment.
 
-**During review.** Ask an agent to inspect a branch against the decisions
-your team already recorded:
+```bash
+pipx install "contractmesh[mcp]"
+contractmesh self check
+```
+
+The MailPlatform case study used a [source checkout](#develop-contractmesh).
+Use that installation method if your release lacks the diagnostics or
+automation shown here. After upgrading, run `contractmesh sync --force`
+in your project and restart the MCP server.
+
+## Use in your project
+
+### Choose what the agent can see
+
+From the project root, initialize the workspace once.
+
+```bash
+cd ~/projects/my-project
+contractmesh init --here
+contractmesh index --show-policy
+```
+
+`init` creates `contractmesh.yml`, ignore rules and empty knowledge
+directories where needed. It reuses existing documentation paths and
+suggests additional roots for you to approve. Only `--with-examples`
+adds demo content.
+
+Review `contractmesh.yml` and `.contractmeshignore` before indexing.
+Every workspace needs an explicit `index.mode`. New workspaces use an
+allowlist with at least one `include` rule. Denylist mode is opt-in.
+See the [manifest reference](docs/manifest-reference.md#index-security-model).
+
+### Build and check the index
+
+```bash
+contractmesh sync
+contractmesh status
+contractmesh check
+```
+
+`sync` builds the local index on first use. `status` reports index health
+and review counts. `check` validates workspace configuration and knowledge
+structure. To investigate a missing link, run `contractmesh index --explain src/example.py`
+with the path to your file. An allowed file may have no indexed symbols.
+
+If you have no contracts yet, `contractmesh bootstrap --suggest` writes
+[drafts for review](docs/bootstrap-with-ai.md) to
+`.contractmesh/generated/bootstrap-suggestions/`. Move accepted material
+into your team's documentation and run `contractmesh sync` again.
+
+### Keep the index current and guide your agent
+
+MailPlatform uses both optional integrations. Once you have reviewed
+the indexing policy, you can enable either one from a trusted Git root.
+
+```bash
+contractmesh agents init    # Add or update a managed section in AGENTS.md
+contractmesh hooks install  # Sync now and install local Git hooks
+contractmesh hooks status
+```
+
+The hooks sync the working tree after commits, checkouts, merges, and
+rewrites. The generated instructions tell agents to sync before and after
+edits, so uncommitted changes count too. A repeat sync reuses a healthy,
+unchanged index for up to 24 hours.
+
+Existing custom hooks are preserved. See [workspace automation](docs/automation.md)
+for hook managers, removal, and use outside Git.
+
+### Connect your agent
+
+Configure your [MCP client](docs/mcp-clients.md) to launch `contractmesh mcp`
+with the project root as its working directory. The server runs over stdio.
+The generated `AGENTS.md` section guides the agent through a change.
+
+| When | What to ask the agent |
+|---|---|
+| Before editing | Check `index_status` and run `preflight_change` with the symbol or paths. Read the linked decisions and gaps. |
+| Across modules | Run `impact_analysis`. Separate direct contract links from inferred dependencies and local usages. |
+| While testing | Use `related_tests` or `suggest_tests_for_diff` to select cases, then run them with the project's test runner. |
+| Before finishing | Sync again. Review `documentation_impact` and run `completion_check` with just the paths changed for this task. |
+
+Check how many obligations applied. In the greeting demo, `completion_check`
+for `src/example.py` returns `passed` with **zero applicable obligations**.
+The blank-name test still catches the behavior change.
+
+For a branch review, try this prompt.
 
 > Run `pr_impact` with `base="main"` and `head="HEAD"`. For each affected
 > contract, show the changed file and the relevant test. Use
 > `documentation_impact` with the same base and head and `include_worktree=false`
-> to identify any decisions we should revisit.
-> Label inferred relationships separately.
+> to identify decisions we should revisit. Label inferred relationships separately.
 
-**Before marking work complete.** Pass the changed paths to `completion_check`.
-Check how many obligations applied. In the greeting demo, the result for
-`src/example.py` is `passed` with **zero applicable obligations**.
-The test above still matters.
+## Inspect the review queue
+
+To see what still needs a decision, run the following in an indexed project.
+
+```bash
+contractmesh doctor --symbols --pending
+```
+
+Here is the MailPlatform output with the timestamp omitted.
+
+```text
+Document references: 0 pending, 38 explained
+Names without a local anchor: 34 across 38 references (0 explicit, 34 inferred only)
+Names needing review: 0  Fully explained names: 34
+Explanations by source: inferred=35  configured=3  reviewed=0
+No references need review.
+```
+
+Use the same [review filters](docs/retrieval-model.md#reviewing-symbol-references)
+in the CLI and MCP.
+
+| Question | CLI | MCP |
+|---|---|---|
+| What needs attention? | `contractmesh doctor --symbols --pending` | `symbol_diagnostics()` |
+| Which explanations came from the project? | `contractmesh doctor --symbols --explained --source configured` | `symbol_diagnostics(status="explained", source="configured")` |
+| Which declarations are ambiguous? | `contractmesh doctor --symbols --reason ambiguous --json` | `symbol_diagnostics(reason="ambiguous")` |
+
+We introduced seven review cases in an isolated copy of MailPlatform.
+Both the CLI and MCP surfaced all seven and preserved the 38 original explanations.
+For example, a new document that explicitly required `Clock` in
+`related_anchors` needed a local target. The original DNS reference stayed
+explained.
 
 ## Why ContractMesh?
 
-**Facts first. Inference second.** A reviewed decision, a draft suggestion,
-and a relationship inferred from source code carry different weight.
-ContractMesh keeps their provenance visible so an agent can explain why
-it believes a rule applies. Teams choose which paths to index through an
-explicit allowlist. [Bootstrap](docs/bootstrap-with-ai.md) can suggest
-initial drafts for human review.
+Code search can find a method. A developer changing it still needs to know
+which decisions constrain it, which edge cases are open, and which tests
+exercise those decisions. ContractMesh brings those sources together and
+keeps the links available in both directions, from a document to code and
+from code back to its documentation.
 
 ### How it complements other tools
 
-| Category | What it optimizes | Role of ContractMesh |
-|---|---|---|
-| Code search and RAG | Finding relevant implementation | Adds explicit decisions, limits, and risks |
-| Agent memory | Persisting and recalling context | Adds trust, provenance, and human promotion |
-| Spec-driven development (Spec Kit, Kiro, OpenSpec) | Driving a change through spec → plan → tasks | Independent trust/provenance layer across heterogeneous knowledge |
-| Portals and documentation | Organizing knowledge for people | Makes that knowledge retrievable by agents at runtime |
-| API contracts and tests | Validating executable interfaces | Records intent, compatibility, and limits tests do not explain |
-| Graphs and impact analysis | Inferring structural relationships | Treats those relationships as evidence, not organizational truth |
+| If you already use | What ContractMesh adds |
+|---|---|
+| Code search, RAG, or a code graph | Connect a match to decisions, owners, gaps, and tests. |
+| Agent memory | Trace a suggestion back to a versioned document or an inferred relationship. |
+| A documentation portal | Retrieve the relevant section while planning or reviewing a change. |
+| API contracts and tests | Surface intent, compatibility rules, and limits that tests may leave unspecified. |
 
 ### Spec-driven development
 
@@ -134,276 +313,37 @@ to check a proposal against existing decisions and `completion_check` to
 review applicable obligations after implementation. Direct ingestion of
 those tools' specs is planned.
 
-See [Spec-driven development and ContractMesh](docs/spec-driven.md) and
-[Contract obligations model](docs/obligations-model.md).
-
----
-
-## Install
-
-ContractMesh requires **Python 3.10 or newer**.
-
-The recommended installation method is [`pipx`](https://pipx.pypa.io/), which installs the CLI in an isolated environment:
-
-```bash
-pipx install "contractmesh[mcp]"
-```
-
-The `mcp` extra installs the runtime required to:
-
-- start the ContractMesh MCP server with `contractmesh mcp`;
-- validate MCP support with `contractmesh self check`.
-
-Verify the installation:
-
-```bash
-contractmesh --help
-contractmesh self check
-```
-
-For an editable source installation, see [Develop ContractMesh](#develop-contractmesh).
-
----
-
-## Use in your project
-
-ContractMesh is initialized **inside the project that you want agents to understand**.
-
-For example:
-
-```bash
-cd ~/projects/my-project
-contractmesh init --here
-```
-
-`init --here` creates the ContractMesh workspace structure in the current
-project: manifest, ignore files, empty knowledge directories, and `.gitignore`
-updates. It does **not** add example code, tests, or demo contracts unless you
-pass `--with-examples`.
-
-In existing projects it also:
-
-- sets `name` from the directory name (not `example-app`);
-- reuses existing knowledge paths when found (for example `docs/adr`);
-- prints candidate allowlist roots that are present but not yet included —
-  without authorizing them automatically.
-
-It does not move or copy your source code.
-
-### 1. Initialize the workspace
-
-```bash
-contractmesh init --here
-```
-
-Use this once for each project. In an existing repository the default is
-brownfield-safe (config + empty knowledge locations only).
-
-For a local smoke scaffold with demo contracts and sample code:
-
-```bash
-contractmesh init --here --with-examples
-```
-
-The generated `contractmesh.yml` manifest defines what belongs to the workspace and what ContractMesh may index.
-
-ContractMesh supports allowlist and denylist indexing policies.
-
-New workspaces use an explicit allowlist by default. Denylist mode is available
-only when deliberately configured.
-
-A workspace without an explicit `index.mode` is invalid. In allowlist mode, at
-least one `include` rule is required — ContractMesh fails closed instead of
-falling back to broader indexing.
-
-Review `contractmesh.yml` before indexing. Only the configured paths will be
-analyzed or exposed through MCP. See the
-[manifest reference](docs/manifest-reference.md).
-
-### 2. Optionally generate knowledge drafts
-
-```bash
-contractmesh bootstrap --suggest
-```
-
-This step is optional.
-
-It analyzes available project material and writes suggested knowledge into:
-
-```text
-.contractmesh/generated/bootstrap-suggestions/
-```
-
-Generated suggestions are **drafts**, not trusted engineering facts.
-
-ContractMesh does not automatically promote them into canonical documentation. A human must review and move accepted content into locations such as:
-
-```text
-docs/contracts/
-docs/adrs/
-docs/known-gaps.md
-```
-
-You can skip bootstrap entirely and write the explicit knowledge manually.
-
-### 3. Build the local index
-
-```bash
-contractmesh index
-```
-
-This indexes only paths allowed by the workspace policy (`index.mode` + `include` /
-`exclude`) and `.contractmeshignore`, then builds the local retrieval index.
-
-```bash
-contractmesh index --show-policy
-contractmesh index --explain src/example.py
-```
-
-The generated index is stored under:
-
-```text
-.contractmesh/index/
-```
-
-The index is local and should remain gitignored.
-
-Run `contractmesh index` again after relevant source code or engineering documentation changes.
-
-### 4. Inspect workspace status
-
-```bash
-contractmesh status
-```
-
-This reports the current state of the ContractMesh workspace and index.
-
-Use it to confirm that the project was initialized and that indexed knowledge is available before connecting an agent.
-
-### 5. Validate the workspace
-
-```bash
-contractmesh check
-```
-
-This validates the current project workspace.
-
-It is intended to identify invalid configuration, missing required structures, and other conditions that could make retrieval unreliable.
-
-Run it locally and in project CI when appropriate.
-
-### 6. Start the MCP server
-
-```bash
-contractmesh mcp
-```
-
-This starts the ContractMesh MCP server for the current workspace.
-
-The command remains running while an MCP client communicates with it. Configure Cursor, Claude Code, Gemini CLI, or another MCP-compatible client to launch this command from the project directory.
-
-See [MCP client setup](docs/mcp-clients.md) for client-specific configuration.
-
-### Keep the index current and guide your agent
-
-After reviewing the workspace policy, enable either integration or both:
-
-```bash
-contractmesh agents init   # add a managed section to AGENTS.md
-contractmesh hooks install # sync now and after local Git operations
-contractmesh hooks status
-```
-
-The Git hooks run after commits, checkouts, merges and rewrites. The generated
-instructions tell agents to run `contractmesh sync` before and after edits,
-so uncommitted changes count too. A repeat sync reuses a healthy, unchanged
-index for up to 24 hours. Existing custom hooks are preserved.
-
-See [Workspace automation](docs/automation.md) for custom hooks, removal,
-and how to use these commands without Git.
-
-### Typical workflow
-
-After the first setup, the normal flow is:
-
-```bash
-cd ~/projects/my-project
-
-contractmesh sync
-contractmesh status
-contractmesh check
-contractmesh mcp
-```
-
-`bootstrap --suggest` is not required on every run. Use it when you want ContractMesh to propose new knowledge drafts for human review.
-
----
+See [spec-driven development and ContractMesh](docs/spec-driven.md) and
+the [contract obligations model](docs/obligations-model.md).
 
 ## Trust model
 
-ContractMesh can suggest knowledge, but only humans can confirm it.
+An agent should be able to explain why it believes a rule applies.
+ContractMesh keeps the source of each kind of evidence visible.
 
-| Knowledge class | Meaning |
-|---|---|
-| Explicit | Written or reviewed by humans and stored in a canonical knowledge location |
-| Generated | Proposed by AI or automation and awaiting human review |
-| Inferred | Derived from repository structure, search, graphs, embeddings, or mining |
+| Knowledge class | Example | How to use it |
+|---|---|---|
+| Explicit | A team decision in `docs/contracts/` or `docs/adrs/` | Check its scope, owner, and review status. |
+| Generated | A bootstrap suggestion under `.contractmesh/generated/` | Have a person review it before adopting it. |
+| Inferred | A relationship discovered through an import or a call site | Follow the evidence to the source and verify it. |
 
-The location of an artifact matters.
-
-For example:
-
-```text
-.contractmesh/generated/
-```
-
-contains untrusted drafts, while reviewed contracts belong in:
-
-```text
-docs/contracts/
-```
-
-The promotion from generated draft to explicit engineering knowledge is a deliberate human action.
-
-See:
-
-- [Trust model](docs/trust-model.md)
-- [Bootstrap with AI](docs/bootstrap-with-ai.md)
-
----
+For symbol diagnostics, `configured` means a project rule supplied the
+explanation. Recording a [human review](docs/manifest-reference.md#symbol_rules)
+is a separate decision. See the [trust model](docs/trust-model.md).
 
 ## Security and privacy
 
-ContractMesh is **local-first**.
-
-It does not require a cloud backend and does not upload your repository or index to a ContractMesh-hosted service.
-
-Indexing is controlled by:
-
-- `contractmesh.yml`;
-- `.contractmeshignore`.
-
-Default exclusions should cover common sensitive or irrelevant material such as secrets, cloud credentials, SSH keys, Terraform state, dependency directories, and build artifacts.
-
-You remain responsible for reviewing the effective workspace scope.
+ContractMesh runs locally without a cloud backend. It does not upload
+your repository or index to a ContractMesh service.
 
 ### The index is the MCP security boundary
 
-If a file is indexed, an authorized MCP client may be able to retrieve information from it.
-
-Do not index files that should not be exposed to the agents using the workspace.
-
-Before using ContractMesh in a sensitive repository:
-
-1. review `contractmesh.yml`;
-2. review `.contractmeshignore`;
-3. build the index;
-4. inspect the resulting workspace status;
-5. validate the workspace with `contractmesh check`.
-
-See [Security and privacy](docs/security-privacy.md) for the complete security model and enterprise guidance.
-
----
+An authorized MCP client may retrieve information from any indexed file.
+Review the effective scope before connecting an agent. Keep secrets,
+credentials, private keys, and infrastructure state outside the index.
+Check `contractmesh.yml`, `.contractmeshignore`, and the output of
+`contractmesh index --show-policy`. See [security and privacy](docs/security-privacy.md)
+for deployment guidance.
 
 ## Workspace layout
 
@@ -411,53 +351,47 @@ See [Security and privacy](docs/security-privacy.md) for the complete security m
 |---|---|---|
 | `contractmesh.yml` | Workspace manifest and indexing scope | Yes |
 | `.contractmeshignore` | Extra paths excluded from indexing | Yes |
-| `index.mode` / `include` / `exclude` | Required index security policy (explicit allowlist by default) | Yes |
+| `AGENTS.md` | Optional team instructions with a managed ContractMesh section | If shared |
 | `docs/contracts/` | Explicit engineering contracts | Yes |
 | `docs/adrs/` | Architecture Decision Records | Yes |
 | `docs/known-gaps.md` | Known limitations, debt, and incomplete work | Yes |
-| `.contractmesh/index/` | Generated local retrieval index | No |
+| `.contractmesh/index/` and `.contractmesh/cache/` | Local index and sync state | No |
 | `.contractmesh/generated/` | Generated drafts awaiting review | Usually no |
 | `.contractmesh/mcp/` | Generated or local MCP configuration | Depends on configuration |
 
-Canonical engineering knowledge should remain reviewable through the normal Git workflow.
-
-Generated indexes and machine-local artifacts should remain outside version control.
-
----
-
 ## MCP tools
 
-ContractMesh can be used by Cursor, Claude Code, Gemini CLI, and other MCP-compatible clients.
-
-Core tools include:
+Use these tools from Codex, Cursor, Claude Code, Gemini CLI, or another
+[MCP client](docs/mcp-clients.md#tool-surface).
 
 | Tool | Purpose |
 |---|---|
 | `fetch_hits` | Retrieve relevant explicit knowledge and repository evidence |
 | `impact_analysis` | Identify contracts, components, and knowledge related to a proposed change |
-| `related_tests` | Find tests associated with retrieved knowledge or affected areas |
-| `index_status` | Inspect index availability and workspace health |
+| `related_tests` | Find tests for a symbol or behavior |
+| `suggest_tests_for_diff` | Find tests and commands for changed paths |
+| `index_status` | Inspect index health and global `symbol_review` counts |
+| `symbol_diagnostics` | Inspect pending or explained references by reason, origin, or source |
+| `orient_workspace` | Explore services, routes, and top contracts |
 | `preflight_change` | Review contracts, gaps, tests, and risk before editing (`symbol` / `paths` / `contract_ids`) |
 | `completion_check` | Verify changed paths against contract obligations before marking done |
 | `pr_impact` | Map a branch or pull-request diff to affected knowledge and tests |
 | `documentation_impact` | Identify evidence-based documentation review targets |
 
-The MCP client does not need direct knowledge of ContractMesh's internal index format. It interacts with the tools exposed by the local server.
-
-See [MCP client setup](docs/mcp-clients.md) for configuration examples and the
-complete tool surface, including optional flag-gated tools.
-
----
-
 ## Command reference
+
+Use `contractmesh --help` for all commands and `contractmesh doctor --help`
+for diagnostic options.
 
 | Command | Run from | Purpose |
 |---|---|---|
-| `contractmesh init --here` | Project root | Initialize config + empty knowledge dirs (no demo content) |
+| `contractmesh init --here` | Project root | Initialize configuration and knowledge directories |
 | `contractmesh init --here --with-examples` | Empty/demo dir | Also copy scaffold example code, tests, and demo contracts |
 | `contractmesh bootstrap --suggest` | Initialized project | Generate untrusted knowledge drafts for review |
 | `contractmesh index` | Initialized project | Build or refresh the local retrieval index |
 | `contractmesh sync [--force] [--quiet]` | Initialized project | Refresh the index when needed |
+| `contractmesh index --show-policy` | Initialized project | Inspect effective indexing rules |
+| `contractmesh index --explain PATH` | Initialized project | Check coverage of a specific file |
 | `contractmesh hooks install` / `status` / `uninstall` | Git root | Manage local post-operation hooks |
 | `contractmesh agents init` | Initialized project | Create or update the ContractMesh section of AGENTS.md |
 | `contractmesh status` | Initialized project | Inspect workspace and index state |
@@ -469,58 +403,6 @@ complete tool surface, including optional flag-gated tools.
 | `contractmesh self check` | Any directory | Validate the installed ContractMesh package and optional MCP runtime |
 | `contractmesh check --release` | ContractMesh source checkout | Run maintainer and release validation |
 
-Start with `contractmesh doctor --symbols --pending` to see what needs
-review. A missing local anchor can be expected. For example, a reference
-to the Java type `Clock` may already be explained by an import. Listing
-`Clock` explicitly in `related_anchors` still requires a destination.
-Run `contractmesh doctor --symbols --explained --source configured` to
-inspect project classifications. MCP clients can call `symbol_diagnostics()`
-to see pending references.
-
-A contract might use `Login` as a placeholder or say a page is absent.
-ContractMesh [checks the context of each mention](docs/retrieval-model.md#context-before-linking)
-before linking it to code. If a declaration matches a page described as
-absent, `contractmesh doctor --symbols` flags it for review.
-
-When two declarations share a name, ContractMesh checks imports in the
-document's explicit anchors. Inspect the selection and its evidence with
-`contractmesh doctor --symbols`. For a remaining tie, a
-[document-scoped binding](docs/manifest-reference.md#symbol_bindings)
-can point to one declaration, such as a specific Go interface method.
-
-A backend contract and a React page can both mention `Clock`. If the
-contract's explicit anchor imports `java.time.Clock`, the doctor shows
-that file and line first. The icon import remains available under
-`evidence_selection.alternatives` in `--json`. [Evidence scope and ties](docs/retrieval-model.md#choosing-evidence-for-a-document)
-show how much the document tells you about the choice.
-
-For Go, `impact_analysis(symbol="ClearQueue")` can show where
-`ClearQueue` calls `os.RemoveAll` and which contract describes the
-`queue-clear` operation. Review [local usage suggestions](docs/retrieval-model.md#local-usage-suggestions)
-under `local_usages`. They keep the external declaration separate from
-the local code that uses it.
-
-When a name belongs to another system, add a [document-scoped classification](docs/manifest-reference.md#symbol_rules)
-to explain it. Run `contractmesh sync` and `contractmesh doctor --symbols`
-to compare configured decisions with automatic evidence.
-
-For the full CLI syntax:
-
-```bash
-contractmesh --help
-contractmesh <command> --help
-```
-
-Examples:
-
-```bash
-contractmesh init --help
-contractmesh bootstrap --help
-contractmesh index --help
-```
-
----
-
 ## Learn more
 
 - [Architecture](docs/architecture.md)
@@ -528,6 +410,7 @@ contractmesh index --help
 - [Trust model](docs/trust-model.md)
 - [Spec-driven development](docs/spec-driven.md)
 - [Bootstrap with AI](docs/bootstrap-with-ai.md)
+- [Workspace automation](docs/automation.md)
 - [Manifest reference](docs/manifest-reference.md)
 - [Retrieval model](docs/retrieval-model.md)
 - [MCP client setup](docs/mcp-clients.md)
@@ -536,40 +419,23 @@ contractmesh index --help
 - [Roadmap](ROADMAP.md)
 - [Release notes](RELEASE_NOTES.md)
 
----
-
 ## Develop ContractMesh
 
-Clone the ContractMesh source repository:
+For an editable install, clone the repository and use a virtual environment.
 
 ```bash
 git clone https://github.com/fabiodepin/contractmesh.git
 cd contractmesh
-```
-
-Create and activate a virtual environment:
-
-```bash
 python3 -m venv .venv
 source .venv/bin/activate
-```
-
-Install the project in editable mode with MCP support:
-
-```bash
 python -m pip install -e ".[mcp]"
-```
-
-Validate the source installation:
-
-```bash
 contractmesh self check
 ```
 
-Run a targeted unit test while developing:
+Run a targeted unit test from the source checkout.
 
 ```bash
-python3 -m unittest scripts.lib.test_fetch_hits
+python3 -m unittest scripts.lib.test_symbol_review
 ```
 
 See [Contributing](CONTRIBUTING.md) for the development workflow and use the
@@ -577,13 +443,11 @@ release validation command below for the complete maintained check set.
 
 ### Release validation
 
-The following command is intended only for maintainers and CI operating from a ContractMesh source checkout:
+Maintainers and CI can run the release checks from a ContractMesh source checkout.
 
 ```bash
 contractmesh check --release
 ```
-
-It is not a replacement for `contractmesh check` and is not intended for ordinary project workspaces or isolated `pipx` installations.
 
 | Command | Scope |
 |---|---|
@@ -591,29 +455,11 @@ It is not a replacement for `contractmesh check` and is not intended for ordinar
 | `contractmesh check` | The user's current ContractMesh workspace |
 | `contractmesh check --release` | ContractMesh source tree and release requirements |
 
----
-
 ## Roadmap
 
-ContractMesh evolves from a local explicit-knowledge foundation toward stronger trust, structural analysis, drift detection, and knowledge evolution.
-
-Current roadmap themes:
-
-- **Foundation:** maintain a reliable CLI, workspace model, local index, retrieval, and MCP baseline;
-- **Adoption:** help teams discover and draft missing engineering knowledge;
-- **Trust and structure:** strengthen governance, provenance, structural evidence, and indexing boundaries;
-- **Drift and evolution:** identify divergence between implementation and explicit knowledge;
-- **Advanced retrieval:** improve impact analysis and knowledge-aware agent workflows.
-
-The roadmap marks each capability as available, improving, or planned. Themes do
-not map one-to-one to release numbers.
-
-See [ROADMAP.md](ROADMAP.md) for the current scope and release status.
-
----
+See [ROADMAP.md](ROADMAP.md) for available capabilities, work in progress,
+and planned features.
 
 ## License
 
-ContractMesh is available under the Apache License 2.0.
-
-See [LICENSE](LICENSE).
+ContractMesh is available under the [Apache License 2.0](LICENSE).
