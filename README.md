@@ -12,9 +12,15 @@ ContractMesh links code to behavioral contracts, architecture decisions,
 known gaps, and tests. It builds a local index that you can inspect from
 the CLI or query through the Model Context Protocol (MCP).
 
-[MailPlatform results](#mailplatform-results) · [Try the demo](#try-the-demo) · [Use in your project](#use-in-your-project) · [Connect your agent](docs/mcp-clients.md)
+[MailPlatform results](#mailplatform-results) · [Try the Python demo](#try-the-demo) · [Use in your project](#use-in-your-project) · [Connect your agent](docs/mcp-clients.md)
 
 ## MailPlatform results
+
+![Of 119 unlinked names in MailPlatform, 85 now link to code or tests and 34 have explanations. The review queue has no pending references.](docs/assets/mailplatform.gif)
+
+*The animation summarizes the December 2026 index comparison and selected
+MCP and CLI results. Each square in the first chart represents one name.
+The mailbox diagram shows what the suggested test expects.*
 
 > Two requests try to create a mailbox at the same time. The tenant has
 > one license seat left. Can both requests succeed?
@@ -101,11 +107,19 @@ a possible contradiction for review.
 
 ## Try the demo
 
-![ContractMesh flags an open gap and finds the test that fails when a blank name returns a greeting instead of raising ValueError.](docs/assets/preflight.gif)
-
-The animation uses the bundled Python example. The [draft contract](contractmesh/templates/basic/docs/contracts/example-contract.md)
+Try a smaller case locally with the bundled Python example. The
+[draft contract](contractmesh/templates/basic/docs/contracts/example-contract.md)
 leaves blank names unspecified. The [test](contractmesh/templates/basic/tests/test_example.py)
 expects `ValueError`. Returning `"Hello, guest"` would change existing behavior.
+
+<details>
+<summary>Watch the Python example</summary>
+
+![ContractMesh flags an open gap and finds the test that fails when a blank name returns a greeting instead of raising ValueError.](docs/assets/preflight.gif)
+
+This animation condenses the MCP responses and a separate Python test run.
+
+</details>
 
 After [installation](#install), create a disposable workspace.
 
@@ -134,8 +148,7 @@ Run: TestExampleService
 ```
 
 The sample gap is a placeholder. It explains the risk rating, while the
-test supplies the evidence about blank names. The animation condenses the
-MCP responses and a separate Python test run.
+test supplies the evidence about blank names.
 
 <details>
 <summary>Reproduce the test failure without an MCP client</summary>
