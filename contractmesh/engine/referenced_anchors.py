@@ -7,6 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .build_code_anchors import (
+    AnchorEntry, DeferredAnchors,
     excerpt_from_line, extract_java_classes, infer_java_anchor_type, normalize_cap_by_repo,
     resolve_cap_per_repo, resolve_repo_cap, write_anchor,
 )
@@ -29,6 +30,7 @@ _GO_NON_CODE = re.compile(
     re.DOTALL,
 )
 _TS_NON_CODE = re.compile(_NON_CODE.pattern + r"|'(?:\\.|[^'\\\n])*'", re.DOTALL)
+_GO_METHODS = {"go_method", "go_interface_method"}
 
 # Named React declarations, including local route guards and exported prop types.
 _JSX = re.compile(
@@ -101,12 +103,34 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
     return found, imports
 
 
+def _curated_candidates(deferred: DeferredAnchors, requests: dict,
+                        indexed_tests: set[str]) -> dict[Candidate, AnchorEntry]:
+    """Only a positive local reference may bring a truncated name back into scope."""
+    eligible = {(doc["repo"], sym) for (_, sym), (doc, origin, binding) in requests.items()
+                if not binding and sym not in indexed_tests and not context_only(doc, sym, origin)}
+    curated = {}
+    for key, entries in deferred.items():
+        if key not in eligible:
+            continue
+        for entry in entries:
+            a = entry[0]
+            # Leave Java and TSX code to the masked declaration scan. Adding
+            # those rows twice would create a tie with the same declaration.
+            if a["kind"] == "code_anchor" and a["path"].endswith((".java", ".tsx")):
+                continue
+            candidate = Candidate(a["repo"], a["path"], a.get("line_start", 1),
+                                  a["anchor_type"], a["symbol"])
+            curated[candidate] = entry
+    return curated
+
+
 def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
                        references: dict[str, dict[str, str]], entries: list,
                        counts: dict[str, int], flags: dict, chunks: Path,
                        roles: dict, weight: int, bindings: list[dict],
+                       *, deferred: DeferredAnchors | None = None,
                        ) -> tuple[dict[tuple[str, str], dict], ImportEvidence, list[int]]:
-    """Fill spare capacity only. Never break a tie by index order or by remaining space."""
+    """Resolve before allocating space. Each distinct anchor consumes at most one slot."""
     registry, by_id = build_anchor_registry([entry[0] for entry in entries])
     indexed = {symbol for _, symbol in registry}
     configured = {(b["document"], b["symbol"]): (i, b) for i, b in enumerate(bindings)}
@@ -121,31 +145,45 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
             requests[doc["id"], symbol] = (doc, origin, binding)
 
     candidates, imports = _candidates(workspace, policy, {sym for _, sym in requests})
+    curated = {}
+    if deferred:
+        indexed_tests = {a["symbol"] for a in by_id.values() if a["kind"] == "test_anchor"}
+        curated = _curated_candidates(deferred, requests, indexed_tests)
+        for candidate in curated:
+            candidates[candidate.qualified].append(candidate)
     default = resolve_cap_per_repo(flags.get("code_anchor_cap_per_repo"))
     overrides = normalize_cap_by_repo(flags.get("code_anchor_cap_by_repo"))
+    reserve = flags.get("documented_anchor_reserve_per_repo", 0)
     pending = {}
-    added = {(a["path"], a["symbol"]): a for a in by_id.values() if a["kind"] == "code_anchor"}
+    added = {(a["path"], a["symbol"]): a for a in by_id.values()}
     extra_methods = set()
 
-    def materialize(candidate: Candidate, *, scoped: bool = False) -> dict | None:
+    def materialize(candidate: Candidate, *, scoped: bool = False,
+                    documented: bool = True) -> dict | None:
         repo, rel, line, atype, qualified = candidate
         key = (rel, qualified)
         if key in added:
             if not scoped:
                 added[key].pop("resolution_only", None)
             return added[key]
-        if counts.get(repo, 0) >= resolve_repo_cap(repo, default_cap=default, cap_by_repo=overrides):
+        cap = resolve_repo_cap(repo, default_cap=default, cap_by_repo=overrides)
+        used = counts.get(repo, 0)
+        if used >= cap + (reserve if documented else 0):
             return None
-        text = (workspace / rel).read_text(encoding="utf-8", errors="replace")
-        excerpt, end = excerpt_from_line(text, line)
-        language = {".java": "java", ".tsx": "typescript", ".php": "php", ".go": "go"}[Path(rel).suffix]
-        entry = write_anchor(workspace, chunks, repo, rel, qualified, f"{qualified} ({repo})",
-                             excerpt, atype, language, line, end, roles, weight)
-        entry[0]["discovery"] = "document_reference"
+        entry = curated.get(candidate)
+        if entry is None:
+            text = (workspace / rel).read_text(encoding="utf-8", errors="replace")
+            excerpt, end = excerpt_from_line(text, line)
+            language = {".java": "java", ".tsx": "typescript", ".php": "php", ".go": "go"}[Path(rel).suffix]
+            entry = write_anchor(workspace, chunks, repo, rel, qualified, f"{qualified} ({repo})",
+                                 excerpt, atype, language, line, end, roles, weight)
+            entry[0]["discovery"] = "document_reference"
+        if used >= cap:
+            entry[0]["uses_reserve"] = True
         if scoped:
             entry[0]["resolution_only"] = True
         entries.append(entry)
-        counts[repo] = counts.get(repo, 0) + 1
+        counts[repo] = used + 1
         added[key] = entry[0]
         return entry[0]
 
@@ -157,18 +195,22 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
         doc_id, sym = key
         doc, origin, binding = requests[key]
         matches = candidates.get(sym, [])
-        if not binding:
+        if binding:
+            # Bindings target the supported declaration scan, never a test.
+            matches = [c for c in matches if c not in curated]
+        else:
             matches = [c for c in matches if c.repo == doc["repo"]] or matches
-        paths = [f"{rel}:{line} ({name})" if kind.startswith("go_") else rel
+        paths = [f"{rel}:{line} ({name})" if kind in _GO_METHODS else rel
                  for _, rel, line, kind, name in matches]
         # Never materialize a supplemental declaration solely on the strength
         # of a label or negation. Bindings are explicit, including stale ones.
         if not binding and (category := context_only(doc, sym, origin)):
-            exact = [path for path, match in zip(paths, matches) if match.qualified == sym]
+            exact = [path for path, match in zip(paths, matches)
+                     if match.qualified == sym and match.kind != "test"]
             pending[key] = context_issue(category, exact)
             continue
         if len(matches) > 1:
-            extra_methods.update(c for c in matches if c.kind.startswith("go_"))
+            extra_methods.update(c for c in matches if c.kind in _GO_METHODS)
 
         decision = None
         if binding:
@@ -209,5 +251,5 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
     # Keep qualified methods searchable without linking a bare ambiguous name.
     # Resolve unambiguous requests first so a common verb cannot fill the cap.
     for candidate in sorted(extra_methods):
-        materialize(candidate)
+        materialize(candidate, documented=False)
     return pending, imports, sorted(unused)

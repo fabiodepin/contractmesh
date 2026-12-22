@@ -1881,6 +1881,7 @@ def index_status(workspace: Path, *, deep: bool = False) -> dict[str, Any]:
             "code_anchor_count": code_anchor_count,
             "test_anchor_count": test_anchor_count,
             "code_anchor_by_repo": code_anchor_by_repo,
+            "documented_anchor_reserve_used": build_stats.get("documented_anchor_reserve_used", {}),
             "gaps_indexed_count": gaps_count,
             "gaps_by_prefix": gaps_by_prefix,
             "openapi_spec_count": openapi_spec_count,

@@ -21,6 +21,9 @@ DEFAULT_CAP_PER_REPO = 500
 # Back-compat alias for callers/tests that imported CAP_PER_REPO.
 CAP_PER_REPO = DEFAULT_CAP_PER_REPO
 
+AnchorEntry = tuple[dict, dict, int]
+DeferredAnchors = dict[tuple[str, str], list[AnchorEntry]]
+
 YAML_ROOT_KEYS = frozenset(
     {"api", "auth", "jwt", "spring", "redis", "datasource", "server"}
 )
@@ -1019,8 +1022,9 @@ def collect_code_anchors(
     policy: IndexPolicy | None = None,
     cap_per_repo: int | None = None,
     cap_by_repo: dict[str, int] | object | None = None,
-) -> tuple[list[tuple[dict, dict, int]], dict[str, int], dict[str, dict[str, int]]]:
-    """Return (entries, per_repo_counts, truncation_by_repo)."""
+    deferred: DeferredAnchors | None = None,
+) -> tuple[list[AnchorEntry], dict[str, int], dict[str, dict[str, int]]]:
+    """Keep the base ranking intact. Save only requested overflow for the second pass."""
     all_entries: list[tuple[dict, dict, int]] = []
     per_repo: dict[str, int] = {}
     truncation_by_repo: dict[str, dict[str, int]] = {}
@@ -1123,6 +1127,12 @@ def collect_code_anchors(
                 f"dropped {dropped}, kept {cap}/{total} "
                 f"(by anchor_type priority + weight)",
             )
+            if deferred:
+                for entry in repo_entries[cap:]:
+                    anchor = entry[0]
+                    key = (repo, anchor["symbol"])
+                    if key in deferred and not (workspace / anchor["path"]).is_symlink():
+                        deferred[key].append(entry)
             repo_entries = repo_entries[:cap]
 
         per_repo[repo] = len(repo_entries)

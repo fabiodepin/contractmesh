@@ -88,6 +88,21 @@ index policy, skips tests and symlinks, and uses remaining capacity per
 repository. It checks explicit references before inferred names. Existing
 anchors keep their slots.
 
+When `index.documented_anchor_reserve_per_repo` is positive, a reference can
+use an extra slot after the target repository reaches its base cap. A local
+reference can also bring back a curated anchor dropped by that cap, such as
+a Go function, a TypeScript type or a test. Recovered tests stay in
+`test_anchors`. Labels, negations and unresolved ties cannot spend the reserve.
+The indexer evaluates all eligible candidates before checking available space.
+When the reserve runs out, matching references remain pending with reason
+`capacity`.
+
+`contractmesh status` lists repositories that used extra slots. MCP
+`index_status` and the manifest's `build_stats` expose the counts in
+`documented_anchor_reserve_used`. The manifest marks each such anchor with
+`uses_reserve: true`. The `code_anchors_truncated` counts describe the initial
+ranking, before recovery.
+
 The second pass prefers a declaration in the document's repository and
 otherwise looks across repositories. Multiple candidates in the selected
 scope require evidence specific to the document. The extractor uses declaration patterns, so a name

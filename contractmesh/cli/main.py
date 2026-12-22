@@ -703,6 +703,8 @@ def cmd_status(args: argparse.Namespace) -> int:
         if st["chunk_path_collisions"] or st["missing_chunks_count"]:
             print(f"Chunks:     {st['chunk_path_collisions']} path collisions, "
                   f"{st['missing_chunks_count']} missing (run: contractmesh sync --force)")
+        if used := st.get("documented_anchor_reserve_used"):
+            print("Reserve:    " + ", ".join(f"{repo}={n}" for repo, n in sorted(used.items())))
         if review := st.get("symbol_review"):
             print(f"References: {review['pending']} pending, {review['explained']} explained "
                   f"({review['pending_unique']} names need review)")

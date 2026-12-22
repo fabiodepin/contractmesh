@@ -108,9 +108,11 @@ index:
   openapi: false
   drift: false
   adapters: []
-  # Max code/test anchors kept per repo (default 500). Excess is dropped after
+  # Base cap for code/test anchors per repo (default 500). Excess is dropped after
   # sorting by anchor_type priority (controllers/services first), then weight.
   code_anchor_cap_per_repo: 500
+  # Optional extra slots for documented references only (default 0).
+  documented_anchor_reserve_per_repo: 100
   # Optional overrides for large repos (list form works with the YAML subset parser).
   code_anchor_cap_by_repo:
     - billing-api=1200
@@ -127,6 +129,14 @@ when curated collectors still exceed the cap. Truncation prefers high-signal
 the global cap when only one or two repositories are outliers. Use `repo=N` list
 entries (compatible with the built-in YAML subset) or a mapping if your loader
 supports nested maps.
+
+`documented_anchor_reserve_per_repo` accepts a non-negative integer. The default
+of `0` preserves the original caps. The example allows up to 1,300 anchors in
+`billing-api` and 600 in each other repository. Only [documented references](retrieval-model.md#resolving-documented-symbols)
+can use those extra slots. Code and tests share the allowance in the repository
+that owns the anchor. Multiple documents citing the same anchor use one slot.
+Run `contractmesh sync` after changing the manifest, then `contractmesh status`
+to see how many extra slots each repository used.
 
 Curated Vue SFCs (`vue_component`) are indexed from `src/views/**/*.vue`,
 `src/components/**/*.vue`, `src/system/components/**/*.vue`, and

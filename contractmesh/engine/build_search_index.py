@@ -16,7 +16,7 @@ from pathlib import Path
 from dataclasses import dataclass
 from typing import Any
 
-from .build_code_anchors import collect_code_anchors
+from .build_code_anchors import DeferredAnchors, collect_code_anchors
 from .chunk_ids import chunk_id_for
 from .build_contract_crosslinks import CROSSLINK_SOURCE_KINDS, apply_contract_crosslinks, document_symbols
 from .referenced_anchors import supplement_anchors
@@ -24,7 +24,7 @@ from .symbol_diagnostics import classify
 from .symbol_review import review_summary
 from .symbol_rules import validate_symbol_rules
 from .index_policy import IndexPolicy, load_index_policy
-from .workspace_manifest import load_workspace_manifest
+from .workspace_manifest import load_workspace_manifest, validate_anchor_reserve
 from .trust_metadata import apply_trust_fields
 from .build_structural_graph import collect_structural_edges
 from .detect_drift import detect_drift, write_drift_suggestions
@@ -761,6 +761,7 @@ def main() -> int:
     rules = ws_manifest.get("symbol_rules", [])
     bindings = ws_manifest.get("symbol_bindings", [])
     errors = validate_symbol_rules(rules, bindings)
+    errors.extend(validate_anchor_reserve(ws_manifest))
     if errors:
         raise SystemExit("[FAIL] " + "\n".join(errors))
     layout = ensure_workspace_dirs(workspace)
@@ -830,6 +831,11 @@ def main() -> int:
         local_docs.append(l)
         total_chunks += n
 
+    references = document_symbols(workspace, manifest_docs)
+    deferred: DeferredAnchors = {}
+    if index_flags.get("documented_anchor_reserve_per_repo"):
+        deferred = {(doc["repo"], sym): [] for doc in manifest_docs
+                    for sym in references.get(doc["id"], {})}
     anchor_entries, anchor_by_repo, anchor_truncation = collect_code_anchors(
         workspace,
         [f"{s.name}={s.rel_path}" for s in repo_specs],
@@ -839,12 +845,14 @@ def main() -> int:
         policy=policy,
         cap_per_repo=index_flags.get("code_anchor_cap_per_repo"),
         cap_by_repo=index_flags.get("code_anchor_cap_by_repo"),
+        deferred=deferred,
     )
-    references = document_symbols(workspace, manifest_docs)
     pending, imports, unused_bindings = supplement_anchors(
         workspace, policy, manifest_docs, references, anchor_entries, anchor_by_repo,
         index_flags, chunks_root, roles, WEIGHT_BY_KIND["code_anchor"], bindings,
+        deferred=deferred,
     )
+    reserve_used = Counter(m["repo"] for m, _, _ in anchor_entries if m.get("uses_reserve"))
     for m, l, n in anchor_entries:
         apply_trust_fields(m)
         manifest_docs.append(m)
@@ -945,6 +953,7 @@ def main() -> int:
             "drift_finding_count": len(drift_findings),
             "evolution_link_count": len(evolution_links),
             "code_anchors_truncated": anchor_truncation,
+            "documented_anchor_reserve_used": dict(sorted(reserve_used.items())),
             "index_flags": index_flags,
             "index_policy": policy.summary(),
         },
@@ -982,6 +991,8 @@ def main() -> int:
     print(f"  documents={len(manifest_docs)}")
     print(f"  code_anchors={code_anchor_count}")
     print(f"  test_anchors={test_anchor_count}")
+    for repo, used in sorted(reserve_used.items()):
+        print(f"  documented_anchor_reserve_used: {repo}={used}")
     if anchor_truncation:
         for repo, stats in sorted(anchor_truncation.items()):
             print(

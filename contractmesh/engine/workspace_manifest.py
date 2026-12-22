@@ -34,6 +34,8 @@ DEFAULT_INDEX = {
     "adapters": [],
     # Max code/test anchors kept per repo after type-priority truncation.
     "code_anchor_cap_per_repo": 500,
+    # Extra slots shared by documented code and test anchors in each target repo.
+    "documented_anchor_reserve_per_repo": 0,
     # Optional per-repo overrides (list of "repo=N" or mapping).
     "code_anchor_cap_by_repo": [],
 }
@@ -169,6 +171,10 @@ def normalize_manifest(data: dict[str, Any], source: str) -> dict[str, Any]:
 
             index[key] = normalize_cap_by_repo(value)
             continue
+        if key == "documented_anchor_reserve_per_repo":
+            # Keep malformed input for validate_manifest (including YAML booleans).
+            index[key] = int(value) if isinstance(value, str) and value.isdecimal() else value
+            continue
         if key == "mode":
             # Preserve the declared value (including invalid) for fail-closed validation.
             index["mode"] = str(value).strip().lower()
@@ -211,6 +217,14 @@ def repo_specs(manifest: dict[str, Any]) -> list[str]:
     return [f"{r['name']}={r['path']}" for r in manifest.get("repos", [])]
 
 
+def validate_anchor_reserve(manifest: dict[str, Any]) -> list[str]:
+    reserve = (manifest.get("index") or {}).get("documented_anchor_reserve_per_repo", 0)
+    if type(reserve) is not int or reserve < 0:
+        return [f"{manifest['source']}: index.documented_anchor_reserve_per_repo "
+                "must be a non-negative integer"]
+    return []
+
+
 def validate_manifest(workspace: Path, manifest: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     seen: set[str] = set()
@@ -236,6 +250,7 @@ def validate_manifest(workspace: Path, manifest: dict[str, Any]) -> list[str]:
     from .index_policy import validate_index_security
     from .symbol_rules import validate_symbol_rules
 
+    errors.extend(validate_anchor_reserve(manifest))
     errors.extend(validate_symbol_rules(
         manifest.get("symbol_rules", []), manifest.get("symbol_bindings", []),
     ))
