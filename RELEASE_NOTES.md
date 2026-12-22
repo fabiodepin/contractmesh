@@ -1,26 +1,71 @@
 # ContractMesh Release Notes
 
-## Unreleased
+## v0.3.0
 
-- **documentation_impact consumes change bindings** — when a workspace is available,
-  `compute_documentation_impact` calls `compute_change_bindings` and merges
-  explicit `required_review` into `required_reviews[]` / `explicit_binding`
-  reasons (high confidence, soft_block). No second matcher, no structural
-  fallback, no `anchor_unresolved` promotion. Proof bar mirrors the engine
-  fixture (`SalesReportView` → §4/§11/§15; `UnrelatedView` → none).
-- **Change bindings engine (v0)** — `resolve_change_bindings` /
-  `compute_change_bindings` map `paths_changed` / `symbols_changed` to explicit
-  contract section bindings (`*.bindings.yml`) with `required_review` only.
-  No structural/semantic fallback; IndexPolicy-scoped; deterministic. Proof bar:
-  `SalesReportView` → `FE-UI-SHELL-001` §4/§11/§15; `UnrelatedView` and sibling
-  repo → none. See [docs/change-bindings.md](docs/change-bindings.md).
-- **Vue thin slice (views/** + components/**)** — curated `vue_component` anchors
-  now include nested `src/views/**` and `src/components/**` (plus existing
-  system/global). With `structural_graph`, `<script setup>` imports resolve to
-  same-repo paths (`detail`) for aliases `@/`, `~/`, `@components/` and relative
-  imports. Proof bar: `EmailAuditView` → `S4DataGrid` / `S4Dialog` /
-  `S4FiltersPanel` without sibling-repo false positives. See
-  [docs/vue-anchor-coverage.md](docs/vue-anchor-coverage.md).
+### Upgrade
+
+For pipx installations, run `pipx upgrade contractmesh`. Existing indexing
+policies still apply. Git hooks and changes to `AGENTS.md` are opt-in.
+
+If an earlier wheel left your workspace without `.contractmeshignore`,
+run `contractmesh init --here` without `--force` to add it. Review the
+resulting changes before syncing. Existing ignore files are preserved.
+
+Run `contractmesh sync --force` in each workspace to rebuild the index,
+then restart your MCP client or server.
+
+### Workspace automation
+
+- `contractmesh sync` builds or refreshes the index and reuses a healthy,
+  unchanged index for up to 24 hours. It includes uncommitted changes.
+- `contractmesh hooks install` syncs after local commits, checkouts, merges
+  and rewrites. `contractmesh agents init` manages a section of `AGENTS.md`
+  and preserves instructions outside that section. See [automation](docs/automation.md).
+
+### Links from documentation to code and tests
+
+- The index looks for documented Java declarations, React components, PHP
+  types and qualified Go methods within the workspace policy. References
+  to indexed tests link directly to the tests.
+- Imports and [document-specific bindings](docs/manifest-reference.md#symbol_bindings)
+  can distinguish declarations that share a name. Context checks keep labels
+  and intentional absences from creating misleading links.
+- Evidence ranking considers each document separately and exposes ties.
+  `impact_analysis` and `preflight_change` distinguish inferred local uses
+  of Go dependencies from the declarations in those dependencies.
+- Nested Vue views and components are indexed. With `structural_graph`
+  enabled, `<script setup>` imports can resolve within the same repository.
+  See [Vue coverage](docs/vue-anchor-coverage.md).
+
+### Review and verification
+
+- Start with `contractmesh doctor --symbols --pending` or the MCP tool
+  `symbol_diagnostics()`. Inspect [explained references](docs/retrieval-model.md#reviewing-symbol-references)
+  by source, including inferred evidence, [project rules](docs/manifest-reference.md#symbol_rules)
+  and recorded human reviews. `status` and `index_status` report both totals.
+- [Change bindings](docs/change-bindings.md) connect explicit paths and
+  symbols to contract sections that require review. Preflight, documentation
+  impact and pull request analysis use these bindings.
+- `completion_check` reports `applicable_obligations` and `verification`,
+  making it clear when a passing result covered zero obligations.
+
+In [MailPlatform](README.md#mailplatform-results), 85 of 119 previously
+unlinked names gained code or test targets. The other 34 names accounted
+for 38 explained references. That workspace had no pending references.
+
+### Packaging and maintainer fixes
+
+- Both templates now include `.contractmeshignore` in the wheel and source
+  distribution. The Python package reports the same version as the release.
+- The PyPI description uses versioned links for documentation and both GIFs.
+- The MCP smoke script runs the retrieval tests as Python modules, so
+  package-relative imports work from a clean checkout.
+
+## v0.2.0
+
+- Introduced [contract obligations](docs/obligations-model.md) and the
+  `completion_check` MCP tool for reviewing changed paths.
+- `preflight_change` added support for paths and contract IDs.
 
 ## v0.1.9
 

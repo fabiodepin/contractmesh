@@ -6,24 +6,60 @@ Use this checklist before tagging a ContractMesh release.
 
 ## Version and release notes
 
-- Confirm `VERSION` and `pyproject.toml` match.
-- Update `RELEASE_NOTES.md`.
+- Match `VERSION`, `project.version` in `pyproject.toml` and
+  `contractmesh.__version__` in `contractmesh/__init__.py`.
+- Update `RELEASE_NOTES.md` with the changes and any upgrade steps.
 
 ## Build and validate
 
-- Build and validate artifacts:
-  - `python3 -m pip install build twine`
-  - `rm -rf dist/ build/ *.egg-info`
-  - `python3 -m build`
-  - `python3 -m twine check dist/*`
-- Run the full release gate **from source checkout** (editable install or venv):
-  - `contractmesh check --release`
-- Validate the **pipx wheel install** (end-user path):
-  - `pipx uninstall contractmesh`
-  - `pipx install "$(ls dist/contractmesh-*-py3-none-any.whl)"`
-  - `pipx inject contractmesh "mcp>=1.2.0,<2"` (if the `[mcp]` extra on the local wheel is unavailable)
-  - `~/.local/bin/contractmesh self check`
-  - `contractmesh check` in a temp project (`init --here --with-examples`, `index`, `check`)
+In a clean checkout, activate the development environment and run these
+checks from the repository root.
+
+```bash
+python -m pip install build twine
+contractmesh check --release
+python -m unittest scripts.lib.test_cli
+bash scripts/test-mcp-workspace-knowledge.sh
+bash scripts/test-preflight-smoke.sh
+python -m build
+python -m twine check --strict dist/*
+python -m scripts.check_distributions
+```
+
+The last command checks the current wheel and source distribution for the
+expected version, Markdown links, GIF URLs and both template ignore files.
+`setup.py` expands README links for PyPI using the release tag. Check that
+the linked paths exist in the release commit, then verify the public URLs
+after pushing the tag.
+
+### Test the installed wheel
+
+Use a separate pipx home to keep the current installation intact. In a
+Bash subshell, run the following from the source checkout.
+
+```bash
+(
+  set -eu
+  tmp=$(mktemp -d)
+  export PIPX_HOME="$tmp/pipx" PIPX_BIN_DIR="$tmp/bin" PIPX_MAN_DIR="$tmp/man"
+  export PATH="$PIPX_BIN_DIR:$PATH"
+  wheel="$PWD/dist/contractmesh-$(cat VERSION)-py3-none-any.whl"
+  pipx install "$wheel[mcp]"
+  cd "$tmp"
+  contractmesh self check
+  mkdir demo
+  cd demo
+  contractmesh init --here --with-examples
+  test -f .contractmeshignore
+  contractmesh sync
+  contractmesh check
+  contractmesh doctor --symbols --pending
+  echo "Test environment left in $tmp"
+)
+```
+
+### Further checks
+
 - Run individual checks when debugging failures:
   - `python3 -m unittest scripts.lib.test_fetch_hits`
   - `python3 -m unittest scripts.lib.test_preflight_change`
@@ -32,8 +68,6 @@ Use this checklist before tagging a ContractMesh release.
   - `python3 -m unittest scripts.lib.test_change_bindings`
   - `python3 -m unittest scripts.lib.test_documentation_impact_bindings`
   - `python3 -m unittest scripts.lib.test_vue_structural_anchors`
-  - `bash scripts/test-mcp-workspace-knowledge.sh`
-  - `bash scripts/test-preflight-smoke.sh`
 - Run CLI smoke checks:
   - `contractmesh --help`
   - `contractmesh self check`

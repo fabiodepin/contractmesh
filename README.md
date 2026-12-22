@@ -181,10 +181,10 @@ pipx install "contractmesh[mcp]"
 contractmesh self check
 ```
 
-The MailPlatform case study used a [source checkout](#develop-contractmesh).
-Use that installation method if your release lacks the diagnostics or
-automation shown here. After upgrading, run `contractmesh sync --force`
-in your project and restart the MCP server.
+The diagnostics and automation shown here require ContractMesh 0.3.0 or
+later. If you already use pipx, run `pipx upgrade contractmesh`. Then run
+`contractmesh sync --force` in each workspace and restart its MCP server.
+For an editable installation, see [Develop ContractMesh](#develop-contractmesh).
 
 ## Use in your project
 

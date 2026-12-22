@@ -4,9 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "contractmesh"
-version = "0.2.0"
+version = "0.3.0"
 description = "Trust-aware engineering knowledge layer for AI agents."
-readme = "README.md"
+dynamic = ["readme"]
 requires-python = ">=3.10"
 license = "Apache-2.0"
 authors = [{ name = "ContractMesh contributors" }]
@@ -40,4 +40,4 @@ contractmesh = "contractmesh.cli.main:main"
 include = ["contractmesh*"]
 
 [tool.setuptools.package-data]
-contractmesh = ["templates/**/*"]
+contractmesh = ["templates/**/*", "templates/*/.contractmeshignore"]

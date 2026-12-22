@@ -9,14 +9,6 @@ if [[ ! -x "$VENV" ]]; then
   VENV=python3
 fi
 export CONTRACTMESH_WORKSPACE="$FIXTURE"
-if [[ ! -f "${FIXTURE}/.contractmesh/index/search-index.manifest.json" ]]; then
-  echo "[WARN] fixture index missing — run: contractmesh index (in fixture)" >&2
-  exit 0
-fi
-echo "[ok] running test_fetch_hits + test_mcp_golden_queries"
-(
-  cd "${ROOT}/scripts/lib"
-  "$VENV" -m unittest discover -s . -p 'test_fetch_hits.py' -v
-  "$VENV" -m unittest discover -s . -p 'test_mcp_golden_queries.py' -v
-)
+# The tests use package-relative imports and prepare the fixture index on demand.
+"$VENV" -m unittest -v scripts.lib.test_fetch_hits scripts.lib.test_mcp_golden_queries
 echo "[ok] MCP workspace-knowledge smoke passed"
