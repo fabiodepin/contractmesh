@@ -44,14 +44,14 @@ def php_packages(text: str) -> set[str]:
     return set(_PHP_NAMESPACE.findall(text))
 
 
-def php_imports(text: str) -> Iterator[tuple[str, str]]:
+def php_imports(text: str) -> Iterator[tuple[str, str, str | None, int]]:
     # Trait inclusions in class bodies are not namespace imports.
     for match in _PHP_USE.finditer(text):
         prefix = text[:match.start()]
         if prefix.count("{") != prefix.count("}"):
             continue
         package, name, alias = match.groups()
-        yield package, alias or name
+        yield package, name, alias, text.count("\n", 0, match.start(2)) + 1
 
 
 def go_methods(text: str) -> Iterator[tuple[str, int, str]]:

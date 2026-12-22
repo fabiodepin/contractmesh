@@ -480,6 +480,12 @@ document's explicit anchors. Inspect the selection and its evidence with
 [document-scoped binding](docs/manifest-reference.md#symbol_bindings)
 can point to one declaration, such as a specific Go interface method.
 
+A backend contract and a React page can both mention `Clock`. If the
+contract's explicit anchor imports `java.time.Clock`, the doctor shows
+that file and line first. The icon import remains available under
+`evidence_selection.alternatives` in `--json`. [Evidence scope and ties](docs/retrieval-model.md#choosing-evidence-for-a-document)
+show how much the document tells you about the choice.
+
 When a name belongs to another system, add a [document-scoped classification](docs/manifest-reference.md#symbol_rules)
 to explain it. Run `contractmesh sync` and `contractmesh doctor --symbols`
 to compare configured decisions with automatic evidence.

@@ -5,7 +5,8 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from .php_go_symbols import php_imports, php_packages
+from .evidence_selection import Evidence, EvidenceContext
+from .php_go_symbols import mask_php, php_imports, php_packages
 from .symbol_evidence import SourceHints
 from .symbol_resolution import LocalImports
 
@@ -15,80 +16,103 @@ _NAMED_IMPORT = re.compile(
     r"""^\s*import\s+(?:type\s+)?\{([^{}]+)\}\s+from\s+['"]((?:@[\w-]+/)?[\w-]+(?:/[\w.-]+)*)['"]""",
     re.MULTILINE,
 )
-_OS_IMPORT = re.compile(r'^\s*(?:import\s+)?"os"\s*$', re.MULTILINE)
+_GO_IMPORT_PREFIX = re.compile(r"^[ \t]*import[ \t]*(?:\((?:[^)]*\n)?[ \t]*)?\Z", re.M)
+_GO_FUNCTION = re.compile(r"^func\s+(?:\([^)]*\)\s*)?(\w+)", re.M)
 _OS_CALL = re.compile(r"\bos\.([A-Z]\w*)\(")
+_PHP_GET = re.compile(r"\$\w+\s*->get\(\s*\\([\w\\]+)\\(\w+)::class\s*\)")
 
 
 class ImportEvidence:
-    """Keep import examples and policy-approved Go call sites."""
+    """Collect locations during the existing policy-approved scan."""
 
     def __init__(self, wanted: set[str]):
         self.wanted = wanted
         self.hints = SourceHints(wanted)
         self.local = LocalImports()
-        self.os_calls: dict[str, set[str]] = defaultdict(set)
+        self.repo_by_path: dict[str, str] = {}
         self.packages: set[str] = set()
-        self.examples: dict[str, dict[str, str]] = defaultdict(dict)
+        self.php_types: set[tuple[str, str]] = set()
+        self.os_strings: dict[str, list[int]] = defaultdict(list)
+        self.os_calls: dict[str, list[Evidence]] = defaultdict(list)
+        self.examples: dict[str, dict[tuple[str, str], Evidence]] = defaultdict(dict)
+        self.embedded: dict[str, dict[tuple[str, str], Evidence]] = defaultdict(dict)
 
-    def observe(self, path: str, text: str, masked: str) -> None:
+    def literal(self, path: str, token: re.Match) -> None:
+        self.hints.literal(path, token)
+        if not path.endswith(".go"):
+            return
+        if token[0] == '"os"':
+            self.os_strings[path].append(token.start())
+        # Never treat arbitrary strings as imports. A qualified container lookup
+        # can corroborate a real PHP import, without executing or saving the text.
+        if not token[0].startswith("`") or "->get(" not in token[0]:
+            return
+        for match in _PHP_GET.finditer(mask_php(token[0][1:-1])):
+            package, name = match.groups()
+            if name in self.wanted:
+                line = token.string.count("\n", 0, token.start() + 1 + match.start(2)) + 1
+                self.embedded[name].setdefault((package, path), Evidence(path, line, "embedded_php", package))
+
+    def observe(self, path: str, text: str, masked: str, repo: str = "") -> None:
+        self.repo_by_path[path] = repo
+
+        def record(package: str, name: str, line: int) -> None:
+            if name in self.wanted:
+                self.examples[name].setdefault((package, path), Evidence(path, line, "import", package))
+
         if path.endswith(".php"):
             self.packages.update(php_packages(masked))
-            for package, name in php_imports(masked):
+            for package, name, alias, line in php_imports(masked):
                 if name in self.wanted:
-                    self.examples[name].setdefault(package, path)
+                    self.php_types.add((package, name))
+                record(package, alias or name, line)
         elif path.endswith(".java"):
             packages = _JAVA_PACKAGE.findall(masked)
             self.packages.update(packages)
             if len(packages) == 1:
                 self.local.java_packages[path] = packages[0]
-            for package, name in _JAVA_IMPORT.findall(masked):
+            for match in _JAVA_IMPORT.finditer(masked):
+                package, name = match.groups()
                 if name in self.wanted:
-                    self.examples[name].setdefault(package, path)
+                    record(package, name, text.count("\n", 0, match.start(2)) + 1)
                     self.local.targets[path, name].add(package)
         elif path.endswith((".tsx", ".ts")):
             self.local.observe_typescript(path, text, masked, self.wanted)
             for match in _NAMED_IMPORT.finditer(text):
-                if not masked[match.start():match.end()].lstrip().startswith("import"):
+                if not masked[match.start():match.start(1)].lstrip().startswith("import"):
                     continue
-                names, package = match.groups()
-                for part in names.split(","):
-                    name = part.strip().split(" as ")[-1].strip()
+                names = masked[match.start(1):match.end(1)]
+                for item in re.finditer(r"[^,]+", names):
+                    name = item[0].strip().removeprefix("type ").split(" as ")[-1].strip()
                     if name in self.wanted:
-                        self.examples[name].setdefault(package, path)
+                        offset = match.start(1) + item.start() + item[0].rindex(name)
+                        record(match[2], name, text.count("\n", 0, offset) + 1)
         elif path.endswith(".go"):
             self.hints.go_fields(path, masked)
-            if not _OS_IMPORT.search(text):
+            # Check real string tokens against the masked import prefix. A raw
+            # payload or comment containing import "os" cannot qualify a call.
+            if not any(_GO_IMPORT_PREFIX.search(masked, 0, offset) for offset in self.os_strings.pop(path, ())):
                 return
-            for name in _OS_CALL.findall(masked):
-                if name in self.wanted:
-                    self.os_calls[name].add(path)
+            functions = iter(_GO_FUNCTION.finditer(masked))
+            current, following = "", next(functions, None)
+            for match in _OS_CALL.finditer(masked):
+                if match[1] in self.wanted:
+                    while following and following.start() < match.start():
+                        current, following = following[1], next(functions, None)
+                    line = text.count("\n", 0, match.start(1)) + 1
+                    self.os_calls[match[1]].append(Evidence(path, line, "os_call", "os", current))
 
-    @staticmethod
-    def _go_example(name: str, text: str, calls: set[str]) -> str:
-        """An adjacent command or path can distinguish homonymous os calls."""
-        if len(calls) == 1:
-            return next(iter(calls))
-        terms = set()
-        for match in re.finditer(r"`" + re.escape(name) + r"`", text):
-            # Split away from the mention so truncated markup at the far end
-            # of the window cannot turn ordinary prose into a file hint.
-            before = text[max(0, match.start() - 160):match.start()].rpartition("\n")[2]
-            after = text[match.end():match.end() + 90].partition("\n")[0]
-            for parts in (before.rsplit("`", 2), after.split("`", 2)):
-                if len(parts) == 3:
-                    terms.update(re.findall(r"[a-z][a-z0-9_]+", parts[1].lower()))
-        local = [path for path in calls if Path(path).stem.lower() in terms]
-        return local[0] if len(local) == 1 else f"{len(calls)} eligible files"
-
-    def lookup(self, name: str, text: str = "") -> dict | None:
-        matches = dict(self.examples.get(name, {}))
-        if calls := self.os_calls.get(name):
-            matches["os"] = self._go_example(name, text, calls)
-        if not matches or self.packages.intersection(matches):
+    def lookup(self, name: str, context: EvidenceContext) -> dict | None:
+        candidates = list(self.examples.get(name, {}).values())
+        candidates.extend(self.os_calls.get(name, ()))
+        if not candidates:
             return None
-        sources = [f"{pkg} import in {matches[pkg]}" for pkg in sorted(matches)]
-        return {"category": "external", "evidence": " | ".join(sources),
-                "packages": sorted(matches)}
+        candidates.extend(item for item in self.embedded.get(name, {}).values()
+                          if (item.package, name) in self.php_types)
+        result = context.select(name, candidates)
+        if not result or self.packages.intersection(result["packages"]):
+            return None
+        return {"category": "external", **result}
 
 
 def classify(
@@ -97,6 +121,7 @@ def classify(
     """One category per repo:symbol. Keep distinct document-level evidence."""
     grouped: dict[tuple[str, str], set[str]] = defaultdict(set)
     sources = Counter()
+    by_id = {d["id"]: d for d in docs}
     by_key = {(r["document"], r["symbol"]): (i, r) for i, r in enumerate(rules)}
     unused = set(range(len(rules)))
     for doc in docs:
@@ -104,6 +129,7 @@ def classify(
         if not issues:
             continue
         text = (workspace / doc["path"]).read_text(encoding="utf-8", errors="replace")
+        context = EvidenceContext.for_document(doc, text, by_id, imports.repo_by_path)
         for issue in issues:
             name = issue["symbol"]
             if issue["reason"] not in ("not_found", "context_only"):
@@ -117,11 +143,11 @@ def classify(
                     unit = "line" if len(lines) == 1 else "lines"
                     inference = {"category": category, "evidence": f"{category} on document {unit} {location}"}
                     if category == "literal":
-                        evidence = imports.hints.lookup(name, text)
+                        evidence = imports.hints.lookup(name, context)
                         if evidence and evidence["category"] == "literal":
                             inference = evidence
                 else:
-                    inference = (imports.lookup(name, text) or imports.hints.lookup(name, text)
+                    inference = (imports.lookup(name, context) or imports.hints.lookup(name, context)
                                  or {"category": "unclassified"})
                 rule = by_key.get((doc["path"], name))
                 if rule is None:

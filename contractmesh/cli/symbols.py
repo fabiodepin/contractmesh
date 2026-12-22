@@ -33,6 +33,7 @@ def symbol_report(workspace: Path) -> dict:
         "unique": stats["contract_symbols_unresolved_unique"],
         "occurrences": stats["contract_symbols_unresolved_total"],
         "categories": stats["symbol_categories"],
+        "external_evidence_scopes": stats.get("external_evidence_scopes", {}),
         "classification_sources": stats.get("symbol_classification_sources", {}),
         "unused_symbol_rules": stats.get("unused_symbol_rules", []),
         "unused_symbol_bindings": stats.get("unused_symbol_bindings", []),
@@ -62,6 +63,10 @@ def doctor_symbols(workspace: Path, as_json: bool) -> int:
         print("Document references by source: " + "  ".join(
             f"{k}={v}" for k, v in sorted(report["classification_sources"].items())
         ))
+    if report["external_evidence_scopes"]:
+        print("Inferred external references by evidence scope: " + "  ".join(
+            f"{k}={v}" for k, v in sorted(report["external_evidence_scopes"].items())
+        ))
     if report["unused_symbol_rules"]:
         print(f"[WARN] unused symbol_rules indices: {report['unused_symbol_rules']}")
     if report["unused_symbol_bindings"]:
@@ -81,7 +86,14 @@ def doctor_symbols(workspace: Path, as_json: bool) -> int:
         if item.get("evidence"):
             source = item.get("classification_source", "inferred")
             provider = f" ({item['provider']})" if item.get("provider") else ""
-            print(f"    {source}{provider}: {item['evidence']}")
+            selection = item.get("evidence_selection")
+            scope = f" [{selection['scope']}]" if selection else ""
+            print(f"    {source}{provider}{scope}: {item['evidence']}")
+            if selection and selection["status"] == "tied":
+                for entry in selection["top"][:3]:
+                    print(f"      tied: {entry['path']}:{entry['line']}")
+                if selection["top_count"] > 3:
+                    print(f"      ... {selection['top_count'] - 3} more tied locations")
         if "rule_index" in item:
             print(f"    symbol_rules[{item['rule_index']}], automatic category: {item['inference']['category']}")
         if item.get("reviewed_by"):

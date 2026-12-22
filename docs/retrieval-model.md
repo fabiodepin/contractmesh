@@ -196,6 +196,46 @@ are grouped as `mixed`. Names without sufficient evidence stay `unclassified`.
 All these categories remain in the unresolved count. Explicit unresolved
 references still produce drift findings when drift detection is enabled.
 
+### Choosing evidence for a document
+
+`contractmesh doctor --symbols` shows where a source example came from.
+For example, a Java service and an icon library might both import `Clock`.
+A contract that lists the service in `related_anchors` can prefer the Java
+import while another contract prefers the icon. The selection is advisory.
+It leaves anchor resolution, drift checks and the unresolved count intact.
+
+The indexer ranks eligible locations separately for each document and name.
+
+| Scope | Evidence |
+| --- | --- |
+| `explicit_anchor` | A unique explicit anchor in the document or a validated binding points to the file. Automatically inferred links do not vote. |
+| `module` | Nearby inline code names a repository, directory or file. |
+| `operation` | A term from nearby inline code matches the source filename, such as `queue_ready` and `QueueWorker.java`. Go `os` calls use the adjacent command or path and a whole filename stem. |
+| `repository` | The file belongs to the document's repository or that of a direct anchor in a multi-repository scan. |
+| `global` | The workspace supplies an example without a more specific match. |
+
+The scan looks up to 240 characters before and 160 after the mention on
+the same line. Nearby prose can refine a module or operation match.
+A qualified PHP service lookup in a Go raw string can supply an
+`embedded_php` hint when a real PHP import corroborates the type, the
+document mentions PHP and the file matches an anchor, module or operation.
+The indexer neither runs embedded code nor copies it into the diagnostic.
+
+In `--json` each source-backed issue has an `evidence_selection`. The
+`status` is `selected` or `tied`. Inspect `top` for the best matches and
+`alternatives` for lower-ranked ones. Each list shows up to eight locations,
+reserving space for distinct providers before filling the remaining slots
+in rank order. Entries include paths, one-based lines, source kinds, scopes
+and applicable packages or matched terms. `candidate_count` and `top_count` cover the full sets, counting
+one example per file and package. Equal matches stay tied regardless of
+directory order. The issue's `packages` lists the leading providers. When a
+rule supplies the classification, the automatic result stays under `inference`.
+
+The JSON report and MCP `index_status` summarize `external_evidence_scopes`
+per document and symbol. This counts automatically classified external
+references only. Fields, translations and literal examples use the same
+selection logic without contributing to that count.
+
 ### Semantic evidence and provenance
 
 The diagnostic pass can identify Go struct fields and typed variable

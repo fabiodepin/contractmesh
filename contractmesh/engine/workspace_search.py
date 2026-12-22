@@ -1852,6 +1852,7 @@ def index_status(workspace: Path, *, deep: bool = False) -> dict[str, Any]:
             ),
             "document_test_links": build_stats.get("document_test_links", 0),
             "symbol_categories": build_stats.get("symbol_categories", {}),
+            "external_evidence_scopes": build_stats.get("external_evidence_scopes", {}),
             "symbol_classification_sources": build_stats.get("symbol_classification_sources", {}),
             "unused_symbol_rules": build_stats.get("unused_symbol_rules", []),
             "unused_symbol_bindings": build_stats.get("unused_symbol_bindings", []),

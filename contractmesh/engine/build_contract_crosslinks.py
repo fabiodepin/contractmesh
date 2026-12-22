@@ -112,17 +112,22 @@ def extract_symbols_from_text(text: str) -> list[str]:
     return list(dict.fromkeys(name for name, _, _ in _mentions(text)))
 
 
-def _document_mentions(text: str) -> dict[str, list[dict]]:
+def iter_document_mentions(text: str) -> Iterator[tuple[str, int, int, dict]]:
     starts = [0] + [match.end() for match in re.finditer("\n", text)]
-    result = {}
     for name, start, end in _mentions(text):
         line = bisect_right(starts, start)
         prefix = text[max(starts[line - 1], start - 120):start]
         suffix = text[end:end + 90].partition("\n")[0]
-        result.setdefault(name, []).append({
+        yield name, start, end, {
             "line": line, "column": start - starts[line - 1] + 1,
             "category": mention_category(name, prefix, suffix),
-        })
+        }
+
+
+def _document_mentions(text: str) -> dict[str, list[dict]]:
+    result = {}
+    for name, _, _, mention in iter_document_mentions(text):
+        result.setdefault(name, []).append(mention)
     return result
 
 

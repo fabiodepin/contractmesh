@@ -10,6 +10,7 @@ import re
 import shutil
 import sys
 import time
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from dataclasses import dataclass
@@ -879,6 +880,11 @@ def main() -> int:
         workspace, manifest_docs, references=references, pending=pending,
     )
     categories, sources, unused = classify(workspace, manifest_docs, imports, rules)
+    external_scopes = Counter(
+        issue["evidence_selection"]["scope"]
+        for doc in manifest_docs for issue in doc.get("symbol_diagnostics", [])
+        if issue["category"] == "external" and "evidence_selection" in issue
+    )
     resolution_count = sum(len(d.get("symbol_resolutions", {})) for d in manifest_docs)
     diagnostics = {
         "explicit": crosslink_stats.explicit_unresolved,
@@ -940,6 +946,7 @@ def main() -> int:
             "unresolved_symbols": diagnostics,
             "symbol_categories": categories,
             "symbol_classification_sources": sources,
+            "external_evidence_scopes": dict(external_scopes),
             "unused_symbol_rules": unused,
             "unused_symbol_bindings": unused_bindings,
             "symbol_resolution_count": resolution_count,

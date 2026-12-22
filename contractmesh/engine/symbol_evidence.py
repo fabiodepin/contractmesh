@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import re
+from collections import defaultdict
+
+from .evidence_selection import Evidence, EvidenceContext
 
 _GO_STRUCT = re.compile(r"^[ \t]*type\s+(\w+)\s+struct\s*\{([^{}]*)\}", re.M)
 _GO_MEMBER = re.compile(r"(?:^|;)[ \t]*([A-Z]\w*)[ \t]+(?:[\w*\[])", re.M)
@@ -15,15 +18,15 @@ _VALUE_CONTEXT = re.compile(
 
 
 class SourceHints:
-    """Retain a location and a short explanation, never the surrounding source."""
+    """Keep one location per kind and file without retaining source text."""
 
     def __init__(self, wanted: set[str]):
         self.wanted = wanted
-        self.hints: dict[str, dict[str, str]] = {}
+        self.hints: dict[str, dict[str, dict[str, Evidence]]] = defaultdict(dict)
 
     def _remember(self, name: str, category: str, path: str, line: int, detail: str) -> None:
-        by_kind = self.hints.setdefault(name, {})
-        by_kind.setdefault(category, f"{path}:{line} ({detail})")
+        files = self.hints[name].setdefault(category, {})
+        files.setdefault(path, Evidence(path, line, category, detail=detail))
 
     def literal(self, path: str, token: re.Match) -> None:
         raw = token[0]
@@ -64,13 +67,15 @@ class SourceHints:
                 line = masked.count("\n", 0, block.start() + match.start()) + 1
                 self._remember(name, "field", path, line, f"{kind}.{name}")
 
-    def lookup(self, name: str, document: str) -> dict | None:
+    def lookup(self, name: str, context: EvidenceContext) -> dict | None:
+        document = context.text
         hints = self.hints.get(name, {})
         for category in ("field", "translation"):
             if category in hints:
-                return {"category": category, "evidence": hints[category]}
+                return {"category": category, **context.select(name, hints[category].values())}
         for match in re.finditer(r"`" + re.escape(name) + r"`", document):
             prefix = document[max(0, match.start() - 100):match.start()]
             if ("constant" in hints or "literal" in hints) and _VALUE_CONTEXT.search(prefix):
-                return {"category": "literal", "evidence": hints.get("constant") or hints["literal"]}
+                choices = hints.get("constant") or hints["literal"]
+                return {"category": "literal", **context.select(name, choices.values())}
         return None

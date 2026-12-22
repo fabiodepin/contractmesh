@@ -23,6 +23,11 @@ _NON_CODE = re.compile(
     re.DOTALL,
 )
 
+# Go raw strings end at the next backtick, even after a backslash.
+_GO_NON_CODE = re.compile(
+    r"""//[^\n]*|/\*.*?(?:\*/|\Z)|`[^`]*`|"(?:\\.|[^"\n\\])*"|'(?:\\.|[^'\n\\])*'""",
+    re.DOTALL,
+)
 _TS_NON_CODE = re.compile(_NON_CODE.pattern + r"|'(?:\\.|[^'\\\n])*'", re.DOTALL)
 
 # Named React declarations, including local route guards and exported prop types.
@@ -57,15 +62,17 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
             raw = path.read_text(encoding="utf-8", errors="replace")
             # Keep offsets stable for import evidence in the original source.
             def mask(token: re.Match) -> str:
-                imports.hints.literal(rel, token)
+                imports.literal(rel, token)
                 return re.sub(r"[^\n]", " ", token[0])
 
             if name.endswith(".php"):
                 text = mask_php(raw, mask=mask)
+            elif name.endswith(".go"):
+                text = _GO_NON_CODE.sub(mask, raw)
             else:
                 tokens = _TS_NON_CODE if name.endswith((".tsx", ".ts")) else _NON_CODE
                 text = tokens.sub(mask, raw)
-            imports.observe(rel, raw, text)
+            imports.observe(rel, raw, text, repo)
             if name.endswith(".ts"):
                 continue
             if name.endswith(".go"):
