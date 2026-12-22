@@ -2,7 +2,23 @@
 
 Use this checklist before tagging a ContractMesh release.
 
-> **Audience:** ContractMesh maintainers. This is not a workspace setup guide.
+## Automated checks
+
+[checks.yml](../.github/workflows/checks.yml) runs on pushes and pull requests.
+[publish.yml](../.github/workflows/publish.yml) calls the same workflow on the
+release commit. A manual run of `publish.yml` validates the selected ref and
+retains the artifacts without publishing them.
+
+| Job | What it verifies |
+|---|---|
+| `contractmesh` | Source installation, release suite, CLI tests, MCP retrieval and preflight |
+| `distributions` | Tag on tagged runs, version consistency, release notes, strict Twine checks, both archives and the rendered PyPI description |
+| `install` | An isolated installation of the source distribution on Python 3.10 and the wheel with MCP on Python 3.11 and 3.12 |
+
+Each installation initializes both templates outside the checkout and checks
+the generated ignore rules. The wheel tests also start the MCP server and
+query the example workspace over stdio. Only a published GitHub Release can
+send the tested artifacts to PyPI. The publishing job never rebuilds them.
 
 ## Version and release notes
 
@@ -16,7 +32,7 @@ In a clean checkout, activate the development environment and run these
 checks from the repository root.
 
 ```bash
-python -m pip install build twine
+python -m pip install build twine 'readme-renderer[md]' "tomli; python_version < '3.11'"
 contractmesh check --release
 python -m unittest scripts.lib.test_cli
 bash scripts/test-mcp-workspace-knowledge.sh
@@ -26,13 +42,20 @@ python -m twine check --strict dist/*
 python -m scripts.check_distributions
 ```
 
-The last command checks the current wheel and source distribution for the
-expected version, Markdown links, GIF URLs and both template ignore files.
-`setup.py` expands README links for PyPI using the release tag. Check that
-the linked paths exist in the release commit, then verify the public URLs
-after pushing the tag.
+The build must produce exactly one wheel and one source archive in a clean
+`dist/` directory. `setup.py` expands README links for PyPI using the release tag.
+The checks verify the linked files and Markdown headings against the checkout.
+Verify the public URLs after pushing the tag.
 
-### Test the installed wheel
+To repeat the CI installation checks, activate the matching Python version
+and run the corresponding command. Each command uses a fresh virtual environment.
+
+```bash
+bash scripts/test-installed-distribution.sh sdist  # Python 3.10
+bash scripts/test-installed-distribution.sh wheel  # Python 3.11 or 3.12
+```
+
+### Optional pipx check
 
 Use a separate pipx home to keep the current installation intact. In a
 Bash subshell, run the following from the source checkout.
@@ -90,8 +113,8 @@ Bash subshell, run the following from the source checkout.
 
 - Create a signed or annotated tag matching `VERSION`, for example:
   - `git tag -a "v$(tr -d '[:space:]' < VERSION)" -m "ContractMesh v$(tr -d '[:space:]' < VERSION)"`
-- Create a GitHub Release for that tag. `.github/workflows/publish.yml` builds
-  the wheel/sdist and uploads to PyPI via Trusted Publishing (OIDC).
+- Confirm the tag checks pass before publishing the GitHub Release. The
+  `publish` job uses the `pypi` environment and Trusted Publishing (OIDC).
 - One-time: configure the pending trusted publisher on PyPI for owner
   `fabiodepin`, project `contractmesh`, workflow `publish.yml`, environment
   `pypi`, and create the matching GitHub Environment.

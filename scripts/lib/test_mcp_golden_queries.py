@@ -3,14 +3,10 @@
 
 from __future__ import annotations
 
-import sys
 import unittest
-from pathlib import Path
 
-
-from contractmesh.engine.export_workspace_graph import export_graph  # noqa: E402
-from .test_fixture_support import ensure_basic_fixture_index, fixture_manifest_path  # noqa: E402
-from contractmesh.engine.workspace_search import (  # noqa: E402
+from contractmesh.engine.export_workspace_graph import export_graph
+from contractmesh.engine.workspace_search import (
     fetch_hits,
     impact_analysis,
     list_drift,
@@ -18,6 +14,12 @@ from contractmesh.engine.workspace_search import (  # noqa: E402
     orient_workspace,
     related_tests,
     search_documents,
+)
+
+from .test_fixture_support import (
+    build_feature_manifest,
+    ensure_basic_fixture_index,
+    fixture_manifest_path,
 )
 
 GOLDEN_SEARCH = [
@@ -154,11 +156,15 @@ class TestRetrievalRegressionQueries(unittest.TestCase):
         self.assertIn("top_contracts", result)
 
     def test_golden_list_drift_when_enabled(self) -> None:
-        result = list_drift(self.manifest)
-        flags = (self.manifest.get("build_stats") or {}).get("index_flags") or {}
-        if not flags.get("drift"):
-            self.skipTest("drift flag off")
-        self.assertIn("findings", result)
+        result = list_drift(build_feature_manifest())
+        self.assertTrue(
+            any(
+                finding["drift_type"] == "anchor_unresolved"
+                and "MissingService" in finding["summary"]
+                for finding in result["findings"]
+            ),
+            result,
+        )
 
     def test_workspace_graph_export_contains_example_contract(self) -> None:
         graph = export_graph(self.workspace)

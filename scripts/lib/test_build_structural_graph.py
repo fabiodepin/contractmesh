@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Structural graph tests (skipped when flag off in basic fixture)."""
+"""Structural graph and workspace orientation tests."""
 
-import sys
 import unittest
-from pathlib import Path
 
+from contractmesh.engine.workspace_search import load_index, orient_workspace
 
-from .test_fixture_support import ensure_basic_fixture_index, fixture_manifest_path  # noqa: E402
-from contractmesh.engine.workspace_search import load_index, orient_workspace  # noqa: E402
+from .test_fixture_support import (
+    build_feature_manifest,
+    ensure_basic_fixture_index,
+    fixture_manifest_path,
+)
 
 
 class TestStructuralGraph(unittest.TestCase):
@@ -19,10 +21,12 @@ class TestStructuralGraph(unittest.TestCase):
         cls.manifest, _ = load_index(cls.workspace)
 
     def test_manifest_structural_edges_when_enabled(self) -> None:
-        edges = self.manifest.get("structural_edges") or []
-        if not edges:
-            self.skipTest("structural_graph flag off")
-        self.assertTrue(len(edges) > 0)
+        manifest = build_feature_manifest()
+        edges = {
+            (edge["edge_type"], edge["source"], edge["target"])
+            for edge in manifest["structural_edges"]
+        }
+        self.assertIn(("imports", "ExampleTicker", "Clock"), edges)
 
     def test_orient_workspace(self) -> None:
         result = orient_workspace(self.workspace, self.manifest, repo=["app"])

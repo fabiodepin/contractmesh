@@ -27,8 +27,9 @@ bash scripts/test-mcp-workspace-knowledge.sh
 bash scripts/test-preflight-smoke.sh
 ```
 
-Run `contractmesh check --release` for the complete maintained test set and
-release validation.
+CI also runs `python -m unittest scripts.lib.test_cli`, builds both
+distributions and tests them in isolated environments. Follow the
+[release checklist](docs/release-checklist.md) to reproduce those checks.
 
 ## Project principles
 

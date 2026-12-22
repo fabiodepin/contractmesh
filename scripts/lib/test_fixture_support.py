@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-from contractmesh.paths import repo_root
+from contractmesh.engine.workspace_search import _run_build, load_index
+from contractmesh.paths import repo_root, templates_dir
 
 ROOT = repo_root()
 LIB = ROOT / "contractmesh" / "engine"
@@ -144,3 +147,31 @@ def ensure_basic_fixture_index() -> Path:
 
 def fixture_manifest_path() -> Path:
     return MANIFEST
+
+
+def build_feature_manifest() -> dict:
+    """Exercise optional indexing without changing the shared basic fixture."""
+    with tempfile.TemporaryDirectory() as tmp:
+        ws = Path(tmp)
+        shutil.copytree(templates_dir() / "basic", ws, dirs_exist_ok=True)
+        config = ws / "contractmesh.yml"
+        config.write_text(
+            config.read_text(encoding="utf-8").replace(
+                "index:\n", "index:\n  structural_graph: true\n  drift: true\n", 1
+            ),
+            encoding="utf-8",
+        )
+        (ws / "src" / "ExampleTicker.java").write_text(
+            "import java.time.Clock;\npublic class ExampleTicker { private Clock clock; }\n",
+            encoding="utf-8",
+        )
+        contract = ws / "docs" / "contracts" / "example-contract.md"
+        contract.write_text(
+            contract.read_text(encoding="utf-8").replace(
+                "related_anchors:\n", "related_anchors:\n  - MissingService\n", 1
+            ),
+            encoding="utf-8",
+        )
+        _run_build(ws, quiet=True)
+        manifest, _ = load_index(ws)
+        return manifest

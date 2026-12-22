@@ -60,6 +60,9 @@ for 38 explained references. That workspace had no pending references.
 - The PyPI description uses versioned links for documentation and both GIFs.
 - The MCP smoke script runs the retrieval tests as Python modules, so
   package-relative imports work from a clean checkout.
+- Pull requests and releases share checks for version consistency, rendered
+  documentation and clean installs on Python 3.10–3.12. The publish job uses
+  the same wheel and source archive that passed those checks.
 
 ## v0.2.0
 
