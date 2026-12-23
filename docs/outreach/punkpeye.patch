@@ -1,0 +1,6 @@
+--- a/README.md
++++ b/README.md
+@@ -1792,2 +1792,3 @@
+ - [eyaushev/swagger-testcase-mcp](https://github.com/eyaushev/swagger-testcase-mcp) [![eyaushev/swagger-testcase-mcp MCP server](https://glama.ai/mcp/servers/eyaushev/swagger-testcase-mcp/badges/score.svg)](https://glama.ai/mcp/servers/eyaushev/swagger-testcase-mcp) 📇 🏠 - Generate API test cases from Swagger/OpenAPI specs (auth, validation, boundary, security and more) and export them to Gherkin, Postman, k6, pytest or TestRail.
++- [fabiodepin/contractmesh](https://github.com/fabiodepin/contractmesh) [![ContractMesh MCP server](https://glama.ai/mcp/servers/fabiodepin/contractmesh/badges/score.svg)](https://glama.ai/mcp/servers/fabiodepin/contractmesh) 🐍 🏠 - Helps coding agents draft behavioral contracts from code and tests, check specs for conflicts, and identify regression tests for pull requests.
+ - [fantasieleven-code/callout](https://github.com/fantasieleven-code/callout) [![callout-dev MCP server](https://glama.ai/mcp/servers/fantasieleven-code/callout-dev/badges/score.svg)](https://glama.ai/mcp/servers/fantasieleven-code/callout-dev) 📇 🏠 - Multi-perspective architecture review from viewpoints like CTO, security, product and DevOps, plus AI collaboration coaching and idea scoring.
