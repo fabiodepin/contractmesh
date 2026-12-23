@@ -91,14 +91,15 @@ encode principles and living specs; ContractMesh adds source-neutral trust,
 provenance, and retrieval across heterogeneous knowledge. See
 [docs/spec-driven.md](../docs/spec-driven.md).
 
-**Near-term:**
+**Available in the source checkout**
 
-- [ ] Ingest change-spec artifacts as trust `proposed` (distinct from bootstrap `draft`)
-- [ ] `validate_change_spec`: formal check vs confirmed knowledge (not shipped; no official Spec Kit extension)
+- [x] Index Spec Kit, Kiro and OpenSpec artifacts with `proposed` trust
+- [x] Review references and preflight evidence through `validate_change_spec` and `contractmesh spec validate`
 
-**After the thin slice:**
+**Planned**
 
-- [ ] Post-merge promotion **suggestions** only; human action required
+- [ ] Flag potential behavioral conflicts for review
+- [ ] Suggest post-merge promotions for human approval
 
 Do not promise an official Spec Kit extension or compete on authoring `spec.md` / plan / tasks.
 

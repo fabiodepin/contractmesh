@@ -118,6 +118,7 @@ to call `index_status` and compare the document count with
 | `fetch_hits` | Retrieve grounded docs, chunks and related anchors. |
 | `impact_analysis` | Build a Change Impact Graph with contracts, ADRs, owners, anchors, tests and gaps before changing behavior. |
 | `preflight_change` | Preflight card before editing (`symbol` / `symbols` / `paths` / `contract_ids`). |
+| `validate_change_spec` | [Review a proposal](spec-driven.md#review-a-feature) with preflight evidence for indexed references (`path`). |
 | `completion_check` | Verify changed paths against contract obligations before marking done (`paths_changed[]`). |
 | `related_tests` | Find tests related to a behavior query or symbol. |
 | `orient_workspace` | Summarize services, routes, layers, and top contracts; structural evidence is inferred. |

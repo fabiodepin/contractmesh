@@ -632,6 +632,46 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_spec_validate(args: argparse.Namespace) -> int:
+    from contractmesh.engine.spec_validation import validate_change_spec
+
+    result = validate_change_spec(resolve_workspace_arg(args), args.path)
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    elif "error" in result:
+        error = result["error"]
+        print(f"[{error['code']}] {error['message']}", file=sys.stderr)
+    else:
+        print(f"Proposal  {result['scope']} ({result['provider']}, proposed)")
+        print(f"Status    {result['status']} | files {len(result['artifacts'])} | "
+              f"pending references {result['pending_references']}")
+        print(f"Risk      {result['risk'] or 'unassessed'}")
+        for item in result["preflights"]:
+            print(f"  {item['symbol'] or 'Cited documents'} [{item['risk']}] {item['why']}")
+        if result["requires_confirmation"]:
+            print("Preflight requires confirmation before editing.")
+        for ref in result["references"]:
+            if ref["status"] == "local":
+                continue
+            loc = next((p for p in ref["locations"] if p["path"] == result["path"]), ref["locations"][0])
+            label = ref.get("match", ref["status"])
+            print(f"  {loc['path']}:{loc['line']}  {ref['value']} [{label}]")
+        if result["skipped_symbols"]:
+            print("Preflight limit reached. Review separately  " + ", ".join(result["skipped_symbols"]))
+        for key, label in (("contracts", "Contract"), ("adrs", "ADR"), ("test_anchors", "Test")):
+            for doc in result[key]:
+                state = " / ".join(dict.fromkeys(doc[k] for k in ("trust_level", "status") if doc.get(k)))
+                print(f"{label:<10}{doc['path']} [{state or 'indexed'}]")
+        for owner in result["owners"]:
+            print("Owner     " + " / ".join(str(owner[k]) for k in ("team", "service", "domain") if owner.get(k)))
+        for doc in result["known_gaps"]:
+            print(f"Gaps      {doc['path']}  " + ", ".join(doc["known_gap_ids"]))
+        if result["unverified_gap_ids"]:
+            print("Other IDs from evidence (unverified)  " + ", ".join(result["unverified_gap_ids"]))
+        print("Review suggested tests and verify behavior manually. No compliance verdict.")
+    return 1 if "error" in result else 0
+
+
 def cmd_index(args: argparse.Namespace) -> int:
     workspace = resolve_workspace_arg(args)
     explain_path = getattr(args, "explain", None)
@@ -1085,6 +1125,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="print the active index security policy as JSON (no rebuild)",
     )
     p_index.set_defaults(func=cmd_index)
+
+    spec = sub.add_parser("spec", help="review indexed change proposals")
+    validate = spec.add_subparsers(dest="spec_command", required=True).add_parser(
+        "validate", help="review proposal references and preflight evidence",
+    )
+    validate.add_argument("path", metavar="PATH", help="workspace-relative proposal artifact")
+    validate.add_argument("--json", action="store_true", help="print the MCP result as JSON")
+    validate.set_defaults(func=cmd_spec_validate)
 
     p_check = sub.add_parser(
         "check",

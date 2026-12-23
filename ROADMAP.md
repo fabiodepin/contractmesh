@@ -132,7 +132,7 @@ noisy lists.
 - **Improving (when OpenAPI is on a real happy path):** OpenAPI and
   client/server mismatch evidence.
 
-## 4. Spec-driven grounding — ingestion available, validation planned
+## 4. Spec-driven grounding — ingestion and preflight available
 
 Spec-driven tools (Spec Kit, Kiro, OpenSpec, and similar) drive a change through
 specification, planning, and implementation. They may encode constitutions,
@@ -142,10 +142,10 @@ independent knowledge layer — not a replacement for their workflow.
 The source checkout supports opt-in ingestion for Spec Kit, Kiro and OpenSpec.
 Artifacts carry `proposed` trust, provider and feature scope. Requirements,
 acceptance criteria and explicit references retain source line numbers.
-Agents can inspect them and run preflight separately on referenced targets.
-
-**Planned** — `validate_change_spec` (name TBD) will compare a proposal with
-confirmed contracts, accepted ADRs, known risks and ownership.
+`validate_change_spec` and `contractmesh spec validate PATH` resolve the
+feature's citations and run preflight on indexed targets. Reviewers can
+inspect contracts, ADRs, registered gaps, owners and suggested tests.
+Automatic detection of potential behavioral conflicts remains planned.
 
 **After the thin slice proves value:**
 

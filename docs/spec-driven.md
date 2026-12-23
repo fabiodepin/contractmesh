@@ -75,6 +75,45 @@ Line numbers start at 1 in the original file. The output reflects the last
 index build. `change_spec_count` counts files, so a plan and a spec in one
 feature contribute two files.
 
+## Review a feature
+
+Run the review on any indexed file in the feature directory.
+
+```bash
+contractmesh spec validate specs/001-greeting/spec.md
+contractmesh spec validate specs/001-greeting/spec.md --json
+```
+
+The JSON matches `validate_change_spec(path="specs/001-greeting/spec.md")` in
+MCP. In the example, look for `ExampleService.greet` on line 7 and the
+suggested test file `tests/test_example.py`. Open the test and compare its
+expected `ValueError` with the proposal's guest greeting. A reviewer decides
+whether to change the rule. The tool does not run tests or approve changes.
+
+- `artifacts` lists indexed siblings under the same provider and feature
+  directory, including OpenSpec deltas. `references` groups repeated citations
+  and retains every source location. Requirement IDs resolve within the
+  feature only. Use `index --explain PATH` for the full requirements and criteria.
+- Paths match indexed workspace or repository paths. Document IDs and symbols
+  require unique matches. A `class_only` match supports preflight on the class.
+  The method itself is unverified. Ambiguous names, unknown references and
+  single-word labels remain visible in `pending_references`.
+- `preflights` includes the targets, evidence IDs, risk and confirmation policy.
+  `risk` is the highest risk returned. Review each document's trust and status.
+  `known_gap_ids` lists IDs found in a unique indexed gap register.
+  `unverified_gap_ids` keeps other mentions separate. Suggested tests and
+  related gaps can concern other behavior in the same service.
+- `status` is `review` when preflight ran with no pending references,
+  `partial` for pending citations or skipped symbols, or `no_targets` when
+  preflight had no eligible target. In the last case `risk` is `null`.
+  At most 12 distinct symbols get a preflight. Review `skipped_symbols`
+  individually. `behavior_checked` remains `false` in every report.
+
+Exit code 0 means a report was produced. Invalid paths, disabled providers
+and missing or stale proposal data return an error and a nonzero exit code.
+Run `contractmesh sync` after edits. Validation is read-only and uses the
+last index, checking the proposal files and returned evidence for changes.
+
 ### Use MCP
 
 1. List files with `search_docs(kind="change_spec")` or get excerpts with
@@ -84,10 +123,9 @@ feature contribute two files.
 2. Call `explain_index_path(path="specs/001-greeting/spec.md")` for the
    complete records. Inspect the original text with `get_chunk` or
    `get_doc_chunks`.
-3. Verify the target in the intended repository. Call
-   `preflight_change(symbol="ExampleService.greet")` and `related_tests`
-   to review existing evidence. The demo test expects a blank name to
-   raise `ValueError`. A reviewer must decide whether to change that rule.
+3. Call `validate_change_spec(path="specs/001-greeting/spec.md")`. Review
+   the cited decisions and tests. Use `preflight_change` on any additional
+   targets you identify.
 4. After implementing an approved change, call `completion_check` with
    the paths actually changed and run the relevant tests.
 
@@ -228,8 +266,8 @@ Spec-driven workflow (e.g. Spec Kit)
         │
         ▼
 ContractMesh grounding
-  │  today: inspect proposals, run preflight on selected targets
-  │  planned: validate_change_spec on the proposed spec artifact
+  │  validate_change_spec on a proposal artifact
+  │  resolve references and run preflight on indexed targets
   │
   ├── confirmed contracts
   ├── accepted ADRs

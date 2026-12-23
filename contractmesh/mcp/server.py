@@ -15,6 +15,7 @@ from contractmesh.engine.git_workspace_tools import (
     suggest_tests_for_diff as compute_suggest_tests_for_diff,
 )
 from contractmesh.engine.preflight_change import preflight_change as compute_preflight_change
+from contractmesh.engine.spec_validation import validate_change_spec as compute_spec_validation
 from contractmesh.engine.obligations.completion_service import compute_completion_check
 from contractmesh.engine.symbol_review import ReviewUnavailable, symbol_diagnostics as compute_symbol_diagnostics
 from contractmesh.engine.workspace_search import (
@@ -302,6 +303,18 @@ def impact_analysis(
     if message:
         return json.dumps({"error": "invalid_query", "message": message}, ensure_ascii=False)
     return json.dumps(result, ensure_ascii=False, indent=2)
+
+
+@mcp.tool()
+def validate_change_spec(path: str) -> str:
+    """Review one indexed Spec Kit, Kiro or OpenSpec feature before editing.
+
+    Supply a workspace-relative artifact path, e.g. specs/001-greeting/spec.md.
+    Returns source locations, unresolved citations, preflight risk, contracts,
+    ADRs, gaps, owners and suggested tests. Class matches do not verify methods.
+    Advisory only. Does not establish compliance, write files or rebuild the index.
+    """
+    return json.dumps(compute_spec_validation(_workspace(), path), ensure_ascii=False, indent=2)
 
 
 @mcp.tool()

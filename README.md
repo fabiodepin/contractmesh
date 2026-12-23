@@ -409,15 +409,18 @@ you use, then inspect a proposed change.
 
 ```bash
 contractmesh sync
-contractmesh index --explain specs/001-greeting/spec.md
+contractmesh spec validate specs/001-greeting/spec.md
 ```
 
-The result shows requirements, acceptance criteria and references with
-source lines. In MCP, ask for `fetch_hits(kind="change_spec")` to browse
-proposals. Ordinary search keeps them separate from established decisions.
-Run `preflight_change` on the cited code symbols or paths, then
-`completion_check` on the files you actually changed. Automatic conflict
-analysis of proposal text is still planned.
+For example, a proposal to accept blank names cites `ExampleService.greet`.
+The review points you to `tests/test_example.py`, where a test expects a
+blank name to raise `ValueError`. Decide which behavior to keep before coding.
+
+The MCP equivalent is `validate_change_spec(path="specs/001-greeting/spec.md")`.
+It resolves citations across the feature and runs preflight on indexed targets.
+Review risk, decisions, owners, test suggestions and unresolved references.
+Proposals keep `proposed` trust. Automatic conflict detection is still planned.
+After implementation, run `completion_check` on the files you changed.
 
 See [spec-driven development and ContractMesh](docs/spec-driven.md) and
 the [contract obligations model](docs/obligations-model.md).
@@ -481,6 +484,7 @@ Use these tools from Codex, Cursor, Claude Code, Gemini CLI, or another
 | `symbol_diagnostics` | Inspect pending or explained references by reason, origin, or source |
 | `orient_workspace` | Explore services, routes, and top contracts |
 | `preflight_change` | Review contracts, gaps, tests, and risk before editing (`symbol` / `paths` / `contract_ids`) |
+| `validate_change_spec` | Review an indexed proposal and its references across one feature (`path`) |
 | `completion_check` | Verify changed paths against contract obligations before marking done |
 | `pr_impact` | Map a branch or pull-request diff to affected knowledge and tests |
 | `documentation_impact` | Identify evidence-based documentation review targets |
