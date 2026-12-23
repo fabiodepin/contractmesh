@@ -49,9 +49,9 @@ then restart your MCP client or server.
 - `completion_check` reports `applicable_obligations` and `verification`,
   making it clear when a passing result covered zero obligations.
 
-In [MailPlatform](README.md#mailplatform-results), 85 of 119 previously
-unlinked names gained code or test targets. The other 34 names accounted
-for 38 explained references. That workspace had no pending references.
+In a [workspace with existing contracts](README.md#symbol-resolution-results),
+85 of 119 previously unlinked names gained code or test targets. The other
+34 names accounted for 38 explained references. No references remained pending.
 
 ### Packaging and maintainer fixes
 

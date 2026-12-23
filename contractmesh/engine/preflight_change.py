@@ -69,7 +69,7 @@ def _symbol_search_query(class_symbol: str, contracts: list[dict[str, Any]]) -> 
 
 
 def parse_symbol_target(symbol: str) -> tuple[str, str | None]:
-    """Split EmailAccountService.create → (EmailAccountService, create)."""
+    """Split ExampleService.greet → (ExampleService, greet)."""
     symbol = symbol.strip()
     match = METHOD_SUFFIX_RE.match(symbol)
     if match:

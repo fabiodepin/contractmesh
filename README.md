@@ -17,7 +17,11 @@ See how ContractMesh flags the mismatch in a
 [Spec Kit, Kiro, or OpenSpec proposal](#spec-driven-development)
 and on a [Bitbucket or GitHub pull request](#check-contracts-on-a-pull-request).
 
-[Install](#install) · [Try the demo](#try-the-demo) · [Connect your agent](#mcp-setup) · [Use in your project](#use-in-your-project) · [MailPlatform results](#mailplatform-results)
+**No contracts yet?** [Draft the first one with your IDE agent](#draft-a-contract-with-your-ide-agent).
+Across [two anonymized projects](#bootstrap-results),
+the agent proposed nine rules and cited tests for eight.
+
+[Install](#install) · [Try the demo](#try-the-demo) · [Connect your agent](#mcp-setup) · [Use in your project](#use-in-your-project) · [Symbol resolution](#symbol-resolution-results)
 
 ![ContractMesh flags 1,000 rows against a 500-row limit even when the PR changes the contract. Strict mode fails the check. Revising the three specs to 500 rows clears the conflict.](docs/assets/spec-to-pr.gif)
 
@@ -30,24 +34,25 @@ the [Bitbucket and GitHub checks](#bitbucket-cloud-and-github) locally.
 ### Ask your coding agent
 
 Paste this into the agent already running in your IDE.
+For the full drafting workflow, use a [source installation](#develop-contractmesh).
 
 ```text
-Set up ContractMesh in this project. Check for an existing installation
-and configuration. If needed, install "contractmesh[mcp]" with pipx and
-run contractmesh self check. Initialize with contractmesh init --here
+Set up ContractMesh in this project. Reuse an existing installation or
+local source checkout if available. Otherwise install "contractmesh[mcp]"
+with pipx. Run contractmesh self check. Use contractmesh init --here
 only if contractmesh.yml is missing. Preserve existing files.
 Show me the proposed source and test roots before indexing. Exclude
 secrets and generated files. Once approved, sync the index and check
-contractmesh bootstrap --help for --agent. If available, run
-contractmesh bootstrap --agent --top 5. Otherwise inspect code and tests
-directly. For one group, use bootstrap_draft or bootstrap --draft if
-supported. Read the files, fill proposal_template and preview up to three
-rules with citations, tests and open questions. Show me the Markdown
-before saving anything. Leave contract approval to the team.
+contractmesh bootstrap --help for --agent and --draft. If available,
+run contractmesh bootstrap --agent --top 5 and pick one group. Read
+the implementation and assertions, then use --draft to preview up to
+three rules with citations. Show me the Markdown before saving it.
+If these options are missing, inspect code and tests directly and
+tell me which features are unavailable.
 ```
 
-The agent can start with the CLI alone. [Connect MCP](#mcp-setup) when you
-want the same review inside your agent's tool list.
+The CLI is enough to [draft a contract](#draft-a-contract-with-your-ide-agent).
+[Connect MCP](#mcp-setup) to use the same workflow through your agent's tool list.
 
 ### Install manually
 
@@ -207,6 +212,127 @@ Run the same command again. `test_greet_returns_message` still passes.
 
 </details>
 
+## Start without existing contracts
+
+After [indexing your project](#choose-what-the-agent-can-see), run
+`contractmesh bootstrap --agent --top 5` with the [source CLI](#develop-contractmesh).
+ContractMesh groups observations by repository and file, pairs code with
+matching tests, and [ranks the groups](docs/bootstrap-with-ai.md#review-order).
+A limit enforced in code and referenced by a test ranks higher than a
+constant with no visible use. Your IDE agent reads the evidence and drafts
+the rules. Your team decides which behaviors to preserve.
+
+### Bootstrap results
+
+We simulated a first install in isolated copies of two real projects.
+We call them **Project A** and **Project B** throughout this README. We kept
+their indexing policies, source code, tests and local Git history.
+We left out existing contracts, ADRs, known gaps, specs and indexes.
+
+| What we measured | Project A | Project B |
+| --- | ---: | ---: |
+| Observations from code and tests | 590 | 1,752 |
+| Groups to review | 215 | 794 |
+| Additional code and test pairs found through Git | 8 | 18 |
+| Drafts from manually selected groups | 2 | 2 |
+| Proposed rules with a test citation | 4 of 5 | 4 of 4 |
+| Citations to code and test lines | 34 | 27 |
+
+**Project A · Which limit did the test exercise?** A test sends 51
+messages to 10 destinations, producing 510 deliveries. It expects HTTP 422.
+That exercises the 500-delivery limit while using only 51 input messages.
+The agent kept the two rules separate. Here is one of them, translated
+from the Markdown preview.
+
+> Reject a copy request with more than 500 input messages. `S1:69` `S1:108`
+>
+> *No test cited for this rule.*
+
+The agent suggested trying 500 and 501 messages with one destination.
+Check which condition rejects the request, since both limits are 500.
+
+**Project B · Which test should the agent read?** A service and a differently
+named test changed together in six commits. With Git history enabled, the
+service moved from 143rd to 43rd in the review queue. The agent read the
+assertions and proposed two rules for a running execution after an accepted
+progress report.
+
+1. Keep the execution open while any agent is pending. `S1:1486` `S2:139`
+2. Attempt to close it when the last agent finishes. `S1:1491` `S2:161`
+
+<details>
+<summary>How we checked the four drafts and the 26 additional test links</summary>
+
+With `--git-history 200`, ContractMesh examined 200 single-parent commits
+in Project A and 1,684 across 14 Git roots in Project B. The 26 pairs
+above fell outside the usual file matching. Each pair changed together in
+at least two focused commits, and the test referenced a symbol from the
+implementation. History changed review priority and preserved all 1,009 groups.
+
+We chose two groups with tests linked through Git and two with matching
+test paths. The CLI and MCP returned identical previews for all four.
+We verified all 61 citations against the source files. Reindexing left the
+indexed documents unchanged. The counts describe citations in four selected
+drafts. We did not run the application suites or measure test coverage.
+
+</details>
+
+### Draft a contract with your IDE agent
+
+Use the [source CLI](#develop-contractmesh) and [review the indexing policy](#choose-what-the-agent-can-see)
+in your own project. ContractMesh needs no model credentials. Paste this
+into the agent you already use.
+
+```text
+Sync the index and review the top five groups with bootstrap_review(limit=5)
+or contractmesh bootstrap --agent --top 5. Pick one behavior and explain why.
+Request bootstrap_draft or contractmesh bootstrap --draft for that group.
+Read the implementation and test assertions. Look for counterexamples.
+Fill proposal_template with up to three rules, citing the lines behind each.
+Keep the snapshot unchanged. Preview the proposal and show me the Markdown,
+rules without test citations, open questions and the next test to run.
+Wait for my review before saving the draft or adopting any rule.
+```
+
+<details>
+<summary>Follow the same steps from the terminal or over MCP</summary>
+
+```bash
+contractmesh sync
+contractmesh bootstrap --agent --top 5
+```
+
+Replace `GROUP_ID` with a returned group ID. The MCP equivalents are
+`bootstrap_review(limit=5)` and `bootstrap_draft(group_id="GROUP_ID")`.
+
+```bash
+contractmesh bootstrap --draft GROUP_ID
+```
+
+Read the files in `sources_consulted`. Fill the returned `proposal_template`
+and save it as `proposal.json`. Cite the primary file (`S1`) in every rule.
+For example, `S1:69` points to line 69. Add test citations only for assertions
+that exercise that rule. Preview the result with the following command or
+pass the proposal to `bootstrap_draft` as `proposal`.
+
+```bash
+contractmesh bootstrap --draft GROUP_ID --proposal proposal.json
+```
+
+To include [local Git history](docs/bootstrap-with-ai.md#local-git-history),
+add `--git-history 200` to all three bootstrap commands or `history_limit=200`
+to each MCP call. History is off by default. To inspect all groups in JSON,
+run `contractmesh bootstrap --suggest --dry-run`.
+
+</details>
+
+ContractMesh verifies cited locations against the current files and flags
+rules without test citations. Review the meaning and run the relevant tests.
+To save the Markdown, add `--save` to the CLI preview command. This writes
+a file with `status: draft` in `.contractmesh/generated/bootstrap-drafts/`.
+Adopting the contract in `docs/contracts/` is a separate team decision.
+[See the proposal format and checks](docs/bootstrap-with-ai.md#draft-one-contract).
+
 ## Spec-driven development
 
 A team wants to double the catalog page size. Its Spec Kit proposal in
@@ -317,7 +443,7 @@ three formats produced a potential conflict.
 
 | Scenario | Conflicting proposal | Compatible proposal |
 |---|---|---|
-| [MailPlatform](#mailplatform-results) has one license seat left | Create two mailboxes (3/3) | Create one mailbox (0/3) |
+| [Project A](#symbol-resolution-results) has one license seat left | Create two mailboxes (3/3) | Create one mailbox (0/3) |
 | Catalog pages allow up to 500 rows | Return 1,000 rows (3/3) | Return 500 rows (0/3) |
 
 Two additional changes to the catalog constant triggered a finding without
@@ -327,12 +453,13 @@ the hosted CI services.
 
 </details>
 
-## MailPlatform results
+## Symbol resolution results
 
-In MailPlatform, **85 of 119** previously unlinked names now point to code
-or tests. The other **34** have explanations.
+In a separate run with Project A’s original documentation, **85 of 119**
+previously unlinked names now point to code or tests. The other **34** have
+explanations.
 
-![Of 119 unlinked names in MailPlatform, 85 now link to code or tests and 34 have explanations. The review queue has no pending references.](docs/assets/mailplatform.gif)
+![Of 119 unlinked names in Project A, 85 now link to code or tests and 34 have explanations. The review queue has no pending references.](docs/assets/symbol-review.gif)
 
 This animation summarizes the December 2026 index comparison and selected
 CLI and MCP results. Each square represents one name. The mailbox diagram
@@ -341,10 +468,9 @@ shows what the suggested test expects.
 > Two requests try to create a mailbox at the same time. The tenant has
 > one license seat left. Can both requests succeed?
 
-**Only one should succeed.** To check the rule in MailPlatform, we called
-`preflight_change(symbol="EmailAccountService.create")`. It flagged tenant
-isolation and provisioning risks, linked the licensing and mailbox contracts,
-and suggested `LicenseCapacityEnforcementIntegrationTest`.
+**Only one should succeed.** We ran `preflight_change` on the method that
+creates mailboxes. It flagged tenant isolation and provisioning risks, linked
+the licensing and mailbox contracts, and suggested a concurrency test.
 
 That test sends two concurrent requests. It expects one success, one
 capacity error, and exactly one seat in use. The agent now has a concrete
@@ -352,7 +478,7 @@ regression test to run before and after the change.
 
 ### From documentation to source
 
-In the original MailPlatform index, **119 symbol names** across 26 contracts
+In the original index, **119 symbol names** across 26 contracts
 and 3 architecture decision records (ADRs) lacked a local target. After
 improvements to the indexer and workspace configuration, **85 names linked
 to code or tests** and **34 had explanations**.
@@ -376,18 +502,18 @@ and 3 came from configuration. None had a recorded human review.
 <summary>How we checked the 119 names against the final index</summary>
 
 We checked each original document and symbol pair against the final
-MailPlatform index using local snapshots from December 15 and 22, 2026.
+index using local snapshots from December 15 and 22, 2026.
 The final index contained 1,062 code anchors and 663 test anchors. An
 anchor points to a specific location in a file. All 22 names explicitly
 requested in `related_anchors` had targets.
 
-| Change | Result in MailPlatform |
+| Change | Result in Project A |
 |---|---|
 | [Look for declarations mentioned in documents](docs/retrieval-model.md#resolving-documented-symbols) within the allowed paths | Found 51 React/TSX and 20 Java names, covering 115 references. |
-| [Recognize test references](docs/retrieval-model.md#test-references-and-symbol-diagnostics) | Linked 8 names to existing tests, including `LicenseReleaseEvidenceIntegrationTest`. |
-| [Index PHP types and qualified Go methods](docs/retrieval-model.md#php-types-and-go-methods) | Allowing PHP only in selected Nextcloud app libraries and the Z-Push backend added 3 PHP names. |
-| [Resolve ambiguous declarations](docs/retrieval-model.md#resolving-ties) | Imports selected `LicenseType` in two documents and `StatusBadge` in one. A [binding for one document](docs/manifest-reference.md#symbol_bindings) selected `Handler.Apply` from 37 candidates for `Apply`. |
-| [Classify the remaining mentions](docs/manifest-reference.md#symbol_rules) | Context explained external APIs, labels, and intentional absences. Of the last 7 unclassified names, 4 had evidence in the text and 3 needed project rules for Nextcloud. |
+| [Recognize test references](docs/retrieval-model.md#test-references-and-symbol-diagnostics) | Linked 8 names to existing tests. |
+| [Index PHP types and qualified Go methods](docs/retrieval-model.md#php-types-and-go-methods) | Allowing selected PHP directories added 3 PHP names. |
+| [Resolve ambiguous declarations](docs/retrieval-model.md#resolving-ties) | Imports settled three references. A [document binding](docs/manifest-reference.md#symbol_bindings) selected one method from 37 candidates. |
+| [Classify the remaining mentions](docs/manifest-reference.md#symbol_rules) | Context explained external APIs, labels, and intentional absences. Of the last 7 unclassified names, 4 had evidence in the text and 3 needed project rules for an external framework. |
 
 These numbers measure link coverage in one workspace. A match can still be
 wrong, and a link alone says nothing about whether the code honors the rule.
@@ -406,10 +532,10 @@ explicitly linked by the document. [Contextual ranking](docs/retrieval-model.md#
 put one of those files first in **6 of 6 cases**, up from **1 of 6**.
 Two still had ties, which the report preserves.
 
-**Where does MailPlatform use `os.RemoveAll`?** Go's standard library owns
+**Where does Project A use `os.RemoveAll`?** Go's standard library owns
 the declaration. ContractMesh suggested three local Go usages across the
-workspace. One came from `impact_analysis(symbol="RemoveMaildir")`, which
-showed the call under [`local_usages`](docs/retrieval-model.md#local-usage-suggestions)
+workspace. For one cleanup function, `impact_analysis` showed the call
+under [`local_usages`](docs/retrieval-model.md#local-usage-suggestions)
 and left `contracts` empty. The agent gets a call site to inspect without
 turning an inferred usage into a confirmed contract link.
 
@@ -460,59 +586,13 @@ and review counts. `check` validates workspace configuration and knowledge
 structure. To investigate a missing link, run `contractmesh index --explain src/example.py`
 with the path to your file. An allowed file may have no indexed symbols.
 
-### Start without existing contracts
-
-```bash
-contractmesh bootstrap --agent --top 5
-contractmesh bootstrap --agent --focus BatchService
-contractmesh bootstrap --suggest --dry-run
-contractmesh bootstrap --suggest
-```
-
-The [ranked review](docs/bootstrap-with-ai.md#review-order) groups observations
-by repository and source file. A matching test file, a named limit used in
-code and a test mentioning that exact limit each contribute to review priority.
-Give `--agent` output to your current agent or call `bootstrap_review(limit=5)`
-over MCP. The agent can investigate the top groups and explain which rules
-deserve a contract. A human decides what to adopt.
-
-To include [local Git history](docs/bootstrap-with-ai.md#local-git-history),
-add `--git-history` or call `bootstrap_review(history_limit=200)`. If a
-service and a test repeatedly changed together, the review shows commit
-IDs and checks whether the test mentions the service symbol. Inspect the
-test before assuming it covers a particular rule. History is off by default.
-
-Preview JSON first, then save [drafts for review](docs/bootstrap-with-ai.md)
-to `.contractmesh/generated/bootstrap-suggestions/suggestions.json`.
-For example, if `BatchService` declares `MAX_SIZE = 40` and throws
-`BusinessException` when `size > MAX_SIZE`, the draft points to the constant,
-condition and exception by file, symbol and line. A constant alone gets a
-separate “usage unverified” label. Test assertions describe expected outcomes.
-Run the tests and review the evidence before adopting a rule in `docs/contracts/`.
-
-### Draft a contract with your IDE agent
-
-Choose one review group. Ask your agent to open the source and test files,
-describe a rule, and cite the lines that support it. ContractMesh checks
-the citations against the current files and renders a Markdown preview.
-For example, a test for 500 **deliveries** may say nothing about a limit
-of 500 **input messages**. The preview flags rules without test citations.
-
-```bash
-contractmesh bootstrap --draft GROUP_ID
-contractmesh bootstrap --draft GROUP_ID --proposal proposal.json
-```
-
-Replace `GROUP_ID` with an ID from `bootstrap --agent`. The first command
-returns the template for the agent. The second previews its completed
-proposal. Both also work through the read-only `bootstrap_draft` MCP tool.
-After review, add `--save` to the second command to create a draft under
-`.contractmesh/generated/bootstrap-drafts/`. See the
-[proposal format and review workflow](docs/bootstrap-with-ai.md#draft-one-contract).
+If the index has no contracts yet, [draft one from code and tests](#start-without-existing-contracts).
+To narrow the review to a class, try `contractmesh bootstrap --agent --focus BatchService`
+with a symbol from your project.
 
 ### Keep the index current and guide your agent
 
-MailPlatform uses both optional integrations. Once you have reviewed
+Project A uses both optional integrations. Once you have reviewed
 the indexing policy, you can enable either one from a trusted Git root.
 
 ```bash
@@ -561,7 +641,7 @@ To see what still needs a decision, run the following in an indexed project.
 contractmesh doctor --symbols --pending
 ```
 
-Here is the MailPlatform output with the timestamp omitted.
+Here is the output for Project A with the timestamp omitted.
 
 ```text
 Document references: 0 pending, 38 explained
@@ -580,7 +660,7 @@ in the CLI and MCP.
 | Which explanations came from the project? | `contractmesh doctor --symbols --explained --source configured` | `symbol_diagnostics(status="explained", source="configured")` |
 | Which declarations are ambiguous? | `contractmesh doctor --symbols --reason ambiguous --json` | `symbol_diagnostics(reason="ambiguous")` |
 
-We introduced seven review cases in an isolated copy of MailPlatform.
+We introduced seven review cases in an isolated copy of Project A.
 Both the CLI and MCP surfaced all seven and preserved the 38 original explanations.
 For example, a new document that explicitly required `Clock` in
 `related_anchors` needed a local target. The original DNS reference stayed

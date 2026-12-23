@@ -141,7 +141,7 @@ def search_docs(
     Use when you need more hits (higher limit), a different ranking pass, or no chunk text.
     Priority: symbol exact > gap exact > keyword > repo/kind filters.
 
-    Example (deep dive after fetch_hits): symbol="EmailAccountService", kind=["code_anchor"]
+    Example (deep dive after fetch_hits): symbol="ExampleService", kind=["code_anchor"]
     Use kind="change_spec" to list proposed files separately from authoritative results.
     """
     try:
@@ -351,9 +351,9 @@ def preflight_change(
 
     Provide at least one of: symbol, symbols, paths, contract_ids.
     Examples:
-      preflight_change(symbol="EmailAccountService.create")
-      preflight_change(paths=["src/views/EmailAuditView.vue"])
-      preflight_change(contract_ids=["FE-UI-SHELL-001"])
+      preflight_change(symbol="ExampleService.greet")
+      preflight_change(paths=["src/example.py"])
+      preflight_change(contract_ids=["APP-CONTRACT-001"])
 
     contract_ids are strong caller intent (returned without proving relevance).
     paths are IndexPolicy-scoped targets (files may not be changed yet).
