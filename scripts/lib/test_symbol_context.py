@@ -300,6 +300,104 @@ Use `References` for HTTP examples.
         self.assertEqual(self.impacted("Login"), ["docs/contracts/demo.md"])
         self.assertEqual(self.report["categories"], {"label": 1})
 
+    def test_filter_options_and_socket_symptoms_beat_unrelated_go_symbols(self):
+        self.write("contractmesh.yml", CONFIG.replace("  - path: .\n    name: demo",
+                   "  - path: src/worker\n    name: worker\n  - path: src/ui\n    name: ui"))
+        self.write("src/worker/status.go", """package worker
+type Report struct {
+    Online int
+    Offline int
+}
+func (r Report) Finished() bool { return true }
+""")
+        self.write("src/ui/docs/contracts/grid.md", "Dropdown `Todos` / `Online` / `Offline`.")
+        issues = self.build("""- Filtro da coluna Status: `Todos` / `Online` / `Offline` (UI).
+
+| Sintoma | Causa provável |
+|---------|----------------|
+| Redireciona para login | Sessão expirada |
+| WS `Finished` em `/events/ws` | Falta Upgrade |
+""")
+        for name in ("Todos", "Online", "Offline"):
+            self.assertEqual(issues[name]["category"], "label", name)
+        self.assertEqual(issues["Finished"]["category"], "literal")
+        self.assertEqual(issues["Finished"]["evidence"], "literal on document line 6")
+        self.assertEqual(self.report["symbol_review"]["explained"], 7)
+        for issue in self.report["issues"]:
+            self.assertEqual(issue["reason"], "context_only")
+            self.assertNotIn("evidence_selection", issue)
+        self.assertFalse(self.doc["code_anchors"])
+        self.assertFalse(any(d.get("symbol") == "Report.Finished" for d in self.manifest["documents"]))
+        self.assertFalse(sync_index(self.root, quiet=True))
+
+    def test_status_cues_generalize_and_remain_local_to_the_match(self):
+        issues = self.build("""**Status column filter:** `Ready`/`Busy`. Invoke `SyncService`.
+Drop-down options: `Active` / `Paused` / `Stopped`.
+| Symptom | Cause |
+| :--- | ---: |
+| WebSocket `Closed` at `/socket` | Check `SocketHandler` |
+""")
+        for name in ("Ready", "Busy", "Active", "Paused", "Stopped"):
+            self.assertEqual(issues[name]["category"], "label", name)
+        self.assertEqual(issues["Closed"]["category"], "literal")
+        for name in ("SyncService", "SocketHandler"):
+            self.assertEqual(issues[name]["category"], "unclassified", name)
+        self.assertEqual(self.doc["symbol_mentions"]["Ready"][0]["column"], 27)
+
+    def test_ordinary_fields_methods_and_non_symptom_tables_keep_resolution(self):
+        self.write("src/status.go", """package app
+type Report struct {
+    Online int
+    Offline int
+}
+func (r Report) Finished() bool { return true }
+""")
+        issues = self.build("""Read `Online` / `Offline` from the report.
+| Symptom | Cause |
+| --- | --- |
+| WS `Monitor` | Check the handler |
+
+| Implementation | Description |
+| --- | --- |
+| WS `Finished` at `/socket` | Callback |
+Dropdown `Single`. Column filter: `Report.Finished` / `Other.Run`.
+""")
+        for name in ("Online", "Offline"):
+            self.assertEqual(issues[name]["category"], "field")
+        for name in ("Single", "Monitor", "Other.Run"):
+            self.assertEqual(issues[name]["category"], "unclassified", name)
+        self.assertNotIn("Finished", issues)
+        self.assertNotIn("Report.Finished", issues)
+        self.assertTrue(any(a.endswith("#Report.Finished") for a in self.doc["code_anchors"]))
+
+    def test_list_of_implementations_is_not_a_list_of_labels(self):
+        self.write("src/views.tsx", "function UserPicker() {}\nfunction GroupPicker() {}")
+        self.build("Dropdown `UserPicker` / `GroupPicker`. Filtro da coluna usa `Ready` / `Busy`.")
+        self.assertEqual(len(self.doc["code_anchors"]), 2)
+        self.assertEqual(self.report["categories"], {"unclassified": 2})
+
+    def test_explicit_and_ordinary_mentions_override_display_only_cues(self):
+        self.write("src/status.go", """package app
+type Report struct {
+    Online int
+}
+func (r Report) Finished() bool { return true }
+""")
+        issues = self.build("""---
+related_anchors:
+  - Finished
+---
+Dropdown `Online` / `Offline`. Inspect the field `Online`.
+| Symptom | Cause |
+| --- | --- |
+| WS `Finished` on `/socket` | Missing upgrade |
+""")
+        self.assertEqual(issues["Online"]["category"], "field")
+        self.assertEqual(issues["Offline"]["category"], "label")
+        self.assertEqual([m["category"] for m in self.doc["symbol_mentions"]["Online"]],
+                         ["label", "reference"])
+        self.assertTrue(any(a.endswith("#Report.Finished") for a in self.doc["code_anchors"]))
+
     def test_go_evidence_uses_nearby_operation_and_abstains_on_tie(self):
         call = 'package files\nimport "os"\nfunc write() { os.MkdirAll(dir, 0755) }'
         self.write("src/maildir.go", call)

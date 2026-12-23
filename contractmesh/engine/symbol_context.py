@@ -56,6 +56,41 @@ _HOST_ROUTE = re.compile(
     r"\b(?:GET|POST|PUT|PATCH|DELETE|HEAD)[ \t]+/[^\n]{0,100}\b(?:by|por)[ \t]+`Host`"
 )
 
+# Match the list, not every occurrence of an option's name in the document.
+_OPTION = re.compile(r"`([\w-]+)`")
+_OPTIONS = re.compile(
+    r"\b(?:drop[ -]?down(?:[ \t]+options?)?(?:\*\*)?:?|"
+    r"(?:column filter|filtro da coluna(?:[ \t]+[\w-]+)?)(?:\*\*)?:)(?:\*\*)?[ \t]+"
+    rf"(?P<choices>{_OPTION.pattern}(?:[ \t]*/[ \t]*{_OPTION.pattern})+)", re.I
+)
+_SYMPTOM_TABLE = re.compile(
+    r"^[ \t]*\|[ \t]*(?:symptom|sintoma)[ \t]*\|[^\n]*\n"
+    r"[ \t]*\|[ \t]*:?-{3,}:?[ \t]*\|[^\n]*\n", re.M | re.I
+)
+_TABLE_ROW = re.compile(r"[ \t]*\|[^\n]*(?:\n|\Z)")
+_SOCKET_VALUE = re.compile(
+    r"[ \t]*\|[ \t]*(?:WS|WebSocket)[ \t]+(?P<value>`[A-Z][a-z]+`)"
+    r"[ \t]+(?:em|at|on)[ \t]+`/[^\s`|]*`[ \t]*\|"
+)
+
+
+def display_mentions(text: str) -> dict[int, str]:
+    """Map opening backticks to display cues without changing source coordinates."""
+    found = {}
+    for match in _OPTIONS.finditer(text):
+        options = list(_OPTION.finditer(text, *match.span("choices")))
+        # A list of PascalCase implementations is still eligible for linking.
+        if all(o[1].isalpha() and o[1].istitle() for o in options):
+            found.update((o.start(), "label") for o in options)
+    # A socket name in an implementation table can be a real handler.
+    for header in _SYMPTOM_TABLE.finditer(text):
+        start = header.end()
+        while row := _TABLE_ROW.match(text, start):
+            if match := _SOCKET_VALUE.match(text, start, row.end()):
+                found[match.start("value")] = "literal"
+            start = row.end()
+    return found
+
 
 def has_host_route(text: str) -> bool:
     """Require a documented HTTP route before interpreting shorthand like 'by Host'."""

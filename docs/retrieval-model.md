@@ -173,6 +173,18 @@ even if another occurrence describes a header. When all occurrences
 identify a header, that interpretation takes precedence over unrelated
 fields in other repositories.
 
+An inline list such as Dropdown `All` / `Available` / `Busy` supplies
+UI labels when each option is a single title-cased word. A column filter
+with a colon can introduce the same list. A lone name, qualified method
+or list of mixed-case component identifiers stays eligible for code lookup.
+
+In a Markdown troubleshooting table headed `Symptom` or `Sintoma`, a
+first cell like WS `Closed` at `/events` describes an observed value.
+ContractMesh reports the word as a literal. The same name in a method
+call or an implementation table remains a potential code reference.
+These cues apply to individual occurrences, even if another repository
+declares a field or method with the same spelling.
+
 When all mentions are contextual, the reference stays in the diagnostic
 totals with `reason: context_only`. It creates no code or test link, does
 not consume supplemental anchor capacity and cannot cause reverse links
