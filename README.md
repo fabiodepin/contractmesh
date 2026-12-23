@@ -12,22 +12,20 @@ ContractMesh connects code to behavioral contracts, architecture decisions,
 known gaps, and tests. Query the local index from your terminal or give your
 coding agent access through the Model Context Protocol (MCP).
 
-A spec asks for **1,000 rows** per page. The contract allows **500**.
-See how ContractMesh flags the mismatch in a
-[Spec Kit, Kiro, or OpenSpec proposal](#spec-driven-development)
-and on a [Bitbucket or GitHub pull request](#check-contracts-on-a-pull-request).
+**No contracts yet?** [Ask your IDE agent to draft one](#draft-a-contract-with-your-ide-agent).
+ContractMesh groups evidence from code and tests. Your agent reads the
+assertions and proposes rules with line citations for your team to review.
 
-**No contracts yet?** [Draft the first one with your IDE agent](#draft-a-contract-with-your-ide-agent).
-Across [two anonymized projects](#bootstrap-results),
-the agent proposed nine rules and cited tests for eight.
+![A first run on two anonymized projects. Git history surfaces a test in Project B. In Project A, the agent separates the delivery limit from the input limit and flags the missing test citation. Eight of nine proposed rules cite tests.](docs/assets/bootstrap.gif)
 
-[Install](#install) · [Try the demo](#try-the-demo) · [Connect your agent](#mcp-setup) · [Use in your project](#use-in-your-project) · [Symbol resolution](#symbol-resolution-results)
+A test sends **51 messages** to **10 destinations**. That exceeds the
+500-delivery limit while staying below the 500-message limit. The agent
+flagged the second rule for a separate check.
+[See the results from four drafts](#bootstrap-results) across two anonymized
+projects. The animation summarizes the [source CLI](#develop-contractmesh)
+and MCP previews. The application tests were not run.
 
-![ContractMesh flags 1,000 rows against a 500-row limit even when the PR changes the contract. Strict mode fails the check. Revising the three specs to 500 rows clears the conflict.](docs/assets/spec-to-pr.gif)
-
-The animation uses the [source CLI](#develop-contractmesh) and simulates
-the [Bitbucket and GitHub checks](#bitbucket-cloud-and-github) locally.
-[Read the commands and results](#spec-driven-development).
+[Install](#install) · [Try the demo](#try-the-demo) · [Connect your agent](#mcp-setup) · [Use in your project](#use-in-your-project) · [Spec review](#spec-driven-development) · [PR checks](#check-contracts-on-a-pull-request) · [Symbol resolution](#symbol-resolution-results)
 
 ## Install
 
@@ -334,6 +332,15 @@ Adopting the contract in `docs/contracts/` is a separate team decision.
 [See the proposal format and checks](docs/bootstrap-with-ai.md#draft-one-contract).
 
 ## Spec-driven development
+
+A spec asks for **1,000 rows** per page. The contract allows **500**.
+Watch ContractMesh flag the mismatch in Spec Kit, Kiro, and OpenSpec
+proposals and on a [Bitbucket or GitHub pull request](#check-contracts-on-a-pull-request).
+
+![ContractMesh flags 1,000 rows against a 500-row limit even when the PR changes the contract. Strict mode fails the check. Revising the three specs to 500 rows clears the conflict.](docs/assets/spec-to-pr.gif)
+
+The animation uses the [source CLI](#develop-contractmesh) and simulates
+the [Bitbucket and GitHub checks](#bitbucket-cloud-and-github) locally.
 
 A team wants to double the catalog page size. Its Spec Kit proposal in
 `specs/001-catalog/spec.md` cites the service and a confirmed contract.
