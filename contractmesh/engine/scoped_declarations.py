@@ -23,6 +23,27 @@ _INLINE = re.compile(r"`([a-zA-Z_]\w*)`")
 _CALL = re.compile(r"`(\w+)\.(\w+)(?=`|\()")
 _BRACE = re.compile(r"[{}]")
 _ACTIONS = re.compile(r"\bactions\s*:\s*\{")
+_CONSUMER = re.compile(
+    r"^#{1,6}[ \t]+(?:fluxo consumidor|consumidor|consumer(?: flow)?)\s+\(([\w.-]+)\)\s*$", re.I
+)
+_OPTIONAL = re.compile(r"\b(?:optional|opcional|opcionais)\s+(`\w+`(?:\s*[/,]\s*`\w+`)*)", re.I)
+_PROPERTY = re.compile(r"(?:^|[;,{])\s*(\w+)\s*\??\s*:", re.M)
+
+
+def consumer_heading(text: str) -> str | None:
+    """Recognize a single declared consumer, excluding examples and comments."""
+    consumers = set()
+    fence = ""
+    for line in re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.S).splitlines():
+        if fence:
+            if line.strip().startswith(fence):
+                fence = ""
+            continue
+        if match := re.match(r"^[ \t]*(`{3,}|~{3,})", line):
+            fence = match[1]
+        elif match := _CONSUMER.fullmatch(line):
+            consumers.add(match[1])
+    return next(iter(consumers)) if len(consumers) == 1 else None
 
 
 def _direct(text: str, start: int, pos: int) -> bool:
@@ -62,6 +83,7 @@ class ScopedDeclarations:
         self.names: dict[str, list[Candidate]] = defaultdict(list)
         self.exports: dict[str, list[Candidate]] = defaultdict(list)
         self.members: dict[Candidate, dict[str, int]] = {}
+        self.interfaces: dict[Candidate, set[str]] = {}
         self.vue: dict[Candidate, str] = {}
 
     def observe(self, repo: str, path: str, text: str) -> None:
@@ -118,6 +140,14 @@ class ScopedDeclarations:
                 continue
             item = _candidate(repo, path, text, name, decl.start(3), "ts_class" if kind == "class" else "ts_type")
             self.names[name].append(item)
+            if exported and kind == "interface":
+                body = re.match(r"\s*\{", text[decl.end():])
+                if body:
+                    start = decl.end() + body.end()
+                    end = _end(text, start)
+                    if end is not None:
+                        self.interfaces[item] = {m[1] for m in _PROPERTY.finditer(text, start - 1, end)
+                                                 if _direct(text, start, m.start(1))}
             if kind == "class":
                 body = re.match(r"[^;{}]*\{", text[decl.end():])
                 if body:
@@ -149,23 +179,44 @@ class ScopedDeclarations:
             self.names[name].append(item)
             self.vue[item] = usage
 
-    def select(self, name: str, repo: str, lines: list[str], repos: set[str]) -> tuple[list[Candidate], dict | None]:
-        """A remote match needs a single, consistent repository on every mention."""
+    def select(self, name: str, repo: str, lines: list[str], repos: set[str], *,
+               consumer: str | None = None, module: str = "") -> tuple[list[Candidate], dict | None]:
+        """Prefer per-line scope. A matching consumer contract can scope exported interfaces."""
+        if any(c in self.interfaces and c.repo != repo for c in self.names.get(name, ())):
+            # Do not borrow a consumer or list of properties from another sentence.
+            token = re.compile(r"\b" + re.escape(name) + r"\b")
+            lines = [part for line in lines for part in re.split(r"(?<=[.!?;])\s+", line) if token.search(part)]
         scopes = [{m[2] for m in _REPO.finditer(line) if m[2] != name and m[2] in repos}
                   for line in lines]
         named = set().union(*scopes)
         if len(named) > 1:
             return [], None
         target = next(iter(named), repo)
+        from_heading = False
+        if not named and consumer and lines and not any(c.repo == repo for c in self.names.get(name, ())):
+            target = consumer
+            from_heading = True
         remote = target != repo
-        if remote and not all(scopes):
+        if remote and not from_heading and not all(scopes):
             return [], None
 
         available = [c for c in self.names.get(name, ()) if c.repo == target]
         calls = {m[2] for line in lines for m in _CALL.finditer(line) if m[1] == name}
+        fields = {field for line in lines for m in _OPTIONAL.finditer(line)
+                  for field in _INLINE.findall(m[1])} if remote else set()
         details = {}
         for item in available:
-            if item in self.vue:
+            if remote and item in self.interfaces and not calls:
+                if from_heading and module not in PurePosixPath(item.path).parts[:-1]:
+                    continue
+                if fields <= self.interfaces[item]:
+                    detail = f"consumer contract {module}" if from_heading else "exported interface"
+                    if fields:
+                        detail += ", fields " + ", ".join(sorted(fields))
+                    details[item] = detail
+            elif from_heading:
+                continue
+            elif item in self.vue:
                 details[item] = self.vue[item]
             elif item.kind == "ts_class":
                 methods = self.members.get(item, {})

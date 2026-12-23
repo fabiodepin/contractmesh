@@ -131,11 +131,23 @@ possible and never publish a new global alias.
 - A [local Vue component](vue-anchor-coverage.md#local-component-references)
   needs both an import and a matching template tag.
 
-These matches stay in the document's repository by default. A Vue component
-or TypeScript class method can cross repositories when every relevant line
+These matches stay in the document's repository by default. A Vue component,
+TypeScript class method or exported TypeScript interface can cross repositories when every relevant line
 identifies the same repository in bold or inline code, for example
 “**web:** `OrdersService.submit`”. Conflicting scopes, an unverified
 method, or a tie leave the reference open.
+
+For an inferred interface mention without a local candidate, a contract can
+also identify the consumer in a Markdown heading such as `## Consumer (web)`
+or `## Fluxo consumidor (web)`. This requires a contract with the same file
+stem in the consumer repository and an interface in the corresponding
+module directory. For example, `api/docs/contracts/chart.md` can cite
+`Reading` from `web/src/chart/point.ts` when the index also includes
+`web/docs/contracts/chart.md`. A list such as “`Reading` + optional
+`scale` / `unit`” requires both direct properties on the interface.
+The declaration link records the consumer type referenced by this contract.
+It does not establish which service implements the API. Supplemental links
+use the consumer's anchor budget and remain scoped to that document.
 
 Run `contractmesh sync --force` after upgrading, then `contractmesh status`.
 The MCP tool `index_status` exposes `unresolved_symbols` with three lists:
@@ -439,6 +451,31 @@ path, a named method containing a getter, or methods in that file cited on
 the same document line. Equal candidates stay tied. These checks use
 source patterns with limited scope and shadow detection. Dynamic bindings,
 indirect calls and arbitrary library types can still require review.
+
+### Shorthand and named consumers
+
+These additional checks apply only to inferred names still lacking a
+declaration or explanation. They preserve the original reference and
+its location. They do not create aliases, implementation links or human
+reviews.
+
+- A contract listing `Entry` under “Models” can refer to `EntryModel`
+  when it also names `EntryControllerImpl`. The controller must declare
+  the model as its generic argument and the import or package must agree
+  with a unique declaration in that repository. The category is `model`.
+- A list such as “`itemHealthScore`, `CurrentState` and `At`” can
+  abbreviate `itemHealthCurrentState`. The other two fields must share the
+  prefix on the same Java class. The `field` evidence keeps tied owners.
+- For a cleanup of `SecurityContext` and other contexts, a Spring
+  `SecurityContextHolder.clearContext()` call must be accompanied by
+  the other documented clear calls in the same block.
+- For a byte limit described with `LimitReader`, a nearby consumer list
+  such as “- worker: `Download`” identifies the repository and entry
+  function. The scan follows up to three direct calls in the same Go
+  package and directory. It requires a unique use of `io.LimitReader`
+  with a matching shifted size constant, allowing one extra byte to
+  detect overflow. The evidence shows the call chain. This static check
+  cannot prove that the caller enforces the limit at runtime.
 
 ### Local usage suggestions
 

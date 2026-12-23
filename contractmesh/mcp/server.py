@@ -490,9 +490,8 @@ def index_status(deep: bool = False) -> str:
 def explain_index_path(path: str) -> str:
     """Explain policy access and whether a path becomes an index artifact.
 
-    Uses the active index security policy plus collector rules. Allowlisted does
-    not always mean indexed — only curated docs/anchors enter the search index.
-    Does not rebuild the index.
+    Shows the active policy, collector eligibility and actual artifacts in the
+    last manifest, including indexed symbols. Does not rebuild the index.
     """
     from contractmesh.engine.index_explain import explain_index_path as explain
 

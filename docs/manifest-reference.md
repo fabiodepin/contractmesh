@@ -184,11 +184,23 @@ they contain code or docs you want ContractMesh to analyze.
 Use `contractmesh index --show-policy`, `contractmesh index --explain PATH`, or
 `contractmesh status` after the first index to confirm what is in scope.
 
-`--explain` reports two layers:
+`--explain` and MCP `explain_index_path` distinguish three questions.
 
-1. **IndexPolicy** — whether ContractMesh may read the path (`allowed`)
-2. **Collectors** — whether that path becomes a markdown doc or code/test
-   anchor (`indexed_as` / `why_not_indexed`)
+1. `allowed` reports whether the current policy permits reading the path.
+   Blocked paths return immediately without exposing saved symbols.
+2. `collector_eligible` checks the regular collector patterns before anchor
+   limits and supplemental discovery. A documented reference can bring an
+   otherwise ineligible source into the index.
+3. `indexed_as` reports the actual artifact in the last manifest, including
+   the distinction between `test_anchor` and `code_anchor`. `indexed_symbols`
+   lists the saved names in that file. A partial file can have fewer anchors
+   than declarations. `referenced_symbols` identifies supplemental discoveries.
+
+`index_state` is `present`, `absent`, `missing` or `unreadable`. An eligible
+file without a saved entry has `indexed_as: null` and
+`why_not_indexed: absent_from_last_index`. This alone cannot identify the
+cause. Check `index_generated_at` and run `contractmesh sync` after source
+or policy changes. Explaining a path does not rebuild the index.
 
 Allowlisting a path does not automatically create a search document. Config
 files, Prisma SQL, and most TypeScript sources are security/review boundaries
@@ -339,7 +351,7 @@ symbol_rules:
 
 - Require `document`, `symbol`, `category` and `evidence`. Include `provider`
   for external names. Write a single line per field using the subset above.
-- Supported categories are `external`, `field`, `literal`, `translation`,
+- Supported categories are `external`, `field`, `model`, `literal`, `translation`,
   `design_reference`, `label`, `configuration`, `header`, `absence` and
   `unclassified`. Use `unclassified` to withdraw a misleading inference.
 - A rule starts as `configured`. After someone reviews the evidence, they

@@ -7,7 +7,9 @@ from pathlib import Path
 
 from .display_evidence import DisplayEvidence
 from .evidence_selection import Evidence, EvidenceContext
+from .go_limits import GoLimits
 from .go_usage import GoUsages
+from .java_shorthand import JavaShorthand
 from .php_go_symbols import mask_php, php_imports, php_packages
 from .runtime_evidence import RuntimeEvidence
 from .runtime_go import GO_RUNTIME_TOKENS, go_runtime
@@ -39,11 +41,13 @@ class ImportEvidence:
         self.php_types: set[tuple[str, str]] = set()
         self.go_strings: dict[str, list[tuple[str, int]]] = defaultdict(list)
         self.usages = GoUsages(wanted)
+        self.limits = GoLimits() if "LimitReader" in wanted else None
         self.os_calls: dict[str, list[Evidence]] = defaultdict(list)
         self.examples: dict[str, dict[tuple[str, str], Evidence]] = defaultdict(dict)
         self.embedded: dict[str, dict[tuple[str, str], Evidence]] = defaultdict(dict)
         self.display = DisplayEvidence(wanted)
         self.runtime = RuntimeEvidence(wanted)
+        self.java = JavaShorthand(wanted)
         self.vue = VueImports(wanted, self.display, self.runtime)
 
     def literal(self, path: str, token: re.Match) -> None:
@@ -78,6 +82,7 @@ class ImportEvidence:
                 record(package, alias or name, line)
         elif path.endswith(".java"):
             self.runtime.java(repo, path, text, masked)
+            self.java.observe(repo, path, masked)
             packages = _JAVA_PACKAGE.findall(masked)
             self.packages.update(packages)
             if len(packages) == 1:
@@ -110,6 +115,8 @@ class ImportEvidence:
             go_imports = {name for name, offset in self.go_strings.pop(path, ())
                           if offset < import_end and _GO_IMPORT_PREFIX.search(masked, 0, offset)}
             self.usages.observe(path, masked, {p for p in go_imports if "/" not in p})
+            if self.limits:
+                self.limits.observe(repo, path, masked, go_imports)
             for name, example in go_runtime(path, text, masked, go_imports, self.wanted):
                 self.runtime.add(repo, name, example)
             if "os" not in go_imports:
@@ -169,10 +176,14 @@ def classify(
                         if evidence and evidence["category"] == "literal":
                             inference = evidence
                 else:
-                    display = imports.display.lookup(name, context, doc) if issue["origin"] == "inferred" else None
+                    inferred = issue["origin"] == "inferred"
+                    display = imports.display.lookup(name, context, doc) if inferred else None
                     inference = (display or imports.lookup(name, context) or imports.hints.lookup(name, context)
                                  or imports.vue.lookup(name, context, doc["repo"])
-                                 or (imports.runtime.lookup(name, context, doc) if issue["origin"] == "inferred" else None)
+                                 or (imports.runtime.lookup(name, context, doc) if inferred else None)
+                                 or (imports.java.lookup(name, context, doc) if inferred else None)
+                                 or (imports.limits.lookup(context, doc)
+                                     if inferred and name == "LimitReader" and imports.limits else None)
                                  or {"category": "unclassified"})
                 rule = by_key.get((doc["path"], name))
                 if rule is None:

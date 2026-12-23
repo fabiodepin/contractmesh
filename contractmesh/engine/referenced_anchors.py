@@ -15,7 +15,7 @@ from .build_contract_crosslinks import build_anchor_registry
 from .build_structural_graph import resolve_vue_import
 from .display_evidence import LOCALE_DIRS
 from .index_policy import IndexPolicy
-from .scoped_declarations import ScopedDeclarations
+from .scoped_declarations import ScopedDeclarations, consumer_heading
 from .symbol_diagnostics import ImportEvidence
 from .symbol_resolution import Candidate, explicit_sources
 from .symbol_context import context_issue, context_only
@@ -191,6 +191,20 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
     pending = {}
     added = {(a["path"], a["symbol"]): a for a in by_id.values()}
     extra_methods = set()
+    contracts = {(d["repo"], Path(d["path"]).stem) for d in docs if d["kind"] == "contract"}
+    consumers: dict[str, str | None] = {}
+    interfaces = {item.qualified for item in scoped.interfaces}
+
+    def consumer_for(doc: dict, symbol: str, origin: str) -> str | None:
+        if (symbol not in interfaces or origin != "inferred" or doc["kind"] != "contract"
+                or symbol in doc.get("symbol_mentions", {})):
+            return None
+        path = doc["path"]
+        if path not in consumers:
+            name = consumer_heading((workspace / path).read_text(encoding="utf-8", errors="replace"))
+            # A heading alone cannot authorize a cross-repository match.
+            consumers[path] = name if name != doc["repo"] and (name, Path(path).stem) in contracts else None
+        return consumers[path]
 
     def materialize(candidate: Candidate, *, scoped: bool = False,
                     documented: bool = True) -> dict | None:
@@ -246,7 +260,10 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
         elif matches:
             matches = [c for c in matches if c.repo == doc["repo"]] or matches
         elif sym not in indexed_tests and (sym in scoped.names or sym in scoped.exports):
-            matches, decision = scoped.select(sym, doc["repo"], reference_lines.get(key, []), repo_names)
+            matches, decision = scoped.select(
+                sym, doc["repo"], reference_lines.get(key, []), repo_names,
+                consumer=consumer_for(doc, sym, origin), module=Path(doc["path"]).stem,
+            )
         paths = [f"{rel}:{line} ({name})" if kind in _GO_METHODS else rel
                  for _, rel, line, kind, name in matches]
         # Never materialize a supplemental declaration solely on the strength

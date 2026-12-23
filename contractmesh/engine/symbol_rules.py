@@ -6,7 +6,7 @@ from datetime import date
 from pathlib import PurePosixPath
 
 _CATEGORIES = {
-    "external", "field", "literal", "translation", "design_reference",
+    "external", "field", "model", "literal", "translation", "design_reference",
     "label", "configuration", "header", "absence", "unclassified",
 }
 _COMMON = {"document", "symbol", "evidence"}

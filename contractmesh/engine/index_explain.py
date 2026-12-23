@@ -18,7 +18,7 @@ from .build_code_anchors import (
     collect_ts_tests,
     collect_vue_sources,
 )
-from .build_search_index import OPENAPI_BASENAMES, infer_kind, manifest_doc_roots
+from .build_search_index import OPENAPI_BASENAMES, manifest_doc_roots
 from .index_policy import IndexPolicy, load_index_policy
 from .workspace_manifest import load_workspace_manifest
 
@@ -115,13 +115,14 @@ def _markdown_would_be_indexed(
 
 
 def explain_index_path(workspace: Path, path: str | Path) -> dict[str, Any]:
-    """Combine IndexPolicy decision with whether collectors would index the path."""
+    """Separate current access and collector eligibility from the last manifest."""
     policy = load_index_policy(workspace)
     decision = policy.explain(path)
     payload = decision.as_dict()
     payload["note"] = (
         "IndexPolicy decides whether ContractMesh may read a path. "
-        "Only curated markdown docs and code/test anchors enter the search index."
+        "collector_eligible describes the regular collectors. indexed_as and "
+        "indexed_symbols reflect the last index, which may be stale."
     )
     if not decision.allowed:
         payload["indexed_as"] = None
@@ -129,145 +130,102 @@ def explain_index_path(workspace: Path, path: str | Path) -> dict[str, Any]:
         return payload
 
     rel = decision.path
+    exclusion = _collector_exclusion(workspace, policy, rel)
+    payload["collector_eligible"] = exclusion is None
+    payload["indexed_as"] = None
+    payload["why_not_indexed"] = exclusion
+    index = workspace_layout(workspace).manifest_path
+    try:
+        manifest = json.loads(index.read_text(encoding="utf-8"))
+        docs = manifest["documents"]
+        if not isinstance(docs, list) or not all(
+            isinstance(d, dict) and isinstance(d.get("path"), str) and isinstance(d.get("kind"), str)
+            for d in docs
+        ):
+            raise ValueError("invalid document list")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        missing = isinstance(exc, FileNotFoundError)
+        payload["index_state"] = "missing" if missing else "unreadable"
+        if not missing or exclusion is None:
+            payload["why_not_indexed"] = "index_missing" if missing else "index_unreadable"
+        return payload
+
+    matches = [d for d in docs if d.get("path") == rel]
+    payload["index_generated_at"] = manifest.get("generated_at")
+    payload["index_state"] = "present" if matches else "absent"
+    payload["indexed_symbols"] = sorted({d["symbol"] for d in matches if isinstance(d.get("symbol"), str)})
+    if not matches:
+        if payload["collector_eligible"]:
+            payload["why_not_indexed"] = "absent_from_last_index"
+        return payload
+
+    kind = matches[0].get("kind")
+    if kind in ("code_anchor", "test_anchor", "openapi_spec"):
+        payload["indexed_as"] = kind
+    else:
+        payload.update(indexed_as="markdown_doc", doc_kind=kind)
+    payload["why_not_indexed"] = None
+    symbols = sorted({d["symbol"] for d in matches if d.get("discovery") == "document_reference"
+                      and isinstance(d.get("symbol"), str)})
+    if symbols:
+        payload.update(discovery="document_reference", referenced_symbols=symbols)
+    return payload
+
+
+def _collector_exclusion(workspace: Path, policy: IndexPolicy, rel: str) -> str | None:
+    """Return why the path falls outside the regular collector patterns, if applicable."""
     abs_path = workspace / rel
     suffix = abs_path.suffix.lower()
     name = abs_path.name.lower()
-    manifest = load_workspace_manifest(workspace)
-    roots = manifest_doc_roots(manifest)
-
     if suffix == ".md":
-        kind = infer_kind(
-            rel,
-            abs_path.name,
-            True,
-            adr_roots=roots["adrs"] or None,
-            contract_roots=roots["contracts"] or None,
-        )
-        would_index, why_not = _markdown_would_be_indexed(rel=rel, roots=roots, policy=policy)
-        if would_index:
-            payload["indexed_as"] = "markdown_doc"
-            payload["doc_kind"] = kind
-            payload["why_not_indexed"] = None
-            return payload
-        payload["indexed_as"] = None
-        payload["why_not_indexed"] = why_not
-        return payload
-
-    if name in CONFIG_BASENAMES or rel.lower().endswith(tuple(f"/{b}" for b in CONFIG_BASENAMES)):
-        payload["indexed_as"] = None
-        payload["why_not_indexed"] = (
-            "config_boundary_only — allowlisted for security/review, not a search document "
-            "or code anchor"
-        )
-        return payload
-
-    if name in OPENAPI_BASENAMES or Path(rel).name.lower() in {
-        b.lower() for b in OPENAPI_BASENAMES
-    }:
-        # discover_openapi_source_files looks at shallow/common locations under repos.
-        payload["indexed_as"] = "openapi_spec_candidate"
-        payload["why_not_indexed"] = None
-        payload["note"] = (
-            payload["note"]
-            + " OpenAPI files are indexed when discovered at standard locations "
-            "and index.openapi is enabled."
-        )
-        return payload
-
-    if suffix == ".sql" or "prisma/" in rel.replace("\\", "/").lower():
-        payload["indexed_as"] = None
-        payload["why_not_indexed"] = "no_sql_or_prisma_collector"
-        return payload
-
-    if suffix in {".java", ".ts", ".tsx", ".vue", ".php", ".go"}:
-        # Reference-driven coverage depends on the most recent workspace build.
-        index = workspace_layout(workspace).manifest_path
-        if index.is_file():
-            try:
-                docs = json.loads(index.read_text(encoding="utf-8")).get("documents", [])
-            except (OSError, ValueError):
-                docs = []
-            symbols = sorted(d["symbol"] for d in docs if d.get("path") == rel
-                             and d.get("discovery") == "document_reference")
-            if symbols:
-                payload.update(indexed_as="code_anchor", why_not_indexed=None,
-                               referenced_symbols=symbols, discovery="document_reference")
-                return payload
-
+        roots = manifest_doc_roots(load_workspace_manifest(workspace))
+        return _markdown_would_be_indexed(rel=rel, roots=roots, policy=policy)[1]
+    if name in CONFIG_BASENAMES:
+        return "config_boundary_only — allowlisted for review, not a search document or code anchor"
+    if name in {b.lower() for b in OPENAPI_BASENAMES}:
+        return None
+    if suffix == ".sql" or "prisma/" in rel.lower():
+        return "no_sql_or_prisma_collector"
     if suffix == ".php":
-        payload.update(indexed_as=None, why_not_indexed="no_documented_php_type_in_last_index")
-        return payload
+        return "no_documented_php_type_in_last_index"
 
+    _, repo_path = policy.resolve_repo(rel)
+    repo_path = repo_path or "."
     if suffix in {".ts", ".tsx"}:
-        # Prefer the most specific configured repo path that contains this file
-        # (same resolution as IndexPolicy / collect_code_anchors).
-        _repo_name, repo_path = policy.resolve_repo(rel)
-        if not repo_path:
-            repo_path = "."
-        collected = {p.resolve() for p in collect_ts_sources(workspace, repo_path)}
-        collected.update(p.resolve() for p in collect_ts_tests(workspace, repo_path))
-        if abs_path.resolve() in collected:
-            payload["indexed_as"] = "code_anchor"
-            payload["why_not_indexed"] = None
-            return payload
-        payload["indexed_as"] = None
-        payload["why_not_indexed"] = (
+        collected = collect_ts_sources(workspace, repo_path)
+        collected += collect_ts_tests(workspace, repo_path)
+        why = (
             "typescript_not_in_curated_patterns — anchors collect */src files matching "
             "patterns such as *Service.ts, *Page.tsx, *Store.ts, *-router.ts, "
             "*-repository.ts, *-middleware.ts, config.ts, src/<module>/index.ts, "
             "system/types/**, global/types/** (not every .ts file)"
         )
-        return payload
-
-    if suffix == ".vue":
-        _repo_name, repo_path = policy.resolve_repo(rel)
-        if not repo_path:
-            repo_path = "."
-        collected = {p.resolve() for p in collect_vue_sources(workspace, repo_path)}
-        if abs_path.resolve() in collected and abs_path.stem[:1].isupper():
-            payload["indexed_as"] = "code_anchor"
-            payload["why_not_indexed"] = None
-            return payload
-        payload["indexed_as"] = None
-        payload["why_not_indexed"] = (
+    elif suffix == ".vue":
+        collected = collect_vue_sources(workspace, repo_path) if abs_path.stem[:1].isupper() else []
+        why = (
             "vue_not_in_curated_patterns — anchors collect PascalCase SFCs under "
             "src/views/**, src/components/**, src/system/components/**, and "
             "src/global/components/**"
         )
-        return payload
-
-    if suffix in {".py", ".java", ".kt", ".go"}:
-        _repo_name, repo_path = policy.resolve_repo(rel)
-        if not repo_path:
-            repo_path = "."
-        if suffix == ".py":
-            collected = collect_python_sources(workspace, repo_path)
-            collected += collect_python_tests(workspace, repo_path)
-            why = (
-                "python_outside_collector_layouts — Python anchors come from "
-                "src/**/*.py, top-level *.py, and tests/** (excluding non-test layouts)"
-            )
-        elif suffix in {".java", ".kt"}:
-            collected = collect_java_sources(workspace, repo_path, policy)
-            collected += collect_java_tests(workspace, repo_path, policy)
-            why = (
-                "java_outside_collector_layouts — Java/Kotlin anchors come from "
-                "src/main/java|kotlin and test trees with curated path/name hints"
-            )
-        else:
-            collected = collect_go_sources(workspace, repo_path, policy)
-            collected += collect_go_tests(workspace, repo_path, policy)
-            why = (
-                "go_outside_collector_layouts — Go anchors come from internal/ and cmd/"
-            )
-        if abs_path.resolve() in {p.resolve() for p in collected}:
-            payload["indexed_as"] = "code_anchor"
-            payload["why_not_indexed"] = None
-            return payload
-        payload["indexed_as"] = None
-        payload["why_not_indexed"] = why
-        return payload
-
-    payload["indexed_as"] = None
-    payload["why_not_indexed"] = "no_collector_for_file_type"
-    return payload
+    elif suffix == ".py":
+        collected = collect_python_sources(workspace, repo_path)
+        collected += collect_python_tests(workspace, repo_path)
+        why = (
+            "python_outside_collector_layouts — Python anchors come from "
+            "src/**/*.py, top-level *.py, and tests/** (excluding non-test layouts)"
+        )
+    elif suffix in {".java", ".kt"}:
+        collected = collect_java_sources(workspace, repo_path, policy)
+        collected += collect_java_tests(workspace, repo_path, policy)
+        why = (
+            "java_outside_collector_layouts — Java/Kotlin anchors come from "
+            "src/main/java|kotlin and test trees with curated path/name hints"
+        )
+    elif suffix == ".go":
+        collected = collect_go_sources(workspace, repo_path, policy)
+        collected += collect_go_tests(workspace, repo_path, policy)
+        why = "go_outside_collector_layouts — Go anchors come from internal/ and cmd/"
+    else:
+        return "no_collector_for_file_type"
+    target = abs_path.resolve()
+    return None if any(p.resolve() == target for p in collected) else why

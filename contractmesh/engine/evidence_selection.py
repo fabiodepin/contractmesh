@@ -199,6 +199,8 @@ def _report(ranked: list[tuple[tuple, Evidence, dict]]) -> dict:
             description = f"os call in {location}"
         elif item.kind == "vue_import":
             description = f"{item.package} import in {location} (template line {item.template_line})"
+        elif item.usage and not item.package:
+            description = f"{item.usage} in {location}"
         elif item.usage:
             description = f"{item.package} use ({item.usage}) in {location}"
         elif item.package:
