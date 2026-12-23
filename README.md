@@ -6,11 +6,16 @@
 ![Local-first](https://img.shields.io/badge/local--first-yes-green.svg)
 ![MCP compatible](https://img.shields.io/badge/MCP-compatible-purple.svg)
 
-**Show your coding agent which rules and tests a change could affect.**
+**Catch contract conflicts before you code and before you merge.**
 
 ContractMesh connects code to behavioral contracts, architecture decisions,
-known gaps, and tests. Query the local index from your terminal or let your
-agent check a change through the Model Context Protocol (MCP).
+known gaps, and tests. Query the local index from your terminal or give your
+coding agent access through the Model Context Protocol (MCP).
+
+A spec asks for **1,000 rows** per page. The contract allows **500**.
+See how ContractMesh flags the mismatch in a
+[Spec Kit, Kiro, or OpenSpec proposal](#spec-driven-development)
+and on a [Bitbucket or GitHub pull request](#check-contracts-on-a-pull-request).
 
 [Install](#install) · [Try the demo](#try-the-demo) · [Connect your agent](#mcp-setup) · [Use in your project](#use-in-your-project) · [MailPlatform results](#mailplatform-results)
 
@@ -28,8 +33,9 @@ pipx install "contractmesh[mcp]"
 contractmesh self check
 ```
 
-The published 0.3.0 package supports the demo and manual MCP setup.
-The new `mcp config` command is available in the [source checkout](#develop-contractmesh).
+The PyPI 0.3.0 package supports the demo and manual MCP setup. For
+`mcp config`, `spec validate`, `spec suggest-promotions`, and `pr check`,
+[install from source](#develop-contractmesh).
 
 ## Try the demo
 
@@ -172,6 +178,126 @@ Both tests pass. In `src/example.py`, change the blank-name branch.
 
 Run the same command again. `test_greet_returns_message` still passes.
 `test_greet_rejects_empty_name` fails with `AssertionError: ValueError not raised`.
+
+</details>
+
+## Spec-driven development
+
+A team wants to double the catalog page size. Its Spec Kit proposal in
+`specs/001-catalog/spec.md` cites the service and a confirmed contract.
+
+```markdown
+# Catalog pagination
+
+- **FR-001**: Return up to 1000 rows.
+See `APP-CATALOG-001` and `CatalogService.page`.
+```
+
+[Enable the providers and paths](docs/spec-driven.md#enable-proposal-indexing)
+you use in `contractmesh.yml`. With the [source installation](#develop-contractmesh),
+run the review from your project root.
+
+```bash
+contractmesh sync
+contractmesh spec validate specs/001-catalog/spec.md
+```
+
+The CLI points to the proposed requirement and the line that sets the limit.
+
+```text
+Potential conflict [upper_bound]  1000 > 500 (rows)
+  Proposed  specs/001-catalog/spec.md:3  Return up to 1000 rows.
+  Existing  docs/contracts/catalog.md:15  | `rows` | Maximum 500 (`MAX_PAGE_ROWS`) |
+```
+
+The team can now decide whether to revise the requirement or change the
+limit. Proposals retain `proposed` trust. ContractMesh takes
+[minimums, maximums, and capacity rules](docs/spec-driven.md#review-potential-conflicts)
+from active confirmed contracts and accepted architecture decision records (ADRs).
+
+| Proposal format | Example path to pass to `spec validate` |
+|---|---|
+| Spec Kit | `specs/001-catalog/spec.md` |
+| Kiro | `.kiro/specs/catalog/requirements.md` |
+| OpenSpec | `openspec/changes/catalog/proposal.md` |
+
+ContractMesh reviews the whole indexed feature, including OpenSpec deltas.
+It resolves citations and runs preflight on linked targets. Use `--json`
+or ask your MCP agent for the same evidence.
+
+> Call `validate_change_spec(path="specs/001-catalog/spec.md")`. Cite the
+> requirement and the existing rule, flag unresolved references, and list
+> the tests I should run before changing the limit.
+
+## Check contracts on a pull request
+
+**What if a PR changes both the code and the rule?** In a separate example
+without a spec, we raised `MAX_PAGE_ROWS` to 1,000 and updated the contract
+in the same PR. ContractMesh still found the original limit of 500 on the
+destination branch.
+
+Run the [source CLI](#develop-contractmesh) from the Git root with the
+destination branch available locally.
+
+```bash
+contractmesh pr check --base origin/main
+```
+
+Selected lines from the report show the code change and the original rule.
+
+```text
+Review changes against the destination version of docs/contracts/catalog.md
+  Potential conflict  src/catalog.py:1  MAX_PAGE_ROWS  500 -> 1000  docs/contracts/catalog.md:15
+```
+
+This comparison requires a changed integer constant named in a linked
+decision. The check also evaluates [contract obligations](docs/obligations-model.md),
+lists required reviews, and validates changed proposals. It uses a temporary
+index built with the destination's committed `contractmesh.yml`.
+
+### Bitbucket Cloud and GitHub
+
+| Run on a PR | Where to install the example | Where reviewers see the report |
+|---|---|---|
+| [Bitbucket Cloud Pipelines](docs/examples/bitbucket-pipelines.yml) | Add the step to `pull-requests` in `bitbucket-pipelines.yml` | Pipeline step log |
+| [GitHub Actions](docs/examples/github-contractmesh.yml) | Copy the workflow to `.github/workflows/contractmesh.yml` | Job summary and log |
+
+Both examples fetch the full history. Set the repository variable
+`CONTRACTMESH_REF` to the 40-character SHA of a reviewed ContractMesh
+commit that includes `pr check` and is accessible to the runner.
+
+The job fails when a `block` obligation is violated. Potential conflicts
+request review by default. Add `--fail-on-conflict` to make them blocking too.
+Check the report even when CI passes. A `not_assessed` result means no
+applicable obligation or supported comparison ran.
+[See CI setup and exit codes](docs/pull-requests.md).
+
+**After a merge**, sync the updated destination checkout. For a merged
+proposal, run `contractmesh spec suggest-promotions PATH --merge SHA` to
+[review which decisions to document](docs/spec-driven.md#after-a-merge).
+The command reads local Git history and leaves edits and trust changes to a human.
+
+### Results from local PR simulations
+
+Across two projects, ContractMesh flagged **all six conflicting proposals**
+and **none of the six compatible versions**.
+
+<details>
+<summary>See the scenarios and the two additional PRs without a spec</summary>
+
+We tested each scenario in Spec Kit, Kiro, and OpenSpec against real
+contracts in isolated project copies. Each column shows how many of the
+three formats produced a potential conflict.
+
+| Scenario | Conflicting proposal | Compatible proposal |
+|---|---|---|
+| [MailPlatform](#mailplatform-results) has one license seat left | Create two mailboxes (3/3) | Create one mailbox (0/3) |
+| Catalog pages allow up to 500 rows | Return 1,000 rows (3/3) | Return 500 rows (0/3) |
+
+Two additional changes to the catalog constant triggered a finding without
+a spec. One changed only the code. The other also raised the documented limit.
+The catalog example uses fictional names. We ran the checks locally, outside
+the hosted CI services.
 
 </details>
 
@@ -351,24 +477,6 @@ For a branch review, try this prompt.
 > `documentation_impact` with the same base and head and `include_worktree=false`
 > to identify decisions we should revisit. Label inferred relationships separately.
 
-### Check contracts on a pull request
-
-From a [source installation](#develop-contractmesh), compare the PR with the
-contracts and obligations already on the destination branch.
-
-```bash
-contractmesh pr check --base origin/main
-```
-
-If a PR raises a documented constant from 500 to 1000, the report can point
-to the code and the original limit even when the PR edits both. No proposal
-file is required. Failed blocking obligations stop the check. Quantitative
-findings request review by default.
-
-[Set up PR checks](docs/pull-requests.md) with the
-[GitHub Actions](docs/examples/github-contractmesh.yml) or
-[Bitbucket Cloud Pipelines](docs/examples/bitbucket-pipelines.yml) example.
-
 ## Inspect the review queue
 
 To see what still needs a decision, run the following in an indexed project.
@@ -419,37 +527,6 @@ from code back to its documentation.
 | A documentation portal | Retrieve the relevant section while planning or reviewing a change. |
 | API contracts and tests | Surface intent, compatibility rules, and limits that tests may leave unspecified. |
 
-### Spec-driven development
-
-The [source checkout](#develop-contractmesh) can index proposals from
-Spec Kit, Kiro, and OpenSpec. [Enable the providers and paths](docs/spec-driven.md#enable-proposal-indexing)
-you use, then inspect a proposed change.
-
-```bash
-contractmesh sync
-contractmesh spec validate specs/001-greeting/spec.md
-```
-
-For example, a proposal to accept blank names cites `ExampleService.greet`.
-The review points you to `tests/test_example.py`, where a test expects a
-blank name to raise `ValueError`. Decide which behavior to keep before coding.
-
-The MCP equivalent is `validate_change_spec(path="specs/001-greeting/spec.md")`.
-It resolves citations across the feature and runs preflight on indexed targets.
-It can also flag [potential conflicts](docs/spec-driven.md#review-potential-conflicts)
-with explicit minimums, maximums and per-item capacity rules. If a proposal requests
-120 items and the contract caps the result at 80, the report cites both lines.
-Proposals keep `proposed` trust. Review the evidence before making a decision.
-After implementation, run `completion_check` on the files you changed.
-
-After a merge, use `contractmesh spec suggest-promotions PATH --merge SHA`
-to [review what belongs in durable documentation](docs/spec-driven.md#after-a-merge).
-The command checks local Git history, flags unresolved conflicts and leaves
-all edits and trust changes to a human.
-
-See [spec-driven development and ContractMesh](docs/spec-driven.md) and
-the [contract obligations model](docs/obligations-model.md).
-
 ## Trust model
 
 An agent should be able to explain why it believes a rule applies.
@@ -458,7 +535,7 @@ ContractMesh keeps the source of each kind of evidence visible.
 | Knowledge class | Example | How to use it |
 |---|---|---|
 | Explicit | A team decision in `docs/contracts/` or `docs/adrs/` | Check its scope, owner, and review status. |
-| Proposed | A feature in `specs/001-greeting/spec.md` | Check the requested change against existing decisions. |
+| Proposed | A feature in `specs/001-catalog/spec.md` | Check the requested change against existing decisions. |
 | Generated | A bootstrap suggestion under `.contractmesh/generated/` | Have a person review it before adopting it. |
 | Inferred | A relationship discovered through an import or a call site | Follow the evidence to the source and verify it. |
 
@@ -533,6 +610,9 @@ for diagnostic options.
 | `contractmesh agents init` | Initialized project | Create or update the ContractMesh section of AGENTS.md |
 | `contractmesh status` | Initialized project | Inspect workspace and index state |
 | `contractmesh check` | Initialized project | Validate workspace configuration and knowledge structure |
+| `contractmesh spec validate PATH` | Indexed project | [Review a proposal](#spec-driven-development) against documented decisions and related tests |
+| `contractmesh pr check --base REF` | Git root | [Check a PR](#check-contracts-on-a-pull-request) against the destination branch |
+| `contractmesh spec suggest-promotions PATH --merge SHA` | Indexed Git project | [Suggest documentation updates](docs/spec-driven.md#after-a-merge) for human review |
 | `contractmesh graph` | Initialized project | Export the indexed knowledge graph as JSON |
 | `contractmesh mcp` | Initialized project | Start the MCP server for that workspace |
 | `contractmesh mcp config --client CLIENT` | Initialized project | Print [client settings](#mcp-setup) for Cursor, Claude Code, Claude Desktop, or Codex |
@@ -547,6 +627,7 @@ for diagnostic options.
 - [Documentation index](docs/README.md)
 - [Trust model](docs/trust-model.md)
 - [Spec-driven development](docs/spec-driven.md)
+- [Pull request checks for Bitbucket Cloud and GitHub](docs/pull-requests.md)
 - [Bootstrap with AI](docs/bootstrap-with-ai.md)
 - [Workspace automation](docs/automation.md)
 - [Manifest reference](docs/manifest-reference.md)
