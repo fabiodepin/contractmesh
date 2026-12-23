@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from readme_renderer.markdown import render
 
 from contractmesh import __version__
+from scripts.release_privacy import check_archives, check_documents
 
 try:
     import tomllib
@@ -24,6 +25,8 @@ NAME = f"contractmesh-{VERSION}"
 REPO = "fabiodepin/contractmesh"
 BLOB = f"https://github.com/{REPO}/blob/"
 RAW = f"https://raw.githubusercontent.com/{REPO}/"
+WHEEL = ROOT / "dist" / f"{NAME}-py3-none-any.whl"
+SDIST = ROOT / "dist" / f"{NAME}.tar.gz"
 
 
 @cache
@@ -33,6 +36,12 @@ def document_anchors(path: Path) -> set[str]:
 
 
 class DistributionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        # Reject private content before other assertions can print it.
+        check_documents(ROOT)
+        check_archives(WHEEL, SDIST)
+
     def test_source_version(self) -> None:
         project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertEqual(project["project"]["version"], VERSION)
@@ -74,15 +83,15 @@ class DistributionTests(unittest.TestCase):
         self.check_description(metadata.get_payload(decode=True).decode("utf-8"))
 
     def test_versions_and_description(self) -> None:
-        with zipfile.ZipFile(ROOT / "dist" / f"{NAME}-py3-none-any.whl") as wheel:
+        with zipfile.ZipFile(WHEEL) as wheel:
             self.check_metadata(wheel.read(f"{NAME}.dist-info/METADATA"))
-        with tarfile.open(ROOT / "dist" / f"{NAME}.tar.gz") as sdist:
+        with tarfile.open(SDIST) as sdist:
             self.check_metadata(sdist.extractfile(f"{NAME}/PKG-INFO").read())
 
     def test_ignore_files(self) -> None:
         with (
-            zipfile.ZipFile(ROOT / "dist" / f"{NAME}-py3-none-any.whl") as wheel,
-            tarfile.open(ROOT / "dist" / f"{NAME}.tar.gz") as sdist,
+            zipfile.ZipFile(WHEEL) as wheel,
+            tarfile.open(SDIST) as sdist,
         ):
             for template in ("basic", "monorepo"):
                 path = f"contractmesh/templates/{template}/.contractmeshignore"

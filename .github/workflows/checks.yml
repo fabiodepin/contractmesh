@@ -45,11 +45,11 @@ jobs:
         run: |
           python -m pip install build twine 'readme-renderer[md]'
           python -m build
-      - name: Validate both distributions
+      - name: Check privacy, metadata and rendering before upload
         run: |
-          python -m twine check --strict dist/*
-          python -m scripts.check_distributions -v
           test "$(find dist -type f | wc -l)" -eq 2
+          python -m scripts.check_distributions -v
+          python -m twine check --strict dist/*
       - uses: actions/upload-artifact@v7
         with:
           name: python-package-distributions
@@ -69,6 +69,8 @@ jobs:
             package: wheel
           - python: "3.12"
             package: wheel
+          - python: "3.11"
+            package: upgrade
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v7

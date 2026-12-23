@@ -1,0 +1,214 @@
+"""Exercise the installed wheel via its CLI and MCP stdio, outside the checkout."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+CLI = Path(sys.executable).with_name("contractmesh")
+WORKSPACE = Path("basic").resolve()
+SPEC = "specs/001-batch/spec.md"
+SERVICE = "src/main/java/BatchService.java"
+TEST = "src/test/java/BatchServiceTest.java"
+
+
+def cli(*args: str, stdin: str | None = None, exit_code: int = 0) -> str:
+    result = subprocess.run(
+        [str(CLI), *args], cwd=WORKSPACE, text=True, input=stdin,
+        stdout=subprocess.PIPE, timeout=60,
+    )
+    if result.returncode != exit_code:
+        raise RuntimeError(f"Expected exit {exit_code} from {args}, got {result.returncode}")
+    return result.stdout
+
+
+def git(*args: str) -> str:
+    return subprocess.check_output(
+        ["git", "-c", "user.name=Example", "-c", "user.email=ci@example.invalid",
+         "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+        cwd=WORKSPACE, text=True, timeout=30,
+    ).strip()
+
+
+def write(path: str, text: str) -> None:
+    target = WORKSPACE / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+
+
+def commit() -> str:
+    git("add", "--", "contractmesh.yml", ".contractmeshignore", "docs", "src", "tests", "specs")
+    git("commit", "-qm", "Update example")
+    return git("rev-parse", "HEAD")
+
+
+def check_upgrade() -> None:
+    def snapshot(root: Path):
+        index = root / ".contractmesh/index/search-index.local.json"
+        data = json.loads(index.read_bytes())
+        docs = {doc["id"]: root / doc["chunk_path"] for doc in data["documents"]}
+        chunks = set()
+        for key, path in docs.items():
+            rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+            assert rows and all(row["doc_id"] == key for row in rows), "Incorrect chunk mapping"
+            chunks.update(row["chunk_id"] for row in rows)
+        return docs, chunks
+
+    before, old_chunks = snapshot(Path("before-upgrade"))
+    after, new_chunks = snapshot(WORKSPACE)
+    assert before and before.keys() <= after.keys(), "Upgrade lost indexed documents"
+    assert old_chunks <= new_chunks, "Upgrade lost public chunk IDs"
+    assert not any("ignored.py" in key for key in after), "Custom ignore rule lost"
+    for key, path in after.items():
+        assert path.stem == hashlib.sha256(key.encode()).hexdigest(), "Old chunk path after upgrade"
+    print("Upgrade preserved the workspace and public IDs and refreshed the index")
+
+
+def check_clients() -> StdioServerParameters:
+    clients = ("cursor", "claude-code", "claude-desktop")
+    if sys.version_info >= (3, 11):
+        import tomllib
+        clients += ("codex",)
+    entries = {}
+    for name in clients:
+        raw = subprocess.check_output(
+            [str(CLI), "--workspace", "basic", "mcp", "config", "--client", name],
+            text=True, timeout=30,
+        )
+        if name == "codex":
+            entry = tomllib.loads(raw)["mcp_servers"]["contractmesh"]
+        else:
+            entry = json.loads(raw)["mcpServers"]["contractmesh"]
+        if entry["command"] != str(CLI) or entry["args"] != ["--workspace", str(WORKSPACE), "mcp"]:
+            raise RuntimeError(f"Invalid {name} configuration")
+        entries[name] = entry
+    return StdioServerParameters(**entries["cursor"])
+
+
+async def call(client, tool, **args):
+    result = await client.call_tool(tool, args)
+    if result.isError:
+        raise RuntimeError(f"MCP call failed: {tool}")
+    payload = json.loads(result.content[0].text)
+    if "error" in payload:
+        raise RuntimeError(f"MCP tool returned an error: {tool}")
+    return payload
+
+
+async def check_basic(client):
+    status = await call(client, "index_status", deep=True)
+    assert status["manifest_exists"] and not status["recommend_rebuild"]
+    assert status["missing_chunks_count"] == status["chunk_path_collisions"] == 0
+    assert status["invalid_chunk_files_count"] == 0
+    result = await call(client, "preflight_change", symbol="ExampleService.greet")
+    assert "APP-CONTRACT-001" in result["card"]["text"]
+    diagnostics = await call(client, "symbol_diagnostics")
+    assert diagnostics["symbol_review"]["pending"] == 0
+    print("Installed MCP server passed preflight and symbol diagnostics")
+
+
+async def check_draft(client):
+    review = json.loads(cli("bootstrap", "--agent", "--git-history", "20"))
+    assert review == await call(client, "bootstrap_review", history_limit=20)
+    item = next(item for item in review["groups"] if item["path"] == SERVICE)
+    assert item["git_history"]["commits"] == [git("rev-parse", "HEAD")]
+    group = item["id"]
+    args = ("bootstrap", "--draft", group, "--git-history", "20")
+    context = json.loads(cli(*args))
+    options = {"group_id": group, "history_limit": 20}
+    assert context == await call(client, "bootstrap_draft", **options)
+    assert [s["path"] for s in context["sources_consulted"]] == [SERVICE, TEST]
+    proposal = {
+        **context["proposal_template"], "title": "Batch size",
+        "rules": [{"text": "Reject batches above 40 items.", "citations": ["S1:4", "S2:3"]}],
+    }
+    preview = json.loads(cli(*args, "--proposal", "-", stdin=json.dumps(proposal)))
+    assert preview == await call(client, "bootstrap_draft", **options, proposal=proposal)
+    assert "status: draft" in preview["markdown"] and "S2:3" in preview["markdown"]
+    assert not preview["rules_without_test_citations"]
+    assert not list((WORKSPACE / ".contractmesh/generated/bootstrap-drafts").glob("*.md"))
+    print("Installed CLI and MCP agree on ranked evidence and the cited draft")
+
+
+async def check_changes(client):
+    config = (WORKSPACE / "contractmesh.yml").read_text(encoding="utf-8")
+    write("contractmesh.yml", config.replace(
+        "  include:", "  spec_driven:\n    - spec-kit\n  include:\n    - specs/**"))
+    service = """public class BatchService {
+    static final int MAX_SIZE = 40;
+    public void check(int size) {
+        if (size > MAX_SIZE) {
+            throw new IllegalArgumentException();
+        }
+    }
+}
+"""
+    write(SERVICE, service.replace("= 40", "= 30"))
+    write(TEST, """class BatchServiceTest {
+    @Test void rejectsLargeBatch() {
+        assertThrows(IllegalArgumentException.class, () -> new BatchService().check(41));
+    }
+}
+""")
+    git("init", "-q", "--template=", "-b", "main")
+    (WORKSPACE / "specs").mkdir()
+    commit()
+    write(SERVICE, service)
+    commit()
+    cli("sync")
+    await check_draft(client)
+
+    rule = "docs/contracts/example-contract.md"
+    contract = (WORKSPACE / rule).read_text(encoding="utf-8")
+    contract = contract.replace("status: draft", "status: confirmed").replace(
+        "related_anchors:", "related_anchors:\n  - BatchService")
+    write(rule, contract + "\n## Batches\n| `items` | Maximum 40 (`MAX_SIZE`) |\n")
+    base = commit()
+    pr = ("pr", "check", "--base", base, "--json")
+    for size in (40, 80):
+        write(SPEC, f"FR-001: Allow {size} items in `BatchService`.\nAPP-CONTRACT-001\n")
+        write(SERVICE, service.replace("= 40", f"= {size}"))
+        commit()
+        cli("sync")
+        spec = json.loads(cli("spec", "validate", SPEC, "--json"))
+        assert spec == await call(client, "validate_change_spec", path=SPEC)
+        assert spec["conflict_check"]["comparisons"] > 0
+        if size == 40:
+            assert not spec["potential_conflicts"]
+            assert json.loads(cli(*pr, "--fail-on-conflict"))["status"] == "passed"
+        else:
+            assert spec["potential_conflicts"][0]["limit"] == 40
+            assert json.loads(cli(*pr))["status"] == "review"
+            blocked = json.loads(cli(*pr, "--fail-on-conflict", exit_code=1))
+            assert blocked["status"] == "blocked" and blocked["potential_conflicts"] == 2
+            assert blocked["code_limits"][0]["name"] == "MAX_SIZE"
+
+    promotion = json.loads(cli("spec", "suggest-promotions", SPEC, "--base", base, "--json"))
+    assert promotion == await call(client, "suggest_spec_promotions", path=SPEC, base=base)
+    assert promotion["status"] == "needs_reconciliation" and not promotion["suggestions"]
+    print("Installed package passed spec, PR and post-merge checks")
+
+
+async def smoke():
+    if sys.argv[1] == "upgrade":
+        check_upgrade()
+    params = check_clients()
+    async with stdio_client(params) as streams, ClientSession(*streams) as client:
+        await client.initialize()
+        await check_basic(client)
+        if sys.argv[1] == "wheel":
+            await check_changes(client)
+
+
+if __name__ == "__main__":
+    if (Path(sys.prefix).resolve() != Path("venv").resolve()
+            or sys.argv[1:] not in (["wheel"], ["upgrade"])):
+        sys.exit("Run via scripts/test-installed-distribution.sh in a fresh workspace")
+    asyncio.run(asyncio.wait_for(smoke(), timeout=120))
