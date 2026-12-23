@@ -9,6 +9,8 @@ from .display_evidence import DisplayEvidence
 from .evidence_selection import Evidence, EvidenceContext
 from .go_usage import GoUsages
 from .php_go_symbols import mask_php, php_imports, php_packages
+from .runtime_evidence import RuntimeEvidence
+from .runtime_go import GO_RUNTIME_TOKENS, go_runtime
 from .symbol_evidence import SourceHints
 from .symbol_resolution import LocalImports
 from .vue_evidence import VueImports
@@ -41,13 +43,14 @@ class ImportEvidence:
         self.examples: dict[str, dict[tuple[str, str], Evidence]] = defaultdict(dict)
         self.embedded: dict[str, dict[tuple[str, str], Evidence]] = defaultdict(dict)
         self.display = DisplayEvidence(wanted)
-        self.vue = VueImports(wanted, self.display)
+        self.runtime = RuntimeEvidence(wanted)
+        self.vue = VueImports(wanted, self.display, self.runtime)
 
     def literal(self, path: str, token: re.Match) -> None:
         self.hints.literal(path, token)
         if not path.endswith(".go"):
             return
-        if re.fullmatch(r'"[a-z]\w*"', token[0]):
+        if token[0] in GO_RUNTIME_TOKENS or re.fullmatch(r'"[a-z]\w*"', token[0]):
             self.go_strings[path].append((token[0][1:-1], token.start()))
         # Never treat arbitrary strings as imports. A qualified container lookup
         # can corroborate a real PHP import, without executing or saving the text.
@@ -74,6 +77,7 @@ class ImportEvidence:
                     self.php_types.add((package, name))
                 record(package, alias or name, line)
         elif path.endswith(".java"):
+            self.runtime.java(repo, path, text, masked)
             packages = _JAVA_PACKAGE.findall(masked)
             self.packages.update(packages)
             if len(packages) == 1:
@@ -84,6 +88,8 @@ class ImportEvidence:
                     record(package, name, text.count("\n", 0, match.start(2)) + 1)
                     self.local.targets[path, name].add(package)
         elif path.endswith((".tsx", ".ts")):
+            if "stories" not in Path(path).parts and not path.endswith((".stories.ts", ".story.ts", ".story.tsx")):
+                self.runtime.javascript(repo, path, masked)
             self.local.observe_typescript(path, text, masked, self.wanted)
             for match in _NAMED_IMPORT.finditer(text):
                 if not masked[match.start():match.start(1)].lstrip().startswith("import"):
@@ -103,7 +109,9 @@ class ImportEvidence:
             import_end = following.start() if following else len(masked)
             go_imports = {name for name, offset in self.go_strings.pop(path, ())
                           if offset < import_end and _GO_IMPORT_PREFIX.search(masked, 0, offset)}
-            self.usages.observe(path, masked, go_imports)
+            self.usages.observe(path, masked, {p for p in go_imports if "/" not in p})
+            for name, example in go_runtime(path, text, masked, go_imports, self.wanted):
+                self.runtime.add(repo, name, example)
             if "os" not in go_imports:
                 return
             for match in _OS_CALL.finditer(masked):
@@ -164,6 +172,7 @@ def classify(
                     display = imports.display.lookup(name, context, doc) if issue["origin"] == "inferred" else None
                     inference = (display or imports.lookup(name, context) or imports.hints.lookup(name, context)
                                  or imports.vue.lookup(name, context, doc["repo"])
+                                 or (imports.runtime.lookup(name, context, doc) if issue["origin"] == "inferred" else None)
                                  or {"category": "unclassified"})
                 rule = by_key.get((doc["path"], name))
                 if rule is None:

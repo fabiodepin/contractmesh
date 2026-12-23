@@ -298,6 +298,8 @@ TypeScript package imports, PHP namespace imports and Go standard library os cal
 For names still unexplained, [Vue package evidence](vue-anchor-coverage.md#external-component-evidence)
 requires both a static import in `<script setup>` and a matching component tag in
 the same file. This can explain a reference without creating an implementation link.
+For inferred references without another explanation, the indexer also checks
+[runtime API usage](#runtime-api-usage) in the document's own repository.
 An import elsewhere in a workspace is a clue. Multiple packages can expose
 the same name. Documentation wording can suggest a configuration directive,
 protocol header, UI label or intentional absence. Conflicting classifications
@@ -405,6 +407,38 @@ The JSON report and MCP `index_status` summarize `external_evidence_scopes`
 per document and symbol. This counts automatically classified external
 references only. Fields, translations and literal examples use the same
 selection logic without contributing to that count.
+
+### Runtime API usage
+
+A contract might say that `Options.retries` is an `Integer`. A declaration
+of `private Integer retries;` in `Options.java` can explain the type.
+An unrelated `Integer` field in the same repository leaves the reference
+pending. These examples use the same index policy and review rules as other
+inferred evidence. They never satisfy explicit anchors or record a human
+review.
+
+| Provider | Evidence required |
+| --- | --- |
+| `java.lang` | A matching field for `Integer` or `Boolean`, a numeric query example such as `page=2147483648` with a matching `Integer` parameter, or a throw or catch for `NumberFormatException` or `IllegalArgumentException`. |
+| Servlet | A `getRemoteAddr()` or `getServerName()` call on a parameter or local variable typed as the imported `HttpServletRequest` in the same method. |
+| Vue | A live `<Teleport>` template tag without a conflicting script binding. |
+| Web API | A constructor or `window` property read for `AbortController`, `BroadcastChannel` or `AudioContext` in eligible JS, TS, TSX or Vue setup code. Plain JS files contribute only this evidence. |
+| Go | An unaliased standard library import and the corresponding `http.ProxyFromEnvironment` selector, `tls.Config` field `InsecureSkipVerify`, or `HideWindow` assignment after initializing the same receiver's `syscall.SysProcAttr`. |
+| Windows DLL | A package-level `windows.NewLazySystemDLL` and `NewProc` binding plus a `Call` on that procedure in the same Go file. Conflicting DLL providers leave the reference pending. |
+
+In `doctor --symbols --json` and MCP `symbol_diagnostics`, inspect
+`evidence_selection.top` for the provider (`package`), `usage`, file and
+one-based line. For a Windows procedure the line points to the call and
+`binding_line` points to `NewProc`. The procedure remains external.
+
+For these examples the indexer can prefer a source filename, Java class or
+corresponding test named in inline code in the document. After direct
+anchors, exact Java cues take priority over filename similarity. These
+include a documented error code thrown by the catch handler on the matching
+path, a named method containing a getter, or methods in that file cited on
+the same document line. Equal candidates stay tied. These checks use
+source patterns with limited scope and shadow detection. Dynamic bindings,
+indirect calls and arbitrary library types can still require review.
 
 ### Local usage suggestions
 

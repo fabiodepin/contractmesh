@@ -11,6 +11,7 @@ from typing import Iterator
 from .build_structural_graph import VUE_IMPORT_ALIASES
 from .display_evidence import DisplayEvidence
 from .evidence_selection import Evidence, EvidenceContext
+from .runtime_evidence import RuntimeEvidence
 
 _TAG = re.compile(r"<([A-Z]\w*)(?=[\s/>])")
 _IMPORT = re.compile(
@@ -36,6 +37,7 @@ class _Component(HTMLParser):
         self.depth = 0
         self.template = False
         self.setup = False
+        self.other_script = False
         self.scripts: list[tuple[int, str]] = []
         self.tags: dict[str, int] = {}
         self.slots: dict[str, int] = {}
@@ -59,6 +61,7 @@ class _Component(HTMLParser):
             options = dict(attrs)
             self.setup = ("setup" in options and "src" not in options
                           and options.get("lang", "js") in {"ts", "js"})
+            self.other_script |= not self.setup
 
     def handle_endtag(self, tag):
         if tag == "template" and self.depth:
@@ -94,10 +97,14 @@ def _bindings(script: str, masked: str) -> Iterator[tuple[str, str, int, str]]:
 
 
 def vue_imports(path: str, component: _Component, wanted: set[str], tokens: re.Pattern,
-                repo: str, display: DisplayEvidence) -> Iterator[tuple[str, Evidence]]:
+                repo: str, display: DisplayEvidence, runtime: RuntimeEvidence) -> Iterator[tuple[str, Evidence]]:
     """Require the imported local name and a live PascalCase tag in this file."""
+    builtin = "Teleport" in wanted and "Teleport" in component.tags and not component.other_script
     for first_line, script in component.scripts:
         masked = tokens.sub(lambda t: re.sub(r"[^\n]", " ", t[0]), script)
+        runtime.javascript(repo, path, masked, first_line)
+        if builtin and re.search(r"\bTeleport\b", masked):
+            builtin = False
         display.observe(repo, path, script, masked, first_line)
         async_factory = False
         for name, package, offset, kind in _bindings(script, masked):
@@ -119,6 +126,9 @@ def vue_imports(path: str, component: _Component, wanted: set[str], tokens: re.P
                 continue
             line = first_line + script.count("\n", 0, offset)
             yield name, Evidence(path, line, "vue_local", match["file"], template_line=component.tags[name])
+    if builtin:
+        runtime.add(repo, "Teleport", Evidence(path, component.tags["Teleport"], "vue_builtin", "vue",
+                                              usage="<Teleport>"))
 
 
 def _under(path: str, scope: str) -> bool:
@@ -157,9 +167,10 @@ def _scoped_imports(name: str, context: EvidenceContext, imports: list[Evidence]
 class VueImports:
     """Keep component examples separate from the existing declaration and import scans."""
 
-    def __init__(self, wanted: set[str], display: DisplayEvidence):
+    def __init__(self, wanted: set[str], display: DisplayEvidence, runtime: RuntimeEvidence):
         self.wanted = wanted
         self.display = display
+        self.runtime = runtime
         self.repos: dict[str, str] = {}
         self.examples: dict[str, list[Evidence]] = defaultdict(list)
         self.local: list[tuple[str, str, Evidence]] = []
@@ -167,7 +178,8 @@ class VueImports:
 
     def observe(self, path: str, text: str, repo: str, tokens: re.Pattern) -> None:
         target = PurePosixPath(path).stem in self.wanted
-        if "<template" not in text or (not target and "<script" not in text and "<slot" not in text):
+        if "<template" not in text or (not target and "<script" not in text and "<slot" not in text
+                                       and not ("Teleport" in self.wanted and "<Teleport" in text)):
             return
         component = _Component()
         # A tag-shaped string in an interpolation is not a component.
@@ -178,7 +190,7 @@ class VueImports:
         for suffix, line in component.slots.items():
             if suffix in self.wanted:
                 self.display.record(repo, "slot", suffix, path, line)
-        for name, entry in vue_imports(path, component, self.wanted, tokens, repo, self.display):
+        for name, entry in vue_imports(path, component, self.wanted, tokens, repo, self.display, self.runtime):
             if entry.kind == "vue_local":
                 self.local.append((name, repo, entry))
                 continue

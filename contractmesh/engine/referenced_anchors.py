@@ -56,8 +56,9 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
         dirs[:] = sorted(d for d in dirs if d not in _SKIP and not (root / d).is_symlink())
         policy.prune_walk_dirs(root, dirs)
         for name in sorted(files):
-            if not name.endswith((".java", ".tsx", ".ts", ".go", ".php", ".vue", ".json")) or name.endswith(
+            if not name.endswith((".java", ".tsx", ".ts", ".go", ".php", ".vue", ".json", ".js")) or name.endswith(
                 (".test.vue", ".spec.vue", ".story.vue", ".stories.vue",
+                 ".test.js", ".spec.js", ".story.js", ".stories.js", ".min.js",
                  ".test.json", ".spec.json", ".stories.json",
                  ".test.ts", ".spec.ts", ".d.ts", ".test.tsx", ".spec.tsx", ".stories.tsx",
                  "_test.go", "Test.java", "Tests.java", "Test.php", "TestCase.php")
@@ -67,13 +68,21 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
             relative = path.relative_to(workspace)
             if name.endswith(".json") and LOCALE_DIRS.isdisjoint(relative.parts[:-1]):
                 continue
-            if name.endswith((".vue", ".json")) and "stories" in relative.parts:
+            if name.endswith(".js") and not imports.runtime.browser:
+                continue
+            if name.endswith((".vue", ".json", ".js")) and "stories" in relative.parts:
                 continue
             rel = relative.as_posix()
             repo, _ = policy.resolve_repo(rel)
             if not repo or not policy.allows(rel) or path.is_symlink() or not path.is_file():
                 continue
             raw = path.read_text(encoding="utf-8", errors="replace")
+            if name.endswith(".js"):
+                # Plain JavaScript supplies browser evidence only.
+                if any(symbol in raw for symbol in imports.runtime.browser):
+                    masked = _TS_NON_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), raw)
+                    imports.runtime.javascript(repo, rel, masked)
+                continue
             if name.endswith(".json"):
                 imports.display.catalog(repo, rel, raw)
                 continue

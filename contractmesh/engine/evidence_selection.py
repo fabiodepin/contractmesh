@@ -26,6 +26,9 @@ class Evidence:
     module: str = ""
     catalogs: tuple[str, ...] = ()
     catalog_key: str = ""
+    usage: str = ""
+    binding_line: int = 0
+    exact_terms: tuple[str, ...] = ()
 
 
 def _words(text: str) -> set[str]:
@@ -46,15 +49,15 @@ class _Clues(NamedTuple):
 
 
 def _locations(candidates: Iterable[Evidence], adjacent: set[str]) -> list[Evidence]:
-    """Keep one location per file and provider, preferring a matching Go function."""
+    """Keep one location per file and provider, preferring a matched operation."""
     locations = {}
     for example in candidates:
         key = example.path, example.package, example.catalog_key
         match = len(_words(example.detail) & adjacent) if example.kind == "os_call" else 0
-        choice = -match, example
+        choice = -len(example.exact_terms), -match, example
         if key not in locations or choice < locations[key]:
             locations[key] = choice
-    return sorted(example for _, example in locations.values())
+    return sorted(example for _, _, example in locations.values())
 
 
 @dataclass
@@ -133,6 +136,7 @@ class EvidenceContext:
             # Nearby prose can refine that match or a named module.
             stem = _words(path.stem) - _LAYOUT - _words(name)
             operations = stem & cues.inline
+            operations.update(example.exact_terms)
             if example.kind == "os_call":
                 operations = {path.stem.lower()} & cues.adjacent
             local = repo in self.local_repos
@@ -140,14 +144,18 @@ class EvidenceContext:
                 # A raw string is only corroboration in a matching PHP context.
                 if not (explicit or module or operations) or "php" not in cues.prose:
                     continue
-            rank = (explicit, module, len(operations), local,
+            rank = (explicit, len(example.exact_terms), module, len(operations), local,
                     len(stem & cues.prose) if module or operations else 0)
-            scope = ("explicit_anchor" if explicit else "module" if module else
-                     "operation" if operations else "repository" if local else "global")
+            scope = ("explicit_anchor" if explicit else "operation" if example.exact_terms else
+                     "module" if module else "operation" if operations else "repository" if local else "global")
             record = {"path": example.path, "line": example.line, "kind": example.kind,
                       "repo": repo, "scope": scope}
             if example.package:
                 record["package"] = example.package
+            if example.usage:
+                record["usage"] = example.usage
+            if example.binding_line:
+                record["binding_line"] = example.binding_line
             if example.kind == "vue_import":
                 record.update(template_line=example.template_line, import_kind=example.detail)
             if example.catalog_key:
@@ -191,6 +199,8 @@ def _report(ranked: list[tuple[tuple, Evidence, dict]]) -> dict:
             description = f"os call in {location}"
         elif item.kind == "vue_import":
             description = f"{item.package} import in {location} (template line {item.template_line})"
+        elif item.usage:
+            description = f"{item.package} use ({item.usage}) in {location}"
         elif item.package:
             description = f"{item.package} import in {location}"
         else:
