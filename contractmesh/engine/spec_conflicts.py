@@ -1,0 +1,253 @@
+"""Conservative, line-addressable comparisons for proposed quantitative changes."""
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from dataclasses import dataclass
+
+from .spec_extraction import visible_lines
+
+
+def is_authority(doc: dict) -> bool:
+    """Only current contracts and decisions can supply a constraint."""
+    trust = {"contract": "confirmed", "adr": "accepted"}.get(doc["kind"])
+    return (trust is not None and doc.get("trust_level") == trust
+            and (doc.get("status") or "").lower() in {"", "active", "approved", "confirmed", "accepted"})
+
+
+_WORD = r"[^\W\d_]\w{0,63}"
+_INT = r"\d{1,9}(?!\w|[.,]\d)"
+_VALUES = {"one": 1, "single": 1, "two": 2, "both": 2, "three": 3, "four": 4, "five": 5,
+           "um": 1, "uma": 1, "dois": 2, "duas": 2, "ambos": 2, "ambas": 2}
+_NUM = rf"(?:{_INT}|{'|'.join(_VALUES)})"
+_MAX = r"(?:max(?:imum)?|máxim[oa]|máx|at most|no more than|no máximo|limit[e]?)\b\.?(?: of| de)?"
+_TABLE_MAX = re.compile(rf"\b{_MAX}\s*[:=]?\s*({_INT})\b")
+_PROSE_MAX = re.compile(rf"\b{_MAX}\s*[:=]?\s*({_INT})\s+({_WORD})")
+_FIELD_MAX = re.compile(rf"\b({_WORD})\s+(?:must not exceed|cannot exceed|não pode exceder|<=|≤)\s*({_INT})")
+_COST = re.compile(
+    rf"\b(?:creating (?:a|an)|each|every|cada|criar (?:um|uma))\s+({_WORD})"
+    rf"(?:\s+with\s+{_WORD})?\s+(?:consumes|uses|requires|consome|requer)\s+({_NUM})\s+({_WORD})"
+)
+_REQUEST = re.compile(
+    rf"\b(?:allow|permit|support|return|show|display|send|permitir|retornar|exibir|aceitar|suportar)s?"
+    rf"\s+(?:(?:up to|at most|até|no máximo)\s+)?({_INT})\s+({_WORD})"
+)
+_CREATE = re.compile(
+    rf"\b({_NUM})\s+"
+    rf"(?:(?:concurrent|simultaneous|parallel|simultâneos|simultâneas)\s+)?({_WORD})"
+    rf"\s+(?:creations? (?:to )?(?:complete|succeed)|(?:is |are |will be |shall be |must be )created|"
+    rf"(?:são |serão )criad[oa]s)\b"
+)
+_CREATE_DIRECT = re.compile(
+    rf"\b(?:create|criar)\s+({_NUM})\s+(?:concurrent\s+)?({_WORD})\b"
+)
+_REMAINING = re.compile(
+    rf"\b({_NUM})\s+(?:(?:free|available|remaining)\s+)?({_WORD})\s+"
+    r"(?:remains?|left|(?:is |are )?(?:available|remaining|free)|disponíve(?:l|is))\b"
+)
+_CONTENTION = re.compile(
+    rf"\bcompete for (?:the )?({_NUM})\s+(?:{_WORD}\s+){{0,2}}({_WORD})\s*(?:[,.;]|then|$)"
+)
+_NEGATIVE = re.compile(
+    r"\b(?:not|never|cannot|reject\w*|deny|block\w*|prevent\w*|fail\w*|instead|"
+    r"não|nunca|rejeit\w*|impedir|bloquear|negar)\b|n't\b"
+)
+_IGNORE_SECTION = re.compile(
+    r"^(?:examples?|history|deprecated|proposed|alternatives?|known gaps|exemplos?|histórico|obsoleto)"
+    r"(?:$|:| [—-] )"
+)
+
+
+def _plain(text: str) -> str:
+    return text.lower().replace("`", "").replace("**", "").strip()
+
+
+def _number(value: str) -> int:
+    return int(value) if value.isdecimal() else _VALUES[value]
+
+
+def _singular(word: str) -> str:
+    if word.endswith(("xes", "ches", "shes")):
+        return word[:-2]
+    if word.endswith("ies"):
+        return word[:-3] + "y"
+    return word[:-1] if word.endswith("s") and not word.endswith(("ss", "us")) else word
+
+
+def _terms(text: str) -> set[str]:
+    """Break up identifiers for ranking equivalent citations, never for comparing values."""
+    words = re.findall(r"[^\W\d_]{4,}", re.sub(r"([a-z])([A-Z])", r"\1 \2", text).lower())
+    return {_singular(w.removesuffix("ing")) for w in words}
+
+
+@dataclass(frozen=True)
+class Constraint:
+    rule: str
+    unit: str
+    value: int
+    item: str = ""
+
+
+def _constraints(text: str):
+    """Extract limits with an explicit field or unit. Ignore examples and code."""
+    skip_depth = 0
+    section = ""
+    for line, raw in visible_lines(text):
+        text_line = _plain(raw)
+        if heading := re.match(r"^(#{1,6})\s+(.+)", text_line):
+            section = heading[2]
+            depth = len(heading[1])
+            if not skip_depth or depth <= skip_depth:
+                skip_depth = depth if _IGNORE_SECTION.match(heading[2]) else 0
+            continue
+        if skip_depth or len(raw) > 2000 or text_line.startswith(">"):
+            continue
+        source = {"line": line, "text": raw, "section": section}
+        if text_line.startswith("|"):
+            cells = text_line.strip("|").split("|")
+            field = cells[0].strip()
+            if re.fullmatch(_WORD, field) and (m := _TABLE_MAX.search(cells[-1])):
+                yield Constraint("upper_bound", field, int(m[1])), source
+            continue
+        if m := _COST.search(text_line):
+            yield Constraint("capacity", _singular(m[3]), _number(m[2]), _singular(m[1])), source
+        if m := _FIELD_MAX.search(text_line):
+            yield Constraint("upper_bound", m[1], int(m[2])), source
+        elif m := _PROSE_MAX.search(text_line):
+            yield Constraint("upper_bound", m[2], int(m[1])), source
+
+
+def _statements(data: dict):
+    """Keep scenario inputs as context. Only an intended outcome can make a claim."""
+    active = {}
+    for req in data["requirements"]:
+        if data["artifact"] == "delta":
+            if req.get("id"):
+                active[req["id"]] = req.get("operation") in {"added", "modified"}
+            if req.get("operation") in {"added", "modified"}:
+                for statement in req.get("statements", []):
+                    yield statement, req["id"], []
+        elif data["artifact"] != "bugfix" or re.search(
+            r"\b(expected|desired|correct|esperado|desejado)\b", req.get("section", ""), re.I
+        ):
+            yield req, req.get("id"), []
+    for criterion in data["acceptance_criteria"]:
+        if data["artifact"] == "delta":
+            if active.get(criterion.get("requirement")):
+                context = []
+                for step in criterion.get("steps", []):
+                    if re.match(r"^then\b", step["text"], re.I):
+                        yield step, criterion["requirement"], list(context)
+                    else:
+                        context.append(step)
+        else:
+            yield criterion, criterion.get("requirement") or criterion.get("id"), []
+
+
+def _quantities(statement: dict, steps: list[dict]):
+    text = _plain(statement["text"])
+    parts = re.split(r"\b(?:then|então)\b", text, maxsplit=1)
+    outcome = parts[-1].strip()
+    if (len(parts) == 1 and re.match(r"^(?:given|when|if|dado|quando)\b", text)
+            or _NEGATIVE.search(outcome) or "?" in outcome):
+        return
+    if m := _REQUEST.search(outcome):
+        yield "upper_bound", m[2], int(m[1]), None
+    created = _CREATE.search(outcome) or _CREATE_DIRECT.search(outcome)
+    if not created:
+        return
+    context = " ".join([*(_plain(s["text"]) for s in steps), text])
+    remaining = _REMAINING.search(context) or _CONTENTION.search(context)
+    if remaining:
+        yield "capacity", _singular(remaining[2]), _number(created[1]), (
+            _singular(created[2]), _number(remaining[1])
+        )
+
+
+def _closest(evidence: list[dict], proposal: list[dict]) -> list[dict]:
+    """Prefer the matching operation when several sections repeat the very same limit."""
+    if len(evidence) < 2:
+        return evidence
+    terms = _terms(" ".join(s["text"] for p in proposal for s in [p, *p["context"]]))
+    scores = [len(terms & _terms(e["section"] + " " + e["text"])) for e in evidence]
+    best = max(scores)
+    return [e for e, score in zip(evidence, scores) if score == best]
+
+
+def _scopes(files: list[dict], refs: list[dict], decisions: set[str]) -> dict:
+    """Use local citations first. A sibling delta's decisions are not shared defaults."""
+    cited = defaultdict(set)
+    for ref in refs:
+        for loc in ref["locations"]:
+            cited[loc["path"]].update(decisions.intersection(ref.get("doc_ids", [])))
+    dedicated = set()
+    shared = set()
+    for doc in files:
+        destination = dedicated if doc["change_spec"]["artifact"] == "delta" else shared
+        destination.update(cited[doc["path"]])
+    default = shared or decisions.difference(dedicated)
+    return {d["path"]: cited[d["path"]] or default for d in files}
+
+
+def _claims(files: list[dict]):
+    for doc in files:
+        for statement, req, context in _statements(doc["change_spec"]):
+            for quantity in _quantities(statement, context):
+                yield quantity, {
+                    "path": doc["path"], "line": statement["line"], "text": statement["text"],
+                    "requirement_id": req, "context": context,
+                }
+
+
+def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str], refs: list[dict]) -> dict:
+    """Return advisory findings. No comparison can establish compliance."""
+    decisions = {d["id"] for d in sources if d["kind"] in {"contract", "adr"}}
+    scopes = _scopes(files, refs, decisions)
+    constraints = defaultdict(list)
+    for doc in sources:
+        if not is_authority(doc):
+            continue
+        for constraint, source in _constraints(texts[doc["path"]]):
+            key = constraint.rule, constraint.unit, constraint.item
+            constraints[key].append((constraint.value, {
+                "doc_id": doc["id"], "path": doc["path"], **source,
+                "kind": doc["kind"], "trust_level": doc["trust_level"],
+            }))
+
+    comparisons = set()
+    findings = {}
+    for (rule, unit, count, capacity), claim in _claims(files):
+        scope = scopes[claim["path"]]
+        item = capacity[0] if capacity else ""
+        limits = defaultdict(list)
+        for value, source in constraints[rule, unit, item]:
+            if source["doc_id"] in scope:
+                limits[value].append(source)
+        # Different limits for the same field may describe separate operations.
+        if len(limits) != 1:
+            continue
+        value, evidence = next(iter(limits.items()))
+        proposed = count * value if capacity else count
+        limit = capacity[1] if capacity else value
+        key = rule, unit, item, proposed, limit, value, frozenset(scope)
+        comparisons.add(key)
+        if proposed <= limit:
+            continue
+        finding = findings.setdefault(key, {
+            "rule": rule, "unit": unit, "proposed": proposed, "limit": limit,
+            "proposal": [], "evidence": evidence,
+        })
+        if capacity:
+            finding.update(item=item, count=count, per_item=value)
+        finding["proposal"].append(claim)
+    for finding in findings.values():
+        finding["evidence"] = _closest(finding["evidence"], finding["proposal"])
+    status = "no_conflict_detected" if comparisons else "not_assessed"
+    return {
+        "behavior_checked": bool(comparisons),
+        "conflict_check": {
+            "status": "potential_conflict" if findings else status,
+            "comparisons": len(comparisons), "advisory": True,
+        },
+        "potential_conflicts": list(findings.values()),
+    }

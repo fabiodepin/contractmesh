@@ -476,8 +476,9 @@ Applicable obligations:
 | Contract | What must remain true? |
 | Obligation | What must be **verifiable** before we call the change done? |
 
-`validate_change_spec` retrieves evidence for a **proposed** change and
-reports preflight risk. A reviewer decides whether the behavior is compatible.
+`validate_change_spec` retrieves evidence for a **proposed** change, reports
+preflight risk and flags potential conflicts with documented limits.
+A reviewer decides whether the behavior is compatible.
 `completion_check` checks an **implemented** change against obligations.
 
 See [spec-driven.md](spec-driven.md).

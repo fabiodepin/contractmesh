@@ -1,6 +1,7 @@
 """Read-only review of an indexed change proposal against existing evidence."""
 from __future__ import annotations
 
+import hashlib
 from collections import defaultdict
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from .index_policy import IndexPolicy, load_index_policy
 from .obligations.errors import CompletionCheckError
 from .obligations.paths import normalize_relative_path, validate_paths_allowed
 from .preflight_change import parse_symbol_target, preflight_change
+from .spec_conflicts import check_conflicts, is_authority
 from .workspace_manifest import load_workspace_manifest
 from .workspace_search import (
     IndexNotFoundError, _dedupe_doc_refs, _doc_ref, _owners_from_refs,
@@ -25,7 +27,8 @@ def _error(code: str, message: str) -> dict:
     return {"error": {"code": code, "message": message}}
 
 
-def _current(workspace: Path, policy: IndexPolicy, local: dict, docs: list[dict]) -> bool:
+def _current(workspace: Path, policy: IndexPolicy, local: dict, docs: list[dict],
+             texts: dict[str, str] | None = None) -> bool:
     """Check source fingerprints without opening arbitrary paths supplied by a proposal."""
     hashes = {}
     for doc in docs:
@@ -36,7 +39,13 @@ def _current(workspace: Path, policy: IndexPolicy, local: dict, docs: list[dict]
                     or not can_enter(workspace, Path(rel).parent, policy)
                     or file.is_symlink() or not file.is_file()):
                 return False
-            hashes[rel] = sha256_file(file)
+            if texts is not None and is_authority(doc):
+                # Analyze exactly the bytes checked against the local index.
+                content = file.read_bytes()
+                hashes[rel] = "sha256:" + hashlib.sha256(content).hexdigest()
+                texts[rel] = content.decode("utf-8", errors="replace")
+            else:
+                hashes[rel] = sha256_file(file)
         if hashes[rel] != local.get(doc["id"], {}).get("content_hash"):
             return False
     return True
@@ -228,8 +237,10 @@ def _validate(workspace: Path, path: str) -> dict:
         return review
     evidence_ids = {r["doc_id"] for key in _EVIDENCE for r in review[key] if r.get("doc_id")}
     sources = [d for d in docs if d["id"] in evidence_ids]
-    if not _current(workspace, policy, local, selected + sources):
+    texts = {}
+    if not _current(workspace, policy, local, selected + sources, texts):
         return _error("stale_evidence", "Referenced evidence has changed. Run contractmesh sync.")
+    conflicts = check_conflicts(files, sources, texts, refs)
     pending = sum(ref["status"] not in {"resolved", "local"} for ref in refs)
     status = "partial" if pending or review["skipped_symbols"] else "review"
     return {
@@ -237,7 +248,7 @@ def _validate(workspace: Path, path: str) -> dict:
         "artifacts": [{"path": d["path"], **summary(d["change_spec"])} for d in files],
         "references": refs, "pending_references": pending,
         "status": status if review["preflights"] else "no_targets",
-        "behavior_checked": False, **review,
+        **conflicts, **review,
     }
 
 

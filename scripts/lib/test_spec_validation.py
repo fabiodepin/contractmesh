@@ -186,6 +186,55 @@ class SpecValidationTests(unittest.TestCase):
         self.put(CONTRACT, "# Replaced")
         self.check_error(SPEC, "stale_evidence")
 
+    def test_conflict_sources_and_transport_parity(self):
+        self.put(SPEC, "FR-001: Permit 90 messages.\nAPP-CONTRACT-001")
+        rule = (self.root / CONTRACT).read_text() + "\n## Delivery\nMaximum 60 messages.\n"
+        self.put(CONTRACT, rule)
+        self.assertFalse(self.review()["behavior_checked"])  # draft
+        self.put(CONTRACT, rule.replace("status: draft", "status: accepted"))
+        result = self.review()
+        conflict, = result["potential_conflicts"]
+        self.assertEqual(conflict["evidence"][0]["path"], CONTRACT)
+        self.assertEqual(conflict["evidence"][0]["trust_level"], "confirmed")
+        self.assertEqual(conflict["proposal"][0]["path"], SPEC)
+        self.assertEqual(result["trust_level"], "proposed")
+        before = load_index(self.root)
+        args = ["--workspace", str(self.root), "spec", "validate", SPEC]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(main(args), 0)
+        for text in ("Potential conflict", "90 > 60", SPEC + ":1", CONTRACT + ":"):
+            self.assertIn(text, output.getvalue())
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(main(args + ["--json"]), 0)
+        self.assertEqual(json.loads(output.getvalue()), result)
+        if find_spec("mcp"):
+            from contractmesh.mcp import server
+            with patch.object(server, "_workspace", return_value=self.root):
+                self.assertEqual(json.loads(server.validate_change_spec(SPEC)), result)
+        self.assertEqual(load_index(self.root), before)
+        self.put(CONTRACT, rule.replace("60", "120"))
+        self.check_error(SPEC, "stale_evidence")
+
+    def test_two_capabilities_use_the_decisions_they_cite(self):
+        adr = "docs/adrs/example-adr.md"
+        self.put(adr, (self.root / adr).read_text().replace("status: proposed", "status: accepted")
+                 + "\nMaximum 10 messages.\n")
+        self.put(CONTRACT, (self.root / CONTRACT).read_text().replace("status: draft", "status: accepted")
+                 + "\n## Export\nMaximum 40 messages.\n")
+        self.put(OPEN, "Review both features.")
+        delta = "## ADDED Requirements\n### Requirement: Delivery\nThe service MUST return 20 messages.\n"
+        self.put(DELTA, delta + "ADR-APP-001")
+        self.put(DELTA.replace("/greetings/", "/exports/"), delta + "APP-CONTRACT-001")
+        self.put(DELTA.replace("/greetings/", "/uncited/"), delta.replace("20", "99"))
+        result = self.review(OPEN)
+        self.assertEqual(result["conflict_check"]["comparisons"], 2)
+        conflict, = result["potential_conflicts"]
+        self.assertEqual(conflict["proposal"][0]["path"], DELTA)
+        self.assertEqual(conflict["evidence"][0]["trust_level"], "accepted")
+        self.assertEqual(conflict["evidence"][0]["path"], adr)
+
     def test_cli_parity_errors_and_no_mutation(self):
         result = self.review()
         before = load_index(self.root)

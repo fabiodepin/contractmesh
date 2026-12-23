@@ -646,6 +646,19 @@ def cmd_spec_validate(args: argparse.Namespace) -> int:
         print(f"Status    {result['status']} | files {len(result['artifacts'])} | "
               f"pending references {result['pending_references']}")
         print(f"Risk      {result['risk'] or 'unassessed'}")
+        check = result["conflict_check"]
+        print(f"Behavior  {check['status']} | comparisons {check['comparisons']}")
+        for conflict in result["potential_conflicts"]:
+            calculation = ""
+            if conflict["rule"] == "capacity":
+                calculation = f"{conflict['count']} × {conflict['per_item']} = "
+            print(f"Potential conflict [{conflict['rule']}]  {calculation}"
+                  f"{conflict['proposed']} > {conflict['limit']} ({conflict['unit']})")
+            for key, label in (("proposal", "Proposed"), ("evidence", "Existing")):
+                for source in conflict[key]:
+                    for step in source.get("context", []):
+                        print(f"  Context   {source['path']}:{step['line']}  {step['text']}")
+                    print(f"  {label}  {source['path']}:{source['line']}  {source['text']}")
         for item in result["preflights"]:
             print(f"  {item['symbol'] or 'Cited documents'} [{item['risk']}] {item['why']}")
         if result["requires_confirmation"]:

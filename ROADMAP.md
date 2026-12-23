@@ -145,7 +145,8 @@ acceptance criteria and explicit references retain source line numbers.
 `validate_change_spec` and `contractmesh spec validate PATH` resolve the
 feature's citations and run preflight on indexed targets. Reviewers can
 inspect contracts, ADRs, registered gaps, owners and suggested tests.
-Automatic detection of potential behavioral conflicts remains planned.
+Quantitative checks flag potential conflicts with explicit upper bounds and
+per-item capacity constraints. General semantic comparison remains open.
 
 **After the thin slice proves value:**
 

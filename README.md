@@ -418,8 +418,10 @@ blank name to raise `ValueError`. Decide which behavior to keep before coding.
 
 The MCP equivalent is `validate_change_spec(path="specs/001-greeting/spec.md")`.
 It resolves citations across the feature and runs preflight on indexed targets.
-Review risk, decisions, owners, test suggestions and unresolved references.
-Proposals keep `proposed` trust. Automatic conflict detection is still planned.
+It can also flag [potential conflicts](docs/spec-driven.md#review-potential-conflicts)
+with explicit maximums and per-item capacity rules. If a proposal requests
+120 items and the contract caps the result at 80, the report cites both lines.
+Proposals keep `proposed` trust. Review the evidence before making a decision.
 After implementation, run `completion_check` on the files you changed.
 
 See [spec-driven development and ContractMesh](docs/spec-driven.md) and
@@ -484,7 +486,7 @@ Use these tools from Codex, Cursor, Claude Code, Gemini CLI, or another
 | `symbol_diagnostics` | Inspect pending or explained references by reason, origin, or source |
 | `orient_workspace` | Explore services, routes, and top contracts |
 | `preflight_change` | Review contracts, gaps, tests, and risk before editing (`symbol` / `paths` / `contract_ids`) |
-| `validate_change_spec` | Review an indexed proposal and its references across one feature (`path`) |
+| `validate_change_spec` | Review a feature's references, preflight risk and potential conflicts with documented limits (`path`) |
 | `completion_check` | Verify changed paths against contract obligations before marking done |
 | `pr_impact` | Map a branch or pull-request diff to affected knowledge and tests |
 | `documentation_impact` | Identify evidence-based documentation review targets |

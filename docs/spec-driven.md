@@ -107,12 +107,57 @@ whether to change the rule. The tool does not run tests or approve changes.
   `partial` for pending citations or skipped symbols, or `no_targets` when
   preflight had no eligible target. In the last case `risk` is `null`.
   At most 12 distinct symbols get a preflight. Review `skipped_symbols`
-  individually. `behavior_checked` remains `false` in every report.
+  individually.
 
 Exit code 0 means a report was produced. Invalid paths, disabled providers
 and missing or stale proposal data return an error and a nonzero exit code.
 Run `contractmesh sync` after edits. Validation is read-only and uses the
 last index, checking the proposal files and returned evidence for changes.
+
+### Review potential conflicts
+
+Suppose a confirmed contract at `docs/contracts/catalog.md` contains a
+table row `| items | Maximum 80 |`. A proposed requirement says
+`FR-012: Permit 120 items.` and cites that contract. The report includes
+the arithmetic and a location for each side.
+
+```text
+Potential conflict [upper_bound]  120 > 80 (items)
+  Proposed  specs/012-catalog/spec.md:3  Permit 120 items.
+  Existing  docs/contracts/catalog.md:8  | items | Maximum 80 |
+```
+
+The same JSON is available through MCP and `--json`. Inspect
+`conflict_check.status` separately from preflight risk and reference status.
+
+| Status | Meaning |
+|---|---|
+| `potential_conflict` | At least one proposed quantity exceeds a documented or available limit. Review each entry in `potential_conflicts`. |
+| `no_conflict_detected` | The supported comparisons found no excess. Other behavior can still conflict. |
+| `not_assessed` | The detector found no comparable pair, for example when the only contract is a draft. |
+
+`behavior_checked` means at least one comparison ran. Each finding includes
+the proposed quantity, limit, unit, proposal locations and decision evidence.
+Repeated statements of the same change can share one finding. Review all
+conditions and exceptions on the cited lines before editing.
+
+- `upper_bound` matches explicit integer limits by field or unit in prose or
+  Markdown tables. For a request of 120 items with an expected response of
+  80, the comparison uses the response. If the same field has different
+  limits in scope, the detector skips it. Matching words help rank citations
+  only when the numeric limits agree.
+- `capacity` multiplies the number of successful creations by the documented
+  cost per item. For example, creating three workspaces with five credits
+  available would require six credits if each workspace consumes two.
+
+The rules use a limited set of English and Portuguese phrases in extracted
+requirements and expected outcomes. They skip removed OpenSpec requirements,
+fenced examples and untrusted sources. Only indexed, current confirmed
+contracts and accepted ADRs can supply constraints. Direct citations narrow
+the comparison to the named decisions. Code, tests and known gaps remain
+available as review context. Free-form language, exceptions, conditional
+limits and unit conversions require manual review. The checks are advisory
+and leave the preflight score, confirmation policy and exit code unchanged.
 
 ### Use MCP
 
@@ -131,7 +176,8 @@ last index, checking the proposal files and returned evidence for changes.
 
 Passing only the proposal path to preflight checks the file scope. The
 result cannot establish that the proposed behavior complies with contracts.
-Automatic comparison and post-merge promotion suggestions remain planned.
+Use `validate_change_spec` for the supported quantitative comparisons.
+Post-merge promotion suggestions remain planned.
 
 ### Extraction limits
 
@@ -268,6 +314,7 @@ Spec-driven workflow (e.g. Spec Kit)
 ContractMesh grounding
   │  validate_change_spec on a proposal artifact
   │  resolve references and run preflight on indexed targets
+  │  review potential conflicts with explicit limits
   │
   ├── confirmed contracts
   ├── accepted ADRs

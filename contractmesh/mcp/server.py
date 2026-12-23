@@ -312,7 +312,9 @@ def validate_change_spec(path: str) -> str:
     Supply a workspace-relative artifact path, e.g. specs/001-greeting/spec.md.
     Returns source locations, unresolved citations, preflight risk, contracts,
     ADRs, gaps, owners and suggested tests. Class matches do not verify methods.
-    Advisory only. Does not establish compliance, write files or rebuild the index.
+    Potential conflicts compare explicit upper bounds and capacity requirements.
+    Review the cited lines. An empty result does not establish compliance.
+    Read-only. Does not run tests or rebuild the index.
     """
     return json.dumps(compute_spec_validation(_workspace(), path), ensure_ascii=False, indent=2)
 
