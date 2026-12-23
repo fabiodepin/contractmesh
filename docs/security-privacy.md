@@ -28,6 +28,12 @@ may be surfaced to an MCP client. Use `.contractmeshignore` and review
 
 ## What agents can see
 
+Optional [bootstrap history](bootstrap-with-ai.md#local-git-history) uses
+read-only local Git commands. It can expose commit IDs, counts and inferred
+relationships between candidate files. It does not fetch remotes or include
+authors, messages or patches. Omit `--git-history` and leave the MCP
+`history_limit` at zero to keep that information out of a bootstrap review.
+
 An agent connected through MCP can see the documents, chunks, metadata, code
 anchors and test anchors present in the ContractMesh index.
 

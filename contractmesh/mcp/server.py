@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from contractmesh.engine.bootstrap_history import validate_history_limit
 from contractmesh.engine.bootstrap_review import review_brief, validate_review_options
 from contractmesh.engine.bootstrap_suggest import suggest_bootstrap
 from contractmesh.engine.workspace_manifest import load_workspace_manifest
@@ -422,20 +423,23 @@ def related_tests(
 
 
 @mcp.tool()
-def bootstrap_review(repo: str | None = None, focus: str | None = None, limit: int = 5) -> str:
+def bootstrap_review(repo: str | None = None, focus: str | None = None, limit: int = 5,
+                     history_limit: int = 0) -> str:
     """Start without contracts. Review ranked local drafts and evidence with the current agent.
 
     Optionally select one declared repository or focus on a path or symbol fragment.
+    Set history_limit=200 to include inferred local Git changes (0 disables it, maximum 500).
     Returns 1-20 groups at most. Reads the current index and permitted files without
     rebuilding, writing suggestions, executing tests or confirming business rules.
     """
     try:
         validate_review_options(limit, focus)
+        validate_history_limit(history_limit)
         workspace = _workspace()
         manifest, local = load_index(workspace)
         if repo is not None and repo not in {r["name"] for r in load_workspace_manifest(workspace)["repos"]}:
             raise ValueError(f"Unknown repository: {repo}")
-        payload = suggest_bootstrap(workspace, manifest, repo_filter=repo, local=local)
+        payload = suggest_bootstrap(workspace, manifest, repo_filter=repo, local=local, history_limit=history_limit)
         result = review_brief(payload, limit=limit, focus=focus)
     except IndexNotFoundError as exc:
         result = {"error": "index_not_found", "message": str(exc), "hint": exc.hint}

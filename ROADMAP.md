@@ -87,6 +87,8 @@ human is willing to promote:
   draft links to files, symbols and lines. `--dry-run` previews the JSON.
 - **Available:** ranked groups and a compact handoff to the current coding
   agent through `contractmesh bootstrap --agent` or `bootstrap_review` over MCP.
+- **Available:** opt-in [Git signals](docs/bootstrap-with-ai.md#local-git-history)
+  for recurring changes and tests that evolve with a source file.
 - **Available:** guided onboarding in `docs/bootstrap-with-ai.md` and
   `docs/dev-local.md`.
 - **Planned:** owner, ADR and known-gap suggestions with supporting evidence.

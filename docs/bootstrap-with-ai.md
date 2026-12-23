@@ -73,6 +73,8 @@ Grouping is a navigation aid. A single file can contain unrelated rules.
 | Multiple checks in one test | 5 |
 | Companion test with enforcement in the source file | 5 |
 | Java test mentions the linked `Class.MAX_NAME` or `Class.MIN_NAME` | 10 |
+| Optional Git history shows at least three focused changes to the group file | 5 |
+| Optional Git history links a test that also mentions the implementation symbol | 10 |
 
 Groups with only declarations or wiring receive 5 or 2 points respectively.
 High priority starts at 40, medium at 20. Ties sort by repository and path.
@@ -91,6 +93,56 @@ each. Check omission counts and read the files before making a proposal.
 For example, use `contractmesh bootstrap --agent --repo api --focus MAX_SIZE`
 or `bootstrap_review(repo="api", focus="MAX_SIZE")`. Ask your agent to check
 the boundary at and above the limit, find exceptions and identify missing tests.
+
+## Local Git history
+
+History is opt-in for each review. Start with the same workspace and
+compare the top groups with and without the Git signals.
+
+```bash
+contractmesh bootstrap --agent --top 5
+contractmesh bootstrap --agent --top 5 --git-history
+contractmesh bootstrap --suggest --git-history 100 --repo api --dry-run
+```
+
+The corresponding MCP call is `bootstrap_review(repo="api", history_limit=100)`.
+Use a declared repository name. Omit `repo` for a workspace-wide review.
+The CLI flag defaults to 200 commits when present. Both interfaces accept
+1–500 commits per physical Git root. Zero disables history. This option is
+independent of `index.git_mining`, which controls the evolution graph.
+
+1. ContractMesh pins the current local `HEAD` for each root and selects the
+   latest reachable single-parent commits in Git traversal order. Roots,
+   shallow boundaries and merges do not count. The window applies before
+   filtering by path. Changes on merged branches may be present.
+2. Only paths already supplying current bootstrap evidence are eligible.
+   Untracked files and files whose bytes differ from the regular file at
+   `HEAD` keep their static observations. No Git bonus applies to those files.
+   Paths are literal. Renames are not followed.
+3. A focused change touches at most eight eligible files in one declared
+   repository. Larger changes count in `changes` only. The review counts
+   changes to the group's primary file and reports a link to any candidate
+   test file changed alongside it in at least two focused commits. The two
+   files must belong to the same declared repository.
+4. The extra 10 points require the current test file to mention the indexed
+   implementation symbol. The matcher skips comments, strings and import
+   lines. A link with `reference: null` is a lead for investigation only.
+   Each bonus applies once. Declarations and wiring alone receive no bonus.
+
+For example, a test named `QuotaBoundaryTest` could change alongside
+`QuotaService` in three commits. An agent can use the reported line to
+inspect the service reference, then read the assertions before proposing
+a rule. File history alone cannot identify which assertion changed or why.
+
+The full report includes per-root heads and window status under
+`git_history.repositories`. Each matching group includes up to three
+sample commit IDs per count. Agent output limits test links to three per
+group and reports omissions. Git evidence is `inferred`. It changes review
+order and leaves the draft list and group membership intact. Missing Git,
+an unavailable root or a timeout leaves that root's static ranking in place.
+Shallow clones can supply partial results. Check `summary.git_history` for
+these limitations. No fetch, patch text, commit subject or author data is
+needed for this review.
 
 ## Review a suggestion
 

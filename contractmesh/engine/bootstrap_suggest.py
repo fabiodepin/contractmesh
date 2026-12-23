@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .bootstrap_history import add_history, validate_history_limit
 from .bootstrap_review import KIND_ORDER, review_groups
 from .bootstrap_rules import Candidate, extract
 from .change_specs import can_enter
@@ -85,8 +86,10 @@ def suggest_bootstrap(
     *,
     repo_filter: str | None = None,
     local: dict | None = None,
+    history_limit: int = 0,
 ) -> dict[str, Any]:
     """Use the current policy and indexed file hashes, never stored absolute paths."""
+    validate_history_limit(history_limit)
     workspace = workspace.resolve()
     files = defaultdict(list)
     for doc in manifest.get("documents", []):
@@ -94,7 +97,7 @@ def suggest_bootstrap(
             continue
         if repo_filter is None or doc["repo"] == repo_filter:
             files[doc["repo"], doc["path"]].append(doc)
-    if files or (workspace / "contractmesh.yml").is_file():
+    if files or history_limit or (workspace / "contractmesh.yml").is_file():
         policy = load_index_policy(workspace)
         if files and local is None:
             from .workspace_search import load_index
@@ -105,6 +108,7 @@ def suggest_bootstrap(
     skipped = Counter()
     scanned = Counter()
     drafts = {}
+    test_sources = {}
     for (repo, path), docs in sorted(files.items()):
         if not path.endswith(_EXTENSIONS):
             skipped["unsupported"] += 1
@@ -136,7 +140,10 @@ def suggest_bootstrap(
         symbol = min(docs, key=lambda d: (d.get("line_start", 1), d["symbol"]))["symbol"] if docs else None
         is_test = any(d["kind"] == "test_anchor" for d in docs)
         services = controllers.get((repo, path, symbol), set())
-        for candidate in extract(path, content.decode("utf-8", errors="replace"), symbol, is_test, services):
+        text = content.decode("utf-8", errors="replace")
+        for candidate in extract(path, text, symbol, is_test, services):
+            if history_limit and is_test:
+                test_sources[path] = text
             _add_candidate(drafts, candidate, repo, path, symbol, docs)
 
     contracts = sorted(drafts.values(), key=lambda d: (
@@ -145,7 +152,10 @@ def suggest_bootstrap(
         d["evidence"][0]["line"], d["id"],
     ))
     groups = review_groups(contracts)
-    return {
+    history = None
+    if history_limit:
+        history = add_history(workspace, policy, contracts, groups, history_limit, test_sources)
+    payload = {
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "repo_filter": repo_filter,
         "contracts": contracts, "adrs": [], "gaps": [],
@@ -159,6 +169,16 @@ def suggest_bootstrap(
         },
         "note": "Draft observations only. Review evidence before documenting a decision. Tests were not executed.",
     }
+    if history:
+        roots = history["repositories"]
+        payload["git_history"] = history
+        payload["summary"]["git_history"] = {
+            **{k: v for k, v in history.items() if k != "repositories"},
+            "roots": len(roots), "unavailable": sum(r["status"] != "ok" for r in roots),
+            "shallow": sum(bool(r.get("shallow")) for r in roots),
+            "skipped_snapshot": sum(r.get("skipped_snapshot", 0) for r in roots),
+        }
+    return payload
 
 
 def write_bootstrap_suggestions(workspace: Path, payload: dict[str, Any]) -> Path:

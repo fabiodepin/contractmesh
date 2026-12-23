@@ -17,6 +17,7 @@ from pathlib import Path
 
 from contractmesh.cli.mcp_config import CLIENTS, cli_executable, render_config
 from contractmesh.cli.pr import register_pr
+from contractmesh.engine.bootstrap_history import DEFAULT_HISTORY, validate_history_limit
 from contractmesh.engine.bootstrap_review import review_brief, validate_review_options
 from contractmesh.engine.bootstrap_suggest import suggest_bootstrap, write_bootstrap_suggestions
 from contractmesh.engine.export_workspace_graph import export_graph
@@ -1059,6 +1060,7 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
     limit = args.top if args.top is not None else (5 if args.agent else 10)
     try:
         validate_review_options(limit, args.focus)
+        validate_history_limit(args.git_history)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
@@ -1071,7 +1073,8 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
         if args.index or not workspace_layout(workspace).manifest_path.is_file():
             sync_index(workspace, force=True, quiet=True)
         manifest, local = load_index(workspace)
-        payload = suggest_bootstrap(workspace, manifest, repo_filter=args.repo, local=local)
+        payload = suggest_bootstrap(workspace, manifest, repo_filter=args.repo, local=local,
+                                    history_limit=args.git_history)
         brief = review_brief(payload, limit=limit, focus=args.focus)
         if args.agent:
             print(json.dumps(brief, ensure_ascii=False))
@@ -1095,6 +1098,14 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
           f"{brief['matching_groups']} matching groups in priority order.")
     if summary["by_kind"]:
         print("Drafts by kind  " + ", ".join(f"{k}={v}" for k, v in summary["by_kind"].items()))
+    if history := summary.get("git_history"):
+        print(f"Inferred Git history  {history['matched_groups']} groups touched, "
+              f"{history['boosted_groups']} boosted, {history['test_links']} test links, "
+              f"{history['test_links_with_reference']} with symbol references "
+              f"(up to {history['limit']} commits per root)")
+        if history["unavailable"] or history["shallow"] or history["skipped_snapshot"]:
+            print(f"  Unavailable roots={history['unavailable']}, shallow roots={history['shallow']}, "
+                  f"files missing or different at HEAD={history['skipped_snapshot']}")
     for number, group in enumerate(brief["groups"], 1):
         priority = group["relevance"]
         example = group["examples"][0]
@@ -1103,6 +1114,14 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
               f" ({sum(group['by_kind'].values())} drafts)  {reasons}")
         print(f"     {example['title']}")
         print(f"     {example['path']}:{example['evidence'][0]['line']}")
+        if git := group.get("git_history"):
+            print(f"     Git  {git['changes']} changes, {git['focused_changes']} in small commits, "
+                  f"latest {git['commits'][0][:12]}")
+            if git["co_changed_tests"]:
+                test = git["co_changed_tests"][0]
+                ref = test["reference"]
+                detail = f":{ref['line']} mentions {ref['symbol']}" if ref else " (co-change only)"
+                print(f"     Changed together {test['count']} times  {test['path']}{detail} ({test['commits'][0][:12]})")
     if summary["files_skipped"]:
         print("Skipped files  " + ", ".join(f"{k}={v}" for k, v in summary["files_skipped"].items()))
     if summary["files_skipped"].get("stale"):
@@ -1313,6 +1332,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_bootstrap.add_argument("--agent", action="store_true", help="print compact JSON for your agent without saving")
     p_bootstrap.add_argument("--top", type=int, help="shortlist 1-20 groups (default 10, or 5 for --agent)")
     p_bootstrap.add_argument("--focus", help="restrict the shortlist to a path or symbol fragment")
+    p_bootstrap.add_argument("--git-history", nargs="?", type=int, default=0, const=DEFAULT_HISTORY,
+                             metavar="N", help="use local file history (default 200 commits per Git root, max 500)")
     p_bootstrap.add_argument("--repo", help="only analyze files in this declared repository")
     p_bootstrap.add_argument("--dry-run", action="store_true", help="print JSON without writing suggestions.json")
     p_bootstrap.add_argument("--index", action="store_true", help="rebuild the index first")

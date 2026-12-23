@@ -88,6 +88,10 @@ def _priority(items: list[dict], kinds: set[str], links: list[dict]) -> dict:
             signals["multiple_checks_in_test"] = 5
     if not signals:
         signals = {"declaration_only": 5} if "declaration" in kinds else {"wiring_only": 2}
+    return relevance(signals)
+
+
+def relevance(signals: dict[str, int]) -> dict:
     score = sum(signals.values())
     level = "high" if score >= 40 else "medium" if score >= 20 else "low"
     return {"level": level, "score": score, "signals": signals}
@@ -124,7 +128,12 @@ def review_groups(contracts: list[dict]) -> list[dict]:
             "evidence_count": len(facts),
             "candidate_ids": [c["id"] for c in ordered],
         })
-    return sorted(groups, key=lambda g: (-g["relevance"]["score"], g["repo"], g["path"]))
+    rank_groups(groups)
+    return groups
+
+
+def rank_groups(groups: list[dict]) -> None:
+    groups.sort(key=lambda g: (-g["relevance"]["score"], g["repo"], g["path"]))
 
 
 def _examples(items: list[dict]) -> list[dict]:
@@ -187,8 +196,16 @@ def review_brief(payload: dict, *, limit: int = 5, focus: str | None = None) -> 
             "omitted_bounds": max(0, len(links) - 3),
             "examples": examples, "omitted_candidates": len(group["candidate_ids"]) - len(examples),
         })
+        if history := group.get("git_history"):
+            tests = history["co_changed_tests"]
+            results[-1]["git_history"] = {
+                **history, "co_changed_tests": tests[:3], "omitted_tests": max(0, len(tests) - 3),
+            }
+    guidance = GUIDANCE.copy()
+    if "git_history" in payload:
+        guidance.append("Git links are inferred from file changes. Inspect the cited tests before claiming coverage.")
     return {
         "trust_level": "draft", "repo_filter": payload["repo_filter"], "focus": focus,
         "summary": payload["summary"], "matching_groups": matched,
-        "omitted_groups": matched - len(results), "groups": results, "guidance": GUIDANCE,
+        "omitted_groups": matched - len(results), "groups": results, "guidance": guidance,
     }

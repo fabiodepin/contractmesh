@@ -474,6 +474,12 @@ Give `--agent` output to your current agent or call `bootstrap_review(limit=5)`
 over MCP. The agent can investigate the top groups and explain which rules
 deserve a contract. A human decides what to adopt.
 
+To include [local Git history](docs/bootstrap-with-ai.md#local-git-history),
+add `--git-history` or call `bootstrap_review(history_limit=200)`. If a
+service and a test repeatedly changed together, the review shows commit
+IDs and checks whether the test mentions the service symbol. Inspect the
+test before assuming it covers a particular rule. History is off by default.
+
 Preview JSON first, then save [drafts for review](docs/bootstrap-with-ai.md)
 to `.contractmesh/generated/bootstrap-suggestions/suggestions.json`.
 For example, if `BatchService` declares `MAX_SIZE = 40` and throws
@@ -633,7 +639,7 @@ Use these tools from Codex, Cursor, Claude Code, Gemini CLI, or another
 | `index_status` | Inspect index health and global `symbol_review` counts |
 | `symbol_diagnostics` | Inspect pending or explained references by reason, origin, or source |
 | `orient_workspace` | Explore services, routes, and top contracts |
-| `bootstrap_review` | Review ranked drafts without writing files. Optional `repo`, `focus` and `limit` |
+| `bootstrap_review` | Review ranked drafts without writing files. Optional `repo`, `focus`, `limit` and `history_limit` |
 | `preflight_change` | Review contracts, gaps, tests, and risk before editing (`symbol` / `paths` / `contract_ids`) |
 | `validate_change_spec` | Review a feature's references, preflight risk and potential conflicts with documented limits (`path`) |
 | `suggest_spec_promotions` | Review durable outcomes after a merge (`path`, optional `merge` and `base`) |
