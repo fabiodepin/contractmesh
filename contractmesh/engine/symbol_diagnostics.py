@@ -10,6 +10,7 @@ from .go_usage import GoUsages
 from .php_go_symbols import mask_php, php_imports, php_packages
 from .symbol_evidence import SourceHints
 from .symbol_resolution import LocalImports
+from .vue_evidence import VueImports
 
 _JAVA_IMPORT = re.compile(r"^\s*import\s+([\w.]+)\.(\w+)\s*;", re.MULTILINE)
 _JAVA_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.MULTILINE)
@@ -38,6 +39,7 @@ class ImportEvidence:
         self.os_calls: dict[str, list[Evidence]] = defaultdict(list)
         self.examples: dict[str, dict[tuple[str, str], Evidence]] = defaultdict(dict)
         self.embedded: dict[str, dict[tuple[str, str], Evidence]] = defaultdict(dict)
+        self.vue = VueImports(wanted)
 
     def literal(self, path: str, token: re.Match) -> None:
         self.hints.literal(path, token)
@@ -157,6 +159,7 @@ def classify(
                             inference = evidence
                 else:
                     inference = (imports.lookup(name, context) or imports.hints.lookup(name, context)
+                                 or imports.vue.lookup(name, context, doc["repo"])
                                  or {"category": "unclassified"})
                 rule = by_key.get((doc["path"], name))
                 if rule is None:

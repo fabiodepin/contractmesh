@@ -220,6 +220,9 @@ MCP `index_status` includes `symbol_categories` and `document_test_links`.
 
 Classification is advisory. Import evidence comes from Java imports, named
 TypeScript package imports, PHP namespace imports and Go standard library os calls in eligible files.
+For names still unexplained, [Vue package evidence](vue-anchor-coverage.md#external-component-evidence)
+requires both a static import in `<script setup>` and a matching component tag in
+the same file. This can explain a reference without creating an implementation link.
 An import elsewhere in a workspace is a clue. Multiple packages can expose
 the same name. Documentation wording can suggest a configuration directive,
 protocol header, UI label or intentional absence. Conflicting classifications
@@ -301,7 +304,7 @@ The indexer ranks eligible locations separately for each document and name.
 | Scope | Evidence |
 | --- | --- |
 | `explicit_anchor` | A unique explicit anchor in the document or a validated binding points to the file. Automatically inferred links do not vote. |
-| `module` | Nearby inline code names a repository, directory or file. |
+| `module` | Nearby inline code names a repository, directory or file. Vue evidence can also use a unique source path in the document or an explicitly named repository on the mention line. |
 | `operation` | A term from nearby inline code matches the source filename, such as `queue_ready` and `QueueWorker.java`. Go `os` calls use the adjacent command or path and a whole filename stem. |
 | `repository` | The file belongs to the document's repository or that of a direct anchor in a multi-repository scan. |
 | `global` | The workspace supplies an example without a more specific match. |

@@ -22,6 +22,8 @@ class Evidence:
     kind: str
     package: str = ""
     detail: str = ""
+    template_line: int = 0
+    module: str = ""
 
 
 def _words(text: str) -> set[str]:
@@ -122,6 +124,8 @@ class EvidenceContext:
             explicit = example.path in self.direct
             modules = ({part.lower() for part in path.parts} | {repo.lower()}) & cues.parts
             modules -= _LAYOUT | {""}
+            if example.module:
+                modules.add(example.module)
             module = bool(modules)
             # Only code-formatted tokens can introduce an operation match.
             # Nearby prose can refine that match or a named module.
@@ -142,6 +146,8 @@ class EvidenceContext:
                       "repo": repo, "scope": scope}
             if example.package:
                 record["package"] = example.package
+            if example.kind == "vue_import":
+                record.update(template_line=example.template_line, import_kind=example.detail)
             if operations or modules:
                 record["matched_terms"] = sorted(operations | modules)
             ranked.append((rank, example, record))
@@ -177,6 +183,8 @@ def _report(ranked: list[tuple[tuple, Evidence, dict]]) -> dict:
             description = f"{item.package} embedded PHP reference in {location}"
         elif item.kind == "os_call":
             description = f"os call in {location}"
+        elif item.kind == "vue_import":
+            description = f"{item.package} import in {location} (template line {item.template_line})"
         elif item.package:
             description = f"{item.package} import in {location}"
         else:

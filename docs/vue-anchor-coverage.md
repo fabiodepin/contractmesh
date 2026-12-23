@@ -40,6 +40,41 @@ EmailAuditView.vue
 
 Sibling monorepo paths with the same component name must not win resolution.
 
+## External component evidence
+
+For an unexplained name, ContractMesh checks eligible Vue files in the
+document's repository, including files directly under `src/`. A file can
+provide evidence even when it falls outside the curated anchor globs above.
+The import and its use must occur in the same file.
+
+```vue
+<template>
+  <ActionButton><SaveIcon /></ActionButton>
+</template>
+<script lang="ts" setup>
+import ActionButton from 'ui-kit/button'
+import { Save as SaveIcon } from '@demo/icons'
+</script>
+```
+
+Here `SaveIcon` is the local binding. Both components are eligible for an
+inferred `external` explanation. The JSON from `contractmesh doctor --symbols`
+and MCP `symbol_diagnostics` includes `kind: vue_import`, `import_kind`
+(`default` or `named`), `package`, `path`, `line` and `template_line` in the
+selected evidence. Both line numbers are one-based. Explicit unresolved
+references still need review. These observations add no anchors or graph edges.
+
+If there is no local match, the document must identify a unique source
+directory or file in backticks, such as `apps/web/src/orders/`, or name the
+repository in bold or inline code on the same line as the component.
+Conflicting scopes or providers leave the name unexplained. Subpaths of
+one package count as the same provider. Equally ranked locations stay tied.
+
+This scan recognizes static JS and TS imports and exact PascalCase tags.
+It skips type-only imports, known local aliases, relative paths, tests,
+stories, symlinks and policy exclusions. It does not evaluate dynamic
+imports, auto-registration, custom bundler aliases or template expressions.
+
 ## Why this ranks above change-bindings
 
 ```text

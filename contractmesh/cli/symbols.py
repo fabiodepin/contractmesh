@@ -65,7 +65,8 @@ def _print_issue(item: dict) -> None:
         print(f"    {source}{provider}{scope}: {item['evidence']}")
         if selection and selection["status"] == "tied":
             for entry in selection["top"][:3]:
-                print(f"      tied: {entry['path']}:{entry['line']}")
+                usage = f" (template line {entry['template_line']})" if "template_line" in entry else ""
+                print(f"      tied: {entry['path']}:{entry['line']}{usage}")
             if selection["top_count"] > 3:
                 print(f"      ... {selection['top_count'] - 3} more tied locations")
     else:

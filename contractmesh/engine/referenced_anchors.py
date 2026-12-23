@@ -52,16 +52,25 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
         dirs[:] = sorted(d for d in dirs if d not in _SKIP and not (root / d).is_symlink())
         policy.prune_walk_dirs(root, dirs)
         for name in sorted(files):
-            if not name.endswith((".java", ".tsx", ".ts", ".go", ".php")) or name.endswith(
-                (".test.ts", ".spec.ts", ".d.ts", ".test.tsx", ".spec.tsx", ".stories.tsx", "_test.go", "Test.java", "Tests.java", "Test.php", "TestCase.php")
+            if not name.endswith((".java", ".tsx", ".ts", ".go", ".php", ".vue")) or name.endswith(
+                (".test.vue", ".spec.vue", ".story.vue", ".stories.vue",
+                 ".test.ts", ".spec.ts", ".d.ts", ".test.tsx", ".spec.tsx", ".stories.tsx",
+                 "_test.go", "Test.java", "Tests.java", "Test.php", "TestCase.php")
             ):
                 continue
             path = root / name
-            rel = path.relative_to(workspace).as_posix()
+            relative = path.relative_to(workspace)
+            if name.endswith(".vue") and "stories" in relative.parts:
+                continue
+            rel = relative.as_posix()
             repo, _ = policy.resolve_repo(rel)
             if not repo or not policy.allows(rel) or path.is_symlink() or not path.is_file():
                 continue
             raw = path.read_text(encoding="utf-8", errors="replace")
+            if name.endswith(".vue"):
+                imports.vue.observe(rel, raw, repo, _TS_NON_CODE)
+                continue
+
             # Keep offsets stable for import evidence in the original source.
             def mask(token: re.Match) -> str:
                 imports.literal(rel, token)
