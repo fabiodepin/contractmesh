@@ -82,7 +82,7 @@ See [Local development](dev-local.md) for the full contributor workflow.
 
 The indexer first collects the usual code and test anchors. If a document
 mentions a missing symbol, a second pass looks for declarations in eligible Java,
-TSX, PHP and Go files. This includes Java annotation types, React components
+TypeScript, TSX, Vue, PHP and Go files. This includes Java annotation types, React components
 and local route guards. The pass respects the workspace
 index policy, skips tests and symlinks, and uses remaining capacity per
 repository. It checks explicit references before inferred names. Existing
@@ -107,6 +107,35 @@ The second pass prefers a declaration in the document's repository and
 otherwise looks across repositories. Multiple candidates in the selected
 scope require evidence specific to the document. The extractor uses declaration patterns, so a name
 match is evidence to review. It does not establish runtime behavior.
+
+### Document-specific declarations
+
+When the usual collectors miss a name, the following additional matches
+apply only to the referencing document. They reuse existing anchors where
+possible and never publish a new global alias.
+
+- In Java, `Request.Body` requires a direct nested type of `Request`. A
+  local class inside a method does not qualify.
+- In Go, `Job.Key` requires a field directly on `Job`. A standalone exported
+  package constant or a generic struct can also match by exact name. Two
+  packages defining `Result[T any]` leave `Result` ambiguous.
+- In TypeScript, top-level classes and exported types are eligible. A
+  non-exported type or interface also needs a use in the same source file.
+  When the document mentions `OrdersService.submit`, the class must declare
+  `submit`. A method on another class cannot supply that evidence.
+- A module reference such as “`openSearch` from `SearchUtils.ts`” links
+  to the named function export. A reference to `SearchStore` alongside
+  `runSearch` can link to `useSearchStore` if its `defineStore` actions
+  declare that method. Both names must appear in inline code on the same
+  line. The file stem alone cannot select an export.
+- A [local Vue component](vue-anchor-coverage.md#local-component-references)
+  needs both an import and a matching template tag.
+
+These matches stay in the document's repository by default. A Vue component
+or TypeScript class method can cross repositories when every relevant line
+identifies the same repository in bold or inline code, for example
+“**web:** `OrdersService.submit`”. Conflicting scopes, an unverified
+method, or a tie leave the reference open.
 
 Run `contractmesh sync --force` after upgrading, then `contractmesh status`.
 The MCP tool `index_status` exposes `unresolved_symbols` with three lists:
@@ -219,7 +248,10 @@ A [symbol binding](manifest-reference.md#symbol_bindings) can select
 a specific declaration. The choice stays local to the document.
 `contractmesh doctor --symbols --json` lists these decisions in `resolutions`.
 Each row keeps the original `origin` (explicit or inferred) and records a
-`source` of `import` or `configured`. Neither implies human review.
+`source` of `import`, `configured`, `declaration` or `module`. The last two
+include the declaration location in `evidence`. The `qualified` field names
+the actual anchor, which may differ from the documented symbol. None of
+these choices implies human review.
 The manifest stores these records under `symbol_resolutions` on each source
 document. MCP `index_status` reports the number of resolved references in
 `symbol_resolution_count` and any `unused_symbol_bindings`.

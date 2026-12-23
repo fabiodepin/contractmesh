@@ -12,7 +12,9 @@ from .build_code_anchors import (
     resolve_cap_per_repo, resolve_repo_cap, write_anchor,
 )
 from .build_contract_crosslinks import build_anchor_registry
+from .build_structural_graph import resolve_vue_import
 from .index_policy import IndexPolicy
+from .scoped_declarations import ScopedDeclarations
 from .symbol_diagnostics import ImportEvidence
 from .symbol_resolution import Candidate, explicit_sources
 from .symbol_context import context_issue, context_only
@@ -45,8 +47,9 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
     """Scan eligible files once. Never fall back to filenames or test declarations."""
     found = defaultdict(list)
     imports = ImportEvidence(wanted)
+    scoped = ScopedDeclarations(wanted)
     if not wanted:
-        return found, imports
+        return found, imports, scoped
     for directory, dirs, files in os.walk(workspace):
         root = Path(directory)
         dirs[:] = sorted(d for d in dirs if d not in _SKIP and not (root / d).is_symlink())
@@ -81,9 +84,9 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
             elif name.endswith(".go"):
                 text = _GO_NON_CODE.sub(mask, raw)
             else:
-                tokens = _TS_NON_CODE if name.endswith((".tsx", ".ts")) else _NON_CODE
-                text = tokens.sub(mask, raw)
+                text = _TS_NON_CODE.sub(mask, raw)
             imports.observe(rel, raw, text, repo)
+            scoped.observe(repo, rel, text)
             if name.endswith(".ts"):
                 continue
             if name.endswith(".go"):
@@ -109,7 +112,11 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
                         line = text.count("\n", 0, match.start()) + 1
                         atype = "ts_type" if kind in ("interface", "type") else "tsx_component"
                         found[sym].append(Candidate(repo, rel, line, atype, sym))
-    return found, imports
+    for name, repo, use in imports.vue.local:
+        target = resolve_vue_import(workspace, policy.repo_paths[repo], use.path, use.package)
+        if target and imports.vue.components.get(target) == repo:
+            scoped.component(repo, target, name, f"{use.path}:{use.line}, template line {use.template_line}")
+    return found, imports, scoped
 
 
 def _curated_candidates(deferred: DeferredAnchors, requests: dict,
@@ -137,7 +144,8 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
                        references: dict[str, dict[str, str]], entries: list,
                        counts: dict[str, int], flags: dict, chunks: Path,
                        roles: dict, weight: int, bindings: list[dict],
-                       *, deferred: DeferredAnchors | None = None,
+                       *, reference_lines: dict[tuple[str, str], list[str]],
+                       deferred: DeferredAnchors | None = None,
                        ) -> tuple[dict[tuple[str, str], dict], ImportEvidence, list[int]]:
     """Resolve before allocating space. Each distinct anchor consumes at most one slot."""
     registry, by_id = build_anchor_registry([entry[0] for entry in entries])
@@ -153,10 +161,11 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
                 continue
             requests[doc["id"], symbol] = (doc, origin, binding)
 
-    candidates, imports = _candidates(workspace, policy, {sym for _, sym in requests})
+    candidates, imports, scoped = _candidates(workspace, policy, {sym for _, sym in requests})
+    repo_names = set(policy.repo_paths)
+    indexed_tests = {a["symbol"] for a in by_id.values() if a["kind"] == "test_anchor"}
     curated = {}
     if deferred:
-        indexed_tests = {a["symbol"] for a in by_id.values() if a["kind"] == "test_anchor"}
         curated = _curated_candidates(deferred, requests, indexed_tests)
         for candidate in curated:
             candidates[candidate.qualified].append(candidate)
@@ -170,6 +179,15 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
     def materialize(candidate: Candidate, *, scoped: bool = False,
                     documented: bool = True) -> dict | None:
         repo, rel, line, atype, qualified = candidate
+        if atype == "java_type" and "." in qualified:
+            # Both spellings may be requested in this pass, in either order.
+            short = qualified.rsplit(".", 1)[1]
+            existing = added.get((rel, short))
+            if existing and existing.get("line_start") == line:
+                return existing
+            same_file = [c for c in candidates.get(short, ()) if c.path == rel]
+            if not existing and len(same_file) == 1 and same_file[0].line == line:
+                qualified, atype = short, same_file[0].kind
         key = (rel, qualified)
         if key in added:
             if not scoped:
@@ -183,7 +201,8 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
         if entry is None:
             text = (workspace / rel).read_text(encoding="utf-8", errors="replace")
             excerpt, end = excerpt_from_line(text, line)
-            language = {".java": "java", ".tsx": "typescript", ".php": "php", ".go": "go"}[Path(rel).suffix]
+            language = {".java": "java", ".tsx": "typescript", ".ts": "typescript",
+                        ".vue": "vue", ".php": "php", ".go": "go"}[Path(rel).suffix]
             entry = write_anchor(workspace, chunks, repo, rel, qualified, f"{qualified} ({repo})",
                                  excerpt, atype, language, line, end, roles, weight)
             entry[0]["discovery"] = "document_reference"
@@ -204,11 +223,14 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
         doc_id, sym = key
         doc, origin, binding = requests[key]
         matches = candidates.get(sym, [])
+        decision = None
         if binding:
             # Bindings target the supported declaration scan, never a test.
-            matches = [c for c in matches if c not in curated]
-        else:
+            matches = [c for c in matches if c not in curated] + scoped.names.get(sym, [])
+        elif matches:
             matches = [c for c in matches if c.repo == doc["repo"]] or matches
+        elif sym not in indexed_tests and (sym in scoped.names or sym in scoped.exports):
+            matches, decision = scoped.select(sym, doc["repo"], reference_lines.get(key, []), repo_names)
         paths = [f"{rel}:{line} ({name})" if kind in _GO_METHODS else rel
                  for _, rel, line, kind, name in matches]
         # Never materialize a supplemental declaration solely on the strength
@@ -221,7 +243,6 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
         if len(matches) > 1:
             extra_methods.update(c for c in matches if c.kind in _GO_METHODS)
 
-        decision = None
         if binding:
             index, rule = binding
             unused.discard(index)

@@ -248,7 +248,9 @@ def rank_code_anchor_ids(
     return sorted(unique, key=sort_key, reverse=True)
 
 
-def document_symbols(workspace: Path, docs: list[dict]) -> dict[str, dict[str, str]]:
+def document_symbols(workspace: Path, docs: list[dict], *,
+                     reference_lines: dict[tuple[str, str], list[str]] | None = None,
+                     ) -> dict[str, dict[str, str]]:
     """Ordered symbol -> origin per document. Explicit intent wins within a document."""
     result = {}
     for doc in docs:
@@ -260,8 +262,14 @@ def document_symbols(workspace: Path, docs: list[dict]) -> dict[str, dict[str, s
         symbols = dict.fromkeys(preferred_symbols_from_doc(doc), "explicit")
         contexts = {}
         text = path.read_text(encoding="utf-8", errors="replace")
+        lines = text.split("\n") if reference_lines is not None else []
         for symbol, mentions in _document_mentions(text).items():
             symbols.setdefault(symbol, "inferred")
+            if reference_lines is not None:
+                # Keep the evidence in memory only. Labels and negations cannot select a target.
+                reference_lines[doc["id"], symbol] = [
+                    lines[m["line"] - 1] for m in mentions if m["category"] == "reference"
+                ]
             if any(m["category"] != "reference" for m in mentions):
                 contexts[symbol] = sorted(mentions, key=lambda m: (m["line"], m["column"]))
         doc.pop("symbol_mentions", None)

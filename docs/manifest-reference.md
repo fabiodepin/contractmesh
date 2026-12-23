@@ -299,7 +299,9 @@ symbol_bindings:
 Use one entry per document and symbol. Supply `document`, `symbol`, `target`
 and a single line of `evidence`. Paths are workspace-relative and names are
 case-sensitive. For a bare Go method, include the receiver or interface in
-`qualified`. For a Java type, PHP type or TSX declaration, omit `qualified`.
+`qualified`. For an exact declaration, including a nested Java type or
+Go field such as `Job.Key`, put the full name in `symbol` and omit
+`qualified`. A TypeScript module name alone cannot bind an export.
 A document and symbol pair can appear only once across `symbol_bindings`
 and `symbol_rules`.
 

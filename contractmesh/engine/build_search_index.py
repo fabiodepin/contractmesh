@@ -831,7 +831,8 @@ def main() -> int:
         local_docs.append(l)
         total_chunks += n
 
-    references = document_symbols(workspace, manifest_docs)
+    reference_lines = {}
+    references = document_symbols(workspace, manifest_docs, reference_lines=reference_lines)
     deferred: DeferredAnchors = {}
     if index_flags.get("documented_anchor_reserve_per_repo"):
         deferred = {(doc["repo"], sym): [] for doc in manifest_docs
@@ -850,7 +851,7 @@ def main() -> int:
     pending, imports, unused_bindings = supplement_anchors(
         workspace, policy, manifest_docs, references, anchor_entries, anchor_by_repo,
         index_flags, chunks_root, roles, WEIGHT_BY_KIND["code_anchor"], bindings,
-        deferred=deferred,
+        deferred=deferred, reference_lines=reference_lines,
     )
     reserve_used = Counter(m["repo"] for m, _, _ in anchor_entries if m.get("uses_reserve"))
     for m, l, n in anchor_entries:

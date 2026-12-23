@@ -40,6 +40,28 @@ EmailAuditView.vue
 
 Sibling monorepo paths with the same component name must not win resolution.
 
+## Local component references
+
+For a documented name missing from the curated anchors, a local import
+can identify the component even if it lives directly under `src/`. For
+example, this shell supplies evidence for `SideMenu`.
+
+```vue
+<template><SideMenu /></template>
+<script setup>
+import { defineAsyncComponent } from 'vue'
+const SideMenu = defineAsyncComponent(() => import('./SideMenu.vue'))
+</script>
+```
+
+A static default import also works. The import binding, filename stem
+and PascalCase tag must agree exactly. The target must be an eligible
+`.vue` file with a template in the importing repository. Relative paths
+and the aliases above are supported. The link points to `SideMenu.vue`.
+The evidence identifies the importing file and the import and tag lines.
+The decision applies only to that document and is independent of the
+structural graph setting.
+
 ## External component evidence
 
 For an unexplained name, ContractMesh checks eligible Vue files in the
@@ -70,7 +92,7 @@ repository in bold or inline code on the same line as the component.
 Conflicting scopes or providers leave the name unexplained. Subpaths of
 one package count as the same provider. Equally ranked locations stay tied.
 
-This scan recognizes static JS and TS imports and exact PascalCase tags.
+The external package scan recognizes static JS and TS imports and exact PascalCase tags.
 It skips type-only imports, known local aliases, relative paths, tests,
 stories, symlinks and policy exclusions. It does not evaluate dynamic
 imports, auto-registration, custom bundler aliases or template expressions.

@@ -1,10 +1,11 @@
-"""Advisory evidence from static Vue component imports and matching template tags."""
+"""Collect package evidence and local component imports used by a Vue template."""
 from __future__ import annotations
 
 import re
 from collections import defaultdict
 from dataclasses import replace
 from html.parser import HTMLParser
+from pathlib import PurePosixPath
 from typing import Iterator
 
 from .build_structural_graph import VUE_IMPORT_ALIASES
@@ -19,6 +20,11 @@ _IMPORT = re.compile(
 _ALIAS = tuple(prefix for prefix, _ in VUE_IMPORT_ALIASES)
 _INLINE_PATH = re.compile(r"`([\w.-]+/(?:[\w.-]+/)+[\w.-]*)`")
 _MODULE = re.compile(r"(\*\*|`)([\w.-]+)\1")
+_LOCAL = re.compile(
+    r"^[ \t]*(?:import\s+(?P<direct>\w+)\s+from\s*|"
+    r"const\s+(?P<async_name>\w+)\s*=\s*defineAsyncComponent\(\s*\(\s*\)\s*=>\s*import\(\s*)"
+    r"""(?P<quote>['"])(?P<file>[\w@~./-]+\.vue)(?P=quote)(?(async_name)\s*\)\s*\))""", re.M
+)
 
 
 class _Component(HTMLParser):
@@ -27,12 +33,14 @@ class _Component(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=False)
         self.depth = 0
+        self.template = False
         self.setup = False
         self.scripts: list[tuple[int, str]] = []
         self.tags: dict[str, int] = {}
 
     def handle_starttag(self, tag, attrs):
         if tag == "template":
+            self.template = True
             self.depth += 1
         elif self.depth:
             # HTMLParser folds tag names to lowercase. Binding names are case sensitive.
@@ -54,8 +62,7 @@ class _Component(HTMLParser):
             self.scripts.append((self.getpos()[0], data))
 
 
-def _bindings(script: str, tokens: re.Pattern) -> Iterator[tuple[str, str, int, str]]:
-    masked = tokens.sub(lambda t: re.sub(r"[^\n]", " ", t[0]), script)
+def _bindings(script: str, masked: str) -> Iterator[tuple[str, str, int, str]]:
     for m in _IMPORT.finditer(script):
         if not masked.startswith("import", m.start("keyword")) or not masked.startswith("from", m.start("source")):
             continue
@@ -71,25 +78,37 @@ def _bindings(script: str, tokens: re.Pattern) -> Iterator[tuple[str, str, int, 
             for item in re.finditer(r"[^,]+", names):
                 binding = re.fullmatch(r"\s*(?:\w+\s+as\s+)?(\w+)\s*", item[0])
                 if binding:
+                    if binding[1] == "defineAsyncComponent" and item[0].strip() != binding[1]:
+                        continue
                     offset = m.start("named") + item.start() + binding.start(1)
                     yield binding[1], package, offset, "named"
 
 
-def vue_imports(path: str, text: str, wanted: set[str],
+def vue_imports(path: str, component: _Component, wanted: set[str],
                 tokens: re.Pattern) -> Iterator[tuple[str, Evidence]]:
     """Require the imported local name and a live PascalCase tag in this file."""
-    if "<template" not in text or "import" not in text:
-        return
-    component = _Component()
-    # A tag-shaped string in an interpolation is not a component.
-    component.feed(re.sub(r"{{.*?}}", lambda t: re.sub(r"[^\n]", " ", t[0]), text, flags=re.S))
-    component.close()
     for first_line, script in component.scripts:
-        for name, package, offset, kind in _bindings(script, tokens):
+        masked = tokens.sub(lambda t: re.sub(r"[^\n]", " ", t[0]), script)
+        async_factory = False
+        for name, package, offset, kind in _bindings(script, masked):
+            if name == "defineAsyncComponent" and package == "vue" and kind == "named":
+                async_factory = True
             if name in wanted and name in component.tags:
                 line = first_line + script.count("\n", 0, offset)
                 yield name, Evidence(path, line, "vue_import", package, detail=kind,
                                      template_line=component.tags[name])
+        for match in _LOCAL.finditer(script):
+            key = "direct" if match["direct"] else "async_name"
+            name, offset = match[key], match.start(key)
+            if name not in wanted or name not in component.tags or not masked.startswith(name, offset):
+                continue
+            if match["async_name"] and (not async_factory or
+                                        masked.count("{", 0, offset) != masked.count("}", 0, offset)):
+                continue
+            if PurePosixPath(match["file"]).stem != name:
+                continue
+            line = first_line + script.count("\n", 0, offset)
+            yield name, Evidence(path, line, "vue_local", match["file"], template_line=component.tags[name])
 
 
 def _under(path: str, scope: str) -> bool:
@@ -132,9 +151,23 @@ class VueImports:
         self.wanted = wanted
         self.repos: dict[str, str] = {}
         self.examples: dict[str, list[Evidence]] = defaultdict(list)
+        self.local: list[tuple[str, str, Evidence]] = []
+        self.components: dict[str, str] = {}
 
     def observe(self, path: str, text: str, repo: str, tokens: re.Pattern) -> None:
-        for name, entry in vue_imports(path, text, self.wanted, tokens):
+        target = PurePosixPath(path).stem in self.wanted
+        if "<template" not in text or (not target and "import" not in text):
+            return
+        component = _Component()
+        # A tag-shaped string in an interpolation is not a component.
+        component.feed(re.sub(r"{{.*?}}", lambda t: re.sub(r"[^\n]", " ", t[0]), text, flags=re.S))
+        component.close()
+        if target and component.template:
+            self.components[path] = repo
+        for name, entry in vue_imports(path, component, self.wanted, tokens):
+            if entry.kind == "vue_local":
+                self.local.append((name, repo, entry))
+                continue
             self.repos[path] = repo
             self.examples[name].append(entry)
 
