@@ -17,12 +17,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Install reviewed ContractMesh revision
-        env:
-          CONTRACTMESH_REF: ${{ vars.CONTRACTMESH_REF }}
-        run: |
-          python -I -c 'import os, re, sys; sys.exit(0 if re.fullmatch("[a-fA-F0-9]{40}", os.getenv("CONTRACTMESH_REF", "")) else "Set CONTRACTMESH_REF to a full commit SHA")'
-          python -I -m pip install --no-deps "contractmesh @ git+https://github.com/fabiodepin/contractmesh.git@${CONTRACTMESH_REF}"
+      - name: Install ContractMesh
+        run: python -I -m pip install --no-deps "contractmesh==0.4.0"
       - name: Review contracts
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}

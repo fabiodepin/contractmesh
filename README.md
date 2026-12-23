@@ -22,8 +22,8 @@ A test sends **51 messages** to **10 destinations**. That exceeds the
 500-delivery limit while staying below the 500-message limit. The agent
 flagged the second rule for a separate check.
 [See the results from four drafts](#bootstrap-results) across two anonymized
-projects. The animation summarizes the [source CLI](#develop-contractmesh)
-and MCP previews. The application tests were not run.
+projects. The animation summarizes the CLI and MCP previews.
+The application tests were not run.
 
 [Install](#install) · [Try the demo](#try-the-demo) · [Connect your agent](#mcp-setup) · [Use in your project](#use-in-your-project) · [Spec review](#spec-driven-development) · [PR checks](#check-contracts-on-a-pull-request) · [Symbol resolution](#symbol-resolution-results)
 
@@ -31,22 +31,22 @@ and MCP previews. The application tests were not run.
 
 ### Ask your coding agent
 
-Paste this into the agent already running in your IDE.
-For the full drafting workflow, use a [source installation](#develop-contractmesh).
+Paste this into the agent already running in your IDE. The PyPI package
+includes the full drafting workflow.
 
 ```text
-Set up ContractMesh in this project. Reuse an existing installation or
-local source checkout if available. Otherwise install "contractmesh[mcp]"
-with pipx. Run contractmesh self check. Use contractmesh init --here
-only if contractmesh.yml is missing. Preserve existing files.
+Set up ContractMesh 0.4.0 or later in this project. Reuse a compatible
+installation. If missing, run pipx install "contractmesh[mcp]". For an
+older pipx installation, run pipx upgrade contractmesh.
+Run contractmesh self check. Use contractmesh init --here only if
+contractmesh.yml is missing. Preserve existing files.
 Show me the proposed source and test roots before indexing. Exclude
-secrets and generated files. Once approved, sync the index and check
-contractmesh bootstrap --help for --agent and --draft. If available,
-run contractmesh bootstrap --agent --top 5 and pick one group. Read
-the implementation and assertions, then use --draft to preview up to
-three rules with citations. Show me the Markdown before saving it.
-If these options are missing, inspect code and tests directly and
-tell me which features are unavailable.
+secrets and generated files. Once approved, run contractmesh sync
+and contractmesh bootstrap --agent --top 5. Pick one group and read
+the implementation and test assertions. Use the selected group ID with
+contractmesh bootstrap --draft GROUP_ID to get the proposal template.
+Fill it with up to three rules and their citations. Show me the Markdown
+preview and any rules without a test citation before saving a draft.
 ```
 
 The CLI is enough to [draft a contract](#draft-a-contract-with-your-ide-agent).
@@ -61,10 +61,20 @@ pipx install "contractmesh[mcp]"
 contractmesh self check
 ```
 
-The PyPI 0.3.0 package supports the demo and manual MCP setup. For
-`bootstrap --agent`, `bootstrap --draft`, `bootstrap_review`, `bootstrap_draft`, `mcp config`,
-`spec validate`, `spec suggest-promotions` and `pr check`,
-[install from source](#develop-contractmesh).
+ContractMesh 0.4.0 includes [assisted drafting](#start-without-existing-contracts),
+[MCP configuration](#mcp-setup), [spec review](#spec-driven-development)
+and [pull request checks](#check-contracts-on-a-pull-request).
+
+### Upgrade from 0.3.0
+
+Run `pipx upgrade contractmesh` once. Keep your existing configuration.
+From each workspace root, run the following commands and then restart
+your MCP server so the client can discover the new tools.
+
+```bash
+contractmesh sync --force
+contractmesh check
+```
 
 ## Try the demo
 
@@ -82,8 +92,8 @@ contractmesh sync
 
 Choose your client. The generator prints settings with absolute paths
 and leaves your files untouched. Merge the entry with any existing servers.
-Using 0.3.0? Copy the manual example and replace both paths. On macOS or
-Linux, run `command -v contractmesh` and `pwd` inside the project to find them.
+For manual setup, replace both paths in the examples. On macOS or Linux,
+run `command -v contractmesh` and `pwd` inside the project to find them.
 
 <details>
 <summary>Cursor and Claude Desktop · JSON</summary>
@@ -213,7 +223,7 @@ Run the same command again. `test_greet_returns_message` still passes.
 ## Start without existing contracts
 
 After [indexing your project](#choose-what-the-agent-can-see), run
-`contractmesh bootstrap --agent --top 5` with the [source CLI](#develop-contractmesh).
+`contractmesh bootstrap --agent --top 5`.
 ContractMesh groups observations by repository and file, pairs code with
 matching tests, and [ranks the groups](docs/bootstrap-with-ai.md#review-order).
 A limit enforced in code and referenced by a test ranks higher than a
@@ -277,9 +287,9 @@ drafts. We did not run the application suites or measure test coverage.
 
 ### Draft a contract with your IDE agent
 
-Use the [source CLI](#develop-contractmesh) and [review the indexing policy](#choose-what-the-agent-can-see)
-in your own project. ContractMesh needs no model credentials. Paste this
-into the agent you already use.
+[Review the indexing policy](#choose-what-the-agent-can-see) in your own
+project, then paste this into the agent you already use. ContractMesh
+needs no model credentials.
 
 ```text
 Sync the index and review the top five groups with bootstrap_review(limit=5)
@@ -339,8 +349,8 @@ proposals and on a [Bitbucket or GitHub pull request](#check-contracts-on-a-pull
 
 ![ContractMesh flags 1,000 rows against a 500-row limit even when the PR changes the contract. Strict mode fails the check. Revising the three specs to 500 rows clears the conflict.](docs/assets/spec-to-pr.gif)
 
-The animation uses the [source CLI](#develop-contractmesh) and simulates
-the [Bitbucket and GitHub checks](#bitbucket-cloud-and-github) locally.
+The animation simulates the [Bitbucket and GitHub checks](#bitbucket-cloud-and-github)
+locally with the CLI.
 
 A team wants to double the catalog page size. Its Spec Kit proposal in
 `specs/001-catalog/spec.md` cites the service and a confirmed contract.
@@ -353,8 +363,7 @@ See `APP-CATALOG-001` and `CatalogService.page`.
 ```
 
 [Enable the providers and paths](docs/spec-driven.md#enable-proposal-indexing)
-you use in `contractmesh.yml`. With the [source installation](#develop-contractmesh),
-run the review from your project root.
+you use in `contractmesh.yml`, then run the review from your project root.
 
 ```bash
 contractmesh sync
@@ -395,8 +404,7 @@ without a spec, we raised `MAX_PAGE_ROWS` to 1,000 and updated the contract
 in the same PR. ContractMesh still found the original limit of 500 on the
 destination branch.
 
-Run the [source CLI](#develop-contractmesh) from the Git root with the
-destination branch available locally.
+Run the CLI from the Git root with the destination branch available locally.
 
 ```bash
 contractmesh pr check --base origin/main
@@ -421,9 +429,9 @@ index built with the destination's committed `contractmesh.yml`.
 | [Bitbucket Cloud Pipelines](docs/examples/bitbucket-pipelines.yml) | Add the step to `pull-requests` in `bitbucket-pipelines.yml` | Pipeline step log |
 | [GitHub Actions](docs/examples/github-contractmesh.yml) | Copy the workflow to `.github/workflows/contractmesh.yml` | Job summary and log |
 
-Both examples fetch the full history. Set the repository variable
-`CONTRACTMESH_REF` to the 40-character SHA of a reviewed ContractMesh
-commit that includes `pr check` and is accessible to the runner.
+Both examples fetch the full history and install `contractmesh==0.4.0`
+from PyPI. You can also [pin a reviewed Git commit](docs/pull-requests.md#pin-a-git-commit)
+to test a change before release.
 
 The job fails when a `block` obligation is violated. Potential conflicts
 request review by default. Add `--fail-on-conflict` to make them blocking too.
@@ -556,9 +564,8 @@ a possible contradiction for review.
 
 ## Use in your project
 
-The diagnostics and automation below require ContractMesh 0.3.0 or later.
-To upgrade an existing pipx installation, run `pipx upgrade contractmesh`,
-then `contractmesh sync --force` in each workspace and restart its MCP server.
+For an existing workspace, follow the [upgrade steps](#upgrade-from-030)
+and keep your indexing policy. For a new workspace, start below.
 
 ### Choose what the agent can see
 

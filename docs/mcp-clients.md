@@ -22,9 +22,9 @@ tests, follow the [demo](../README.md#try-the-demo).
 
 ## Generate settings
 
-The [source checkout](../README.md#develop-contractmesh) provides
-`contractmesh mcp config`. For the published 0.3.0 package, use the
-[manual configuration](#manual-configuration).
+The PyPI package includes `contractmesh mcp config` from version 0.4.0.
+For an older installation, [upgrade ContractMesh](../README.md#upgrade-from-030)
+or use the [manual configuration](#manual-configuration).
 
 Run the command for your client inside the initialized workspace. It prints
 a configuration to standard output and leaves existing files unchanged.

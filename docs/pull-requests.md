@@ -6,11 +6,10 @@ requires Git and the CLI. It needs no MCP server, LLM or PR write token.
 
 ## Try a committed change
 
-Install [ContractMesh from source](../README.md#develop-contractmesh)
-outside the project under review. The published 0.3.0 CLI predates this
-command. Run it from the root of a Git repository whose destination branch
-already contains `contractmesh.yml`. Fetch the destination branch and enough
-history to compute the merge base.
+[Install ContractMesh 0.4.0 or later](../README.md#install). The CLI alone
+can run the check. Run it from the root of a Git repository whose destination
+branch already contains `contractmesh.yml`. Fetch the destination branch and
+enough history to compute the merge base.
 
 ```bash
 contractmesh pr check --base origin/main
@@ -87,11 +86,12 @@ project data and avoid posting raw JSON to the CI log.
 ## Configure CI
 
 Both examples assume a single Git history, a full clone and a versioned
-policy. Set the repository variable `CONTRACTMESH_REF` to the 40-character
-SHA of a reviewed commit in `fabiodepin/contractmesh` containing `pr check`.
-It must be available to the runner. For a private installation, replace the
-installation step with a pinned internal wheel. Keep the checker installation
-independent of the PR checkout.
+policy. They pin the CLI to the same release from PyPI and require no
+ContractMesh repository variables.
+
+```bash
+python -I -m pip install --no-deps "contractmesh==0.4.0"
+```
 
 - **GitHub Actions.** Copy [the workflow](examples/github-contractmesh.yml)
   to `.github/workflows/contractmesh.yml`. The
@@ -110,6 +110,28 @@ Protect the workflow definition and review changes to CI and policy files.
 Use unprivileged runners without deployment secrets. The command only returns
 a process status. Configure required checks or merge restrictions in the host
 if the team wants to enforce it before the lead merges through the web UI.
+
+### Pin a Git commit
+
+To test an unreleased fix, replace the PyPI install line with the script
+below. Set `CONTRACTMESH_REF` to the full SHA of a reviewed commit in
+`fabiodepin/contractmesh`. In GitHub Actions, map the repository variable
+to the install step with `env`. In Bitbucket, use a repository variable.
+Keep this value independent of the PR checkout.
+
+```bash
+set -eu
+python -I - <<'PY'
+import os
+import re
+
+if not re.fullmatch(r"[a-fA-F0-9]{40}", os.getenv("CONTRACTMESH_REF", "")):
+    raise SystemExit("Set CONTRACTMESH_REF to a full commit SHA")
+PY
+python -I -m pip install --no-deps "contractmesh @ git+https://github.com/fabiodepin/contractmesh.git@${CONTRACTMESH_REF}"
+```
+
+For a private installation, use a pinned internal wheel instead.
 
 ## Workspaces with independent service repositories
 

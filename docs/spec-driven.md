@@ -1,9 +1,9 @@
 # Spec-driven development and ContractMesh
 
-Use the source checkout to inspect a feature proposal alongside the contracts,
-ADRs, tests and known gaps already in your project. No external CLI or network
-connection is required to read an existing proposal. The PyPI release 0.3.0
-predates this integration.
+[Install ContractMesh 0.4.0 or later](../README.md#install) to review a
+proposal against existing contracts, ADRs, tests and known gaps. The CLI
+reads local proposal files directly. You can also ask your MCP agent to
+call `validate_change_spec`.
 
 ## Enable proposal indexing
 

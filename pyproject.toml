@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "contractmesh"
-version = "0.3.0"
+version = "0.4.0"
 description = "Trust-aware engineering knowledge layer for AI agents."
 dynamic = ["readme"]
 requires-python = ">=3.10"

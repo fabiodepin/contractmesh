@@ -1,17 +1,13 @@
 # Contract obligations and completion verification
 
-ContractMesh today grounds agents **before** they change code: `preflight_change`,
-typed trust, and documentation impact surface confirmed knowledge and risk up
-front.
+Call `preflight_change` before editing to find relevant contracts, evidence
+and risks. After implementation, call `completion_check` with the changed
+paths. The result shows which obligations applied and what the engine could
+verify.
 
-The next step closes the loop **after** implementation: agents must **prove**
-they respected applicable obligations before declaring a change complete.
-
-> **Ground before. Verify before done.**
-
-This document describes the obligations model and `completion_check` MCP tool.
-The **v0 engine** (`contractmesh/engine/obligations/`) is implemented with tests;
-MCP exposure and agent rules follow in later PRs.
+[Pull request checks](pull-requests.md) run the same engine on committed
+files and use the destination branch's obligations. The MCP tool evaluates
+the current workspace.
 
 ## Why obligations, not “policy engine”
 
@@ -109,11 +105,11 @@ revision: 1
 **`revision`** is required early. Obligations can evolve without changing the
 contract’s identity; evidence must record which revision was evaluated.
 
-## Obligation schema (planned)
+## Obligation schema
 
-Obligations may be embedded in contract front matter, a contract sidecar
-(`FE-UI-SHELL-001.obligations.yml`), or a workspace registry. The engine
-normalizes all sources into one internal model.
+Place a sidecar such as `FE-UI-SHELL-001.obligations.yml` under a configured
+contract root and include it in the indexing policy. The filename supplies
+the contract ID.
 
 ```yaml
 obligations:
@@ -156,7 +152,7 @@ Semantic checks (`evidence_mode: semantic`) are **deferred** past v1.
 
 ### `severity`
 
-| Level | Agent behavior (planned) |
+| Level | Effect of a failed check |
 | --- | --- |
 | `info` | Surface in completion report; does not block done |
 | `warn` | `requires_ack: true` — agent must not silently mark done |
@@ -180,7 +176,7 @@ uncertainty as compliance. This is a hard product rule, not a convention.
 
 See [Invariants](#invariants-non-negotiable) above.
 
-## Engine architecture (planned)
+## Engine architecture
 
 The obligations engine is a **pure function** over workspace state and change
 facts. Two steps must remain separate:
@@ -499,20 +495,15 @@ Workspaces should eventually report how much confirmed knowledge is executable:
 This helps teams see how much knowledge is verifiable vs narrative-only — and
 prioritize which contracts deserve obligation sidecars.
 
-## Implementation order
+## Implementation status
 
-1. **Model and schema** — obligation types, ID rules, revision, sidecar format
-2. **Pure engine** — `resolve_applicable_obligations` + `evaluate_obligation` +
-   `aggregate_completion_result`; deterministic tests on `FE-UI-SHELL-001`
-3. **`completion_check` MCP** — thin wrapper over engine; `paths_changed` input
-4. **Broader check types** — `test_exists`, `symbol_touched`, `file_exists`,
-   `route_reference`
-5. **Agent rules (soft)** — Cursor rule: explicit `completion_check` before done;
-   surface `requires_ack`; no hard block yet
-6. **PR / CI sinks** — same engine, different output channel
+The engine resolves applicable obligations, evaluates structural references
+and aggregates the results. Both `completion_check` and `contractmesh pr check`
+use this engine. Failed blocking obligations stop the PR check. An unresolved
+check requires review.
 
-Do **not** ship CI integration or hard agent blocks before soft enforcement is
-validated in the wild. MCP is a dumb transport layer — no session-end inference.
+Additional check types, coverage metrics and hard enforcement in the IDE
+remain future work.
 
 ### Permanent regression (constitution)
 
@@ -525,7 +516,6 @@ stay green on every release. The MCP must never accumulate business semantics.
 - Hard Cursor block on `requires_ack` / `can_mark_done`
 - MCP auto-execution on session end
 - Semantic obligation evaluation
-- `severity: block` (v0 uses `warn` only)
 - Embedding-based or LLM-judged compliance
 - Obligations inferred automatically from contract prose
 

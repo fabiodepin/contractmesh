@@ -1,5 +1,59 @@
 # ContractMesh Release Notes
 
+## v0.4.0
+
+### From existing code to reviewed contracts
+
+Start with a codebase that has no written contracts. Your IDE agent can now
+draft a rule from code and test assertions, cite the lines behind it and
+flag missing test evidence. Once your team adopts a contract, you can check
+proposed changes against it before implementation and during pull requests.
+
+### Upgrade from 0.3.0
+
+For a pipx installation, run `pipx upgrade contractmesh`. From each workspace
+root, run `contractmesh sync --force` and `contractmesh check`, then restart
+the MCP server. Keep your existing `contractmesh.yml` and `.contractmeshignore`.
+The new index uses different chunk filenames. Public document and chunk IDs
+stay the same.
+
+### Draft contracts with your IDE agent
+
+- `contractmesh bootstrap --agent --top 5` and MCP `bootstrap_review` group
+  and rank evidence from code and tests. Add `--git-history 200` to include
+  [local Git history](docs/bootstrap-with-ai.md#local-git-history) in the ranking.
+- `contractmesh bootstrap --draft GROUP_ID` and MCP `bootstrap_draft` provide
+  a proposal template and preview Markdown. ContractMesh checks the source
+  snapshot and cited locations. Reviewers verify the meaning and run the tests.
+  Only the CLI can [save a draft](docs/bootstrap-with-ai.md#draft-one-contract)
+  with `--save`. Adoption remains a separate human decision.
+
+### Review proposals and pull requests
+
+- [Enable Spec Kit, Kiro or OpenSpec](docs/spec-driven.md#enable-proposal-indexing)
+  in `index.spec_driven` and allow the relevant paths. Proposals retain
+  `proposed` trust. `contractmesh spec validate PATH` and `validate_change_spec`
+  resolve references and flag potential conflicts with documented limits.
+- `contractmesh pr check --base origin/main` evaluates obligations, changed
+  proposals and supported code limits against the destination branch. The
+  [GitHub and Bitbucket examples](docs/pull-requests.md#configure-ci) use
+  the PyPI package. Add `--fail-on-conflict` to block potential conflicts.
+  A `not_assessed` result means no supported comparison or obligation ran.
+- After a merge, `contractmesh spec suggest-promotions` and
+  `suggest_spec_promotions` suggest decisions to document for human review.
+
+### Indexing and MCP setup
+
+- [Chunk integrity checks](docs/retrieval-model.md#chunk-integrity) detect
+  filename collisions and mismatched content. The optional
+  `index.documented_anchor_reserve_per_repo` setting makes room for code and
+  tests cited in documentation. Its default of zero preserves existing caps.
+- Symbol resolution uses document context and local evidence across Java,
+  Go, TypeScript and Vue to distinguish declarations, external references
+  and labels.
+- `contractmesh mcp config --client CLIENT` prints [client settings](docs/mcp-clients.md#generate-settings)
+  for Cursor, Claude Code, Claude Desktop and Codex without editing files.
+
 ## v0.3.0
 
 ### Upgrade
