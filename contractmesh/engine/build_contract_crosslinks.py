@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .symbol_context import context_issue, context_only, mention_category
+from .symbol_context import context_issue, context_only, has_host_route, mention_category
 
 CROSSLINK_SOURCE_KINDS = frozenset({"contract", "architecture", "integrations", "adr"})
 
@@ -114,13 +114,14 @@ def extract_symbols_from_text(text: str) -> list[str]:
 
 def iter_document_mentions(text: str) -> Iterator[tuple[str, int, int, dict]]:
     starts = [0] + [match.end() for match in re.finditer("\n", text)]
+    host_route = has_host_route(text)
     for name, start, end in _mentions(text):
         line = bisect_right(starts, start)
         prefix = text[max(starts[line - 1], start - 120):start]
-        suffix = text[end:end + 90].partition("\n")[0]
+        suffix = text[end:end + 256]
         yield name, start, end, {
             "line": line, "column": start - starts[line - 1] + 1,
-            "category": mention_category(name, prefix, suffix),
+            "category": mention_category(name, prefix, suffix, host_route=host_route),
         }
 
 

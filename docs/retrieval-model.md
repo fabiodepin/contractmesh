@@ -135,10 +135,9 @@ The toolbar label is `Preview`. Render `Preview` in the content area.
 
 ContractMesh checks each mention before linking an inferred name. It
 recognizes nearby cues for UI labels, stated absences, design comparisons,
-headers, configuration and literal values. The rules use bounded text on
-the same line. They recognize common English phrases and selected Portuguese
-phrases such as `não existe` and `rótulo`. They cannot establish the meaning
-of arbitrary prose.
+headers, configuration and literal values. The rules recognize common
+English phrases and selected Portuguese phrases such as `não existe` and
+`rótulo`. They cannot establish the meaning of arbitrary prose.
 
 - A global import or component named `Login` cannot turn this placeholder
   into an implementation link.
@@ -149,6 +148,30 @@ of arbitrary prose.
 - The second mention of `Preview` keeps normal resolution eligible. An
   explicit `related_anchors` entry or a `symbol_bindings` selection also
   preserves the normal checks, including diagnostics for stale bindings.
+
+Most cues use bounded text on the same line. Bold markers around a
+negation, as in **não** existe `LegacyPage`, preserve the negation. A
+removal status in the next table cell can describe the preceding name.
+A short slash-separated list can also continue on the next line.
+
+```text
+Use `Drawer`. Old steps `ChoosePage` / `EditPage` /
+  `ReviewPage` are removed.
+```
+
+Only the three steps share the removal statement. The scan looks ahead
+up to 256 characters and six additional inline names for this pattern.
+A blank line or intervening prose ends the list.
+
+Protocol evidence uses the current table cell. Examples include a proxy
+rewriting `Host` / `Origin`, an email thread matching `In-Reply-To` /
+`References`, and `HttpOnly` as a cookie option. A shorthand reference
+such as “routing by `Host`” needs a documented HTTP route using that cue
+in the same document. Each mention still needs its own context. An
+ordinary reference to a component named `Host` keeps resolution eligible
+even if another occurrence describes a header. When all occurrences
+identify a header, that interpretation takes precedence over unrelated
+fields in other repositories.
 
 When all mentions are contextual, the reference stays in the diagnostic
 totals with `reason: context_only`. It creates no code or test link, does

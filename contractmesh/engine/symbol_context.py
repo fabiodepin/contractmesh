@@ -10,7 +10,7 @@ EnvironmentFile ExecStart ExecStop WorkingDirectory RuntimeDirectory
 RestartSec WantedBy MemoryMax TasksMax KillMode TimeoutStartSec
 """.split())
 _HEADERS = {"Forwarded", "Host", "Origin", "Referer", "Cookie", "Accept", "From",
-            "Subject", "Location", "Via", "Connection", "Date", "Server"}
+            "Subject", "Location", "Via", "Connection", "Date", "Server", "Pragma", "References"}
 _DESIGN_CONTEXT = re.compile(
     r"\b(?:matches|mirrors|modeled after|modelled after|based on|visual reference:?)\s+"
     r"(?:[\w.-]+\s+){0,3}$", re.I
@@ -23,11 +23,18 @@ _UI_TERMS = re.compile(r"\b(?:toolbar|layout|grid|buttons?|sidebar|styling|visua
 _LIST = r"(?:`[\w.]+`\s*(?:[,/]|and\b|or\b|e\b|ou\b)\s*)*"
 _ABSENCE = re.compile(
     r"(?:\b(?:there is|has|have|and|with) no|\*\*no|(?:^|[(])no|"
-    r"\bremoved|\bnever create|\bnão existe|\bnão há|\bsem)"
+    r"\bremoved|\bnever create|\bnão (?:existe|há|reintroduzir)|\bsem|"
+    r"\bdo not (?:restore|reintroduce)(?:\s+(?:[\w-]+\s+){1,5}/)?)"
     r"(?:\*{2})?\s+" + _LIST + r"$", re.I
 )
 _ABSENT_AFTER = re.compile(
-    r"^\s+(?:does not exist|is absent|has been removed|was removed|não existe|foi removid[ao])\b", re.I
+    r"^\s+(?:(?:does not exist|is absent|has been removed|(?:was|is|are|were) removed|"
+    r"não existe|foi removid[ao]|apagad[ao])\b|\((?:removed|removid[ao])\))", re.I
+)
+_REMOVED_CELL = re.compile(r"^\s*\|\s*(?:removid[ao]|removed)\s*(?:[|—–-]|$)", re.I)
+# Only adjacent inline names can share a trailing predicate across a soft wrap.
+_REMOVED_LIST = re.compile(
+    r"(?:[ \t]*/[ \t]*(?:\r?\n[ \t]*)?`[\w.]+`){1,6}[ \t]+(?:are|were) removed\b", re.I
 )
 _LABEL = re.compile(
     r"\b(?:labels?|placeholders?|column chooser|display names?|rótulos?|texto do botão)\b"
@@ -41,20 +48,78 @@ _CONFIG = re.compile(r"\b(?:config(?:uration)? (?:key|option)|setting|directive)
 _SYSTEMD = re.compile(r"systemd|\bunit\b|=|\.service\b", re.I)
 _SENTENCE = re.compile(r"[.!?]\s+")
 _PROTOCOL = re.compile(r"header|X-Forwarded|trusted_domains|system-mail|HTTP", re.I)
+_ROUTING_LEFT = re.compile(r"`(?:Host|Origin|Referer)`\s*(?:/|→|->)\s*$")
+_ROUTING_RIGHT = re.compile(r"^\s*(?:/|→|->)\s*`(?:Host|Origin|Referer)`")
+_ROUTING_CONTEXT = re.compile(r"\b(?:proxy|spa|uri|hostname|host)\b", re.I)
+_ORIGIN_ALLOWLIST = re.compile(r"`(?:[\w-]+[_-])?allowed[_-]origins`", re.I)
+_HOST_ROUTE = re.compile(
+    r"\b(?:GET|POST|PUT|PATCH|DELETE|HEAD)[ \t]+/[^\n]{0,100}\b(?:by|por)[ \t]+`Host`"
+)
 
 
-def mention_category(name: str, before: str, after: str) -> str:
-    if _ABSENCE.search(before) or _ABSENT_AFTER.search(after):
+def has_host_route(text: str) -> bool:
+    """Require a documented HTTP route before interpreting shorthand like 'by Host'."""
+    return "`Host`" in text and bool(_HOST_ROUTE.search(text))
+
+
+def _header(name: str, left: str, right: str, before: str, host_route: bool) -> bool:
+    nearby = left + " " + right
+    if name in {"Pragma", "References"}:
+        if re.search(r"\bheaders?\b", nearby, re.I):
+            return True
+        return name == "References" and bool(re.search(r"`In-Reply-To`\s*/\s*$", left, re.I))
+    if _PROTOCOL.search(nearby):
+        return True
+    if name == "From":
+        return bool(re.match(r"\s*/\s*`De`\s+com e-?mail\b", right, re.I))
+    if name not in {"Origin", "Host", "Referer"}:
+        return False
+    # Require the current occurrence to belong to the pair. A component
+    # elsewhere in the same sentence can share a header's name.
+    if _ROUTING_LEFT.search(left) or _ROUTING_RIGHT.match(right):
+        if _ROUTING_CONTEXT.search(re.sub(r"`[^`]*`", "", nearby)):
+            return True
+    if name == "Host":
+        if host_route and re.search(r"\b(?:runtime|branding|resolve|routing)\s+(?:by|por)\s+$", left, re.I):
+            return True
+        return bool(re.search(r"\bhostname\b", nearby, re.I)
+                    and re.match(r"\s*(?:required\b|must (?:equal|match)\b)", right, re.I))
+    if name == "Origin":
+        # A table cell may repeat the missing-header case after a full stop.
+        return bool(_ORIGIN_ALLOWLIST.search(nearby) or
+                    (re.search(r"\bmissing\s+$", left, re.I) and _ORIGIN_ALLOWLIST.search(before)))
+    return False
+
+
+def mention_category(name: str, before: str, after: str, *, host_route: bool = False) -> str:
+    # Keep the emphasis signal in **no** before normalizing Markdown for other cues.
+    if "**" in before and _ABSENCE.search(before):
+        return "absence"
+    before = before.replace("**", "")
+    after = after.replace("**", "")
+    if _REMOVED_LIST.match(after):
+        return "absence"
+    after = after.partition("\n")[0][:90]
+    if (_ABSENCE.search(before) or _ABSENT_AFTER.search(after)
+            or (before.lstrip().startswith("|") and _REMOVED_CELL.match(after))):
         return "absence"
     if _LABEL.search(before):
         return "label"
     if _LITERAL.search(before):
         return "literal"
-    nearby = _SENTENCE.split(before)[-1] + " " + _SENTENCE.split(after, maxsplit=1)[0]
+    left = _SENTENCE.split(before)[-1]
+    right = _SENTENCE.split(after, maxsplit=1)[0]
+    nearby = left + " " + right
     if _CONFIG.search(before) or (name in _DIRECTIVES and _SYSTEMD.search(nearby)):
         return "configuration"
-    if name in _HEADERS and _PROTOCOL.search(nearby):
-        return "header"
+    if name in _HEADERS or name == "HttpOnly":
+        # Header and cookie cues belong to their own cell.
+        left, right = left.rpartition("|")[2], right.partition("|")[0]
+        if name == "HttpOnly":
+            if re.search(r"\bcookie\b", left + " " + right, re.I):
+                return "configuration"
+        elif _header(name, left, right, before.rpartition("|")[2], host_route):
+            return "header"
     if _DESIGN_CONTEXT.search(before) and _UI_TERMS.search(nearby):
         return "design_reference"
     return "reference"

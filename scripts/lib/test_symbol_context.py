@@ -168,6 +168,130 @@ Não existe `Legacy`. Rótulo `Exibir`. Abrir no `Painel`.
         self.assertEqual([m["category"] for m in self.doc["symbol_mentions"]["Host"]],
                          ["header", "reference"])
 
+    def test_markdown_absences_and_adjacent_status_cell(self):
+        issues = self.build("""| Item | State |
+| --- | --- |
+| Layout / `OldForm` | **Removido** — use `NewForm` |
+**Não** existe `LegacyController`. Use `NewController`.
+O módulo foi desativado (`RetiredPage` apagado).
+**Não** usar `OldDialog` (removido).
+Não reintroduzir `OldWidget`.
+Sem `OldWidget`.
+**Do not restore** a background job / `FirstService` / `SecondService`.
+""")
+        for name in ("OldForm", "LegacyController", "RetiredPage", "OldDialog",
+                     "OldWidget", "FirstService", "SecondService"):
+            self.assertEqual(issues[name]["category"], "absence", name)
+        for name in ("NewForm", "NewController"):
+            self.assertEqual(issues[name]["category"], "unclassified")
+        self.assertEqual(issues["OldWidget"]["evidence"], "absence on document lines 7, 8")
+
+    def test_wrapped_removed_list_is_scoped_and_keeps_source_coordinates(self):
+        issues = self.build("""Existing `Panel`. Old steps `One` / `Two` /
+  `Three` / `Four` are removed. Open `Five`.
+`Six` /
+
+`Seven` was removed.
+`Eight`
+  `Nine` is removed.
+""")
+        for name in ("One", "Two", "Three", "Four", "Seven", "Nine"):
+            self.assertEqual(issues[name]["category"], "absence", name)
+        for name in ("Panel", "Five", "Six", "Eight"):
+            self.assertEqual(issues[name]["category"], "unclassified", name)
+        self.assertEqual(self.doc["symbol_mentions"]["Three"],
+                         [{"line": 2, "column": 3, "category": "absence"}])
+        self.assertEqual(issues["One"]["evidence"], "absence on document line 1")
+
+    def test_removal_with_a_declaration_still_warns_and_positive_mentions_win(self):
+        self.write("src/views.tsx", "function Retired() {}\nfunction Current() {}")
+        issues = self.build("""`Current` / `Retired` are removed.
+Render `Current` here.
+""")
+        self.assertTrue(issues["Retired"]["possible_contradiction"])
+        self.assertEqual(len(self.conflicts), 1)
+        self.assertEqual(self.report["symbol_review"]["pending"], 1)
+        self.assertNotIn("Current", issues)
+        self.assertEqual(self.impacted("Current"), ["docs/contracts/demo.md"])
+
+    def test_http_pairs_cookie_and_email_headers_override_unrelated_fields(self):
+        self.write("src/sender.go", "package app\ntype Sender struct {\n Host string\n References string\n}")
+        issues = self.build("""HTTP header **`Origin`** or **`Referer`**.
+Verify the SPA host (`Origin` → `Referer` → fallback).
+Proxy uses `Host` / `Origin`.
+Headers `Cache-Control: no-store` + `Pragma` + `Expires: 0`.
+Cookie `sid` (domain, `HttpOnly`).
+Histórico por `From`/`De` com e-mail.
+Match `In-Reply-To` / `References` with the stored message.
+""")
+        for name in ("Origin", "Referer", "Host", "Pragma", "From", "References"):
+            self.assertEqual(issues[name]["category"], "header", name)
+            self.assertEqual(issues[name]["reason"], "context_only")
+            self.assertNotIn("evidence_selection", issues[name])
+        self.assertEqual(issues["HttpOnly"]["category"], "configuration")
+        self.assertEqual(issues["Origin"]["evidence"], "header on document lines 1, 2, 3")
+        self.assertFalse(self.doc["code_anchors"])
+
+    def test_gateway_and_repeated_host_routing_cues(self):
+        issues = self.build("""| Rule | `Origin` header checked against `ALLOWED_ORIGINS`. Empty list allows all. Missing `Origin` = allow. |
+Browser clients must list `Origin` in `ALLOWED_ORIGINS`.
+Tenant hostname (`Host` must equal tenant domain).
+`Host` **required**; hostname must match the account.
+Portal (runtime por `Host`).
+`GET /config` (resolve por `Host`).
+| GET | `/config` | Branding por `Host` |
+""")
+        self.assertEqual(self.report["categories"], {"header": 2})
+        self.assertEqual(issues["Host"]["evidence"], "header on document lines 3, 4, 5, 6, 7")
+        self.assertEqual(len(self.doc["symbol_mentions"]["Origin"]), 3)
+
+    def test_ordinary_symbols_and_unrelated_sentences_stay_eligible(self):
+        body = """Proxy settings. Render `Host` / `Origin` / `Referer` as components.
+Query the SQL `Pragma`. A cookie is present. Render `HttpOnly`.
+Use `From` and `References` as types.
+Do not restore a job. Open `History`.
+| `Gallery` | Enabled | Removed |
+`Card` / an unrelated sentence. `Legacy` was removed.
+"""
+        issues = self.build(body)
+        for name in ("Origin", "Referer", "Host", "Pragma", "HttpOnly", "From",
+                     "References", "History", "Gallery", "Card"):
+            self.assertEqual(issues[name]["category"], "unclassified", name)
+
+    def test_explicit_and_mixed_protocol_mentions_preserve_resolution(self):
+        self.write("src/views.tsx", "function Host() {}\nfunction Origin() {}")
+        self.build("""---
+related_anchors:
+  - Host
+---
+Proxy rewrites `Host` / `Origin`.
+Render `Origin` in the UI.
+""")
+        self.assertEqual(len(self.doc["code_anchors"]), 2)
+        self.assertEqual([m["category"] for m in self.doc["symbol_mentions"]["Origin"]],
+                         ["header", "reference"])
+
+    def test_pair_in_same_sentence_and_neighboring_table_cell_are_not_global_cues(self):
+        issues = self.build("""Proxy maps `Host` / `Origin`, then render `Referer` as a component.
+| `ALLOWED_ORIGINS` | Render `Origin` here |
+| Cookie options | `HttpOnly` component |
+Runtime por `Host`.
+Use `References` for HTTP examples.
+""")
+        for name in ("Host", "Origin", "Referer", "References", "HttpOnly"):
+            self.assertEqual(issues[name]["category"], "unclassified", name)
+
+    def test_existing_emphasized_no_and_new_table_cues_stay_local(self):
+        issues = self.build("""This screen needs **no** `Preview`.
+| `Sidebar` | Not removed |
+| `Search` | Removed from favorites |
+**Do not restore** `OldService`. Keep `NewService`.
+""")
+        for name in ("Preview", "OldService"):
+            self.assertEqual(issues[name]["category"], "absence", name)
+        for name in ("Sidebar", "Search", "NewService"):
+            self.assertEqual(issues[name]["category"], "unclassified", name)
+
     def test_explicit_absence_and_implicit_label_in_separate_documents(self):
         self.write("src/Tools.tsx", "export function Login() {}")
         self.write("docs/contracts/other.md", "UI label `Login`.")
