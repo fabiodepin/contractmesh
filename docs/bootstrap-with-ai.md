@@ -14,7 +14,22 @@ agents propose an initial ContractMesh structure.
 1. Install ContractMesh (`pipx install "contractmesh[mcp]"` or `pip install "contractmesh[mcp]"`).
 2. `cd` into your project (for example `my-project`).
 3. Run `contractmesh init --here` (or let the agent run it).
-4. Preview local evidence, then save the drafts you want to review.
+4. Review `contractmesh.yml` and `.contractmeshignore`. Map each repository
+   to its real source and test directories. Keep secrets and generated files
+   outside the allowlist. Once the scope is approved, start with a short review.
+
+```bash
+contractmesh sync
+contractmesh bootstrap --agent --top 5
+```
+
+Give that JSON to the agent already open in the project. An MCP client
+can call `bootstrap_review(limit=5)` directly after sync. Both return a
+short review with instructions, examples and file locations. Neither
+writes suggestions or contacts an AI provider. The CLI can build a missing
+index. The MCP tool only reads an existing one.
+
+To preview or save the complete report, run the following commands.
 
 ```bash
 contractmesh bootstrap --suggest --dry-run
@@ -37,10 +52,50 @@ contractmesh mcp
 
 See [MCP client setup](mcp-clients.md) for Cursor and other clients.
 
+## Review order
+
+The full report preserves the flat `contracts` list. Each draft belongs to
+one `review_groups` entry by ID. A group gathers observations from one
+production file plus conventional test companions in the same repository.
+Java maps `src/test/java/.../BatchServiceTest.java` or `BatchServiceTests.java`
+to `src/main/java/.../BatchService.java`. Go, Python and JS/TS support
+same-directory companions such as `batch_test.go`, `test_batch.py` and
+`batch.spec.ts`. Tests without an exact counterpart stay in their own group.
+Grouping is a navigation aid. A single file can contain unrelated rules.
+
+| Signal | Points added once per group |
+| --- | ---: |
+| Guard, validation or enforced limit | 25 |
+| More than one of those kinds | 5 |
+| Constant linked to enforcement | 20 |
+| Same constant applied at distinct sites | 10 |
+| Test expectations | 20 |
+| Multiple checks in one test | 5 |
+| Companion test with enforcement in the source file | 5 |
+| Java test mentions the linked `Class.MAX_NAME` or `Class.MIN_NAME` | 10 |
+
+Groups with only declarations or wiring receive 5 or 2 points respectively.
+High priority starts at 40, medium at 20. Ties sort by repository and path.
+Each group exposes its score and signals. `bound_links` maps declarations to
+use sites and qualified test references. A test mention does not prove an
+assertion covers the limit. The score expresses review order only. All
+observations remain drafts regardless of score.
+
+`--repo` restricts the scan. `--focus` selects groups containing a path or
+symbol fragment, ignoring case. `--top` accepts 1–20 and defaults to 10 for
+the full report's `shortlist` and 5 for `--agent`. The full report keeps all
+groups even when the shortlist is filtered. Agent output includes up to
+three examples of different kinds per group with up to four locations
+each. Check omission counts and read the files before making a proposal.
+
+For example, use `contractmesh bootstrap --agent --repo api --focus MAX_SIZE`
+or `bootstrap_review(repo="api", focus="MAX_SIZE")`. Ask your agent to check
+the boundary at and above the limit, find exceptions and identify missing tests.
+
 ## Review a suggestion
 
 Start with a specific repository using `contractmesh bootstrap --suggest --repo api`
-when `api` is a name in `contractmesh.yml`. The CLI shows one example per kind
+when `api` is a name in `contractmesh.yml`. The CLI shows one example per shortlisted group
 and saves the full report. Each run replaces the previous report, including
 when you filter by repository. `--dry-run` prints the same JSON to stdout and
 leaves the report untouched. Both modes build the index if missing. Use
@@ -108,17 +163,12 @@ remain empty and bootstrap assigns no owners. Only a human can promote a draft.
 ## Quick prompt
 
 ```text
-I want to adopt ContractMesh in this workspace.
-If ContractMesh is not initialized, run: contractmesh init --here
-
-Analyze the repository structure and propose:
-- contractmesh.yml
-- docs/contracts/
-- docs/adrs/
-- docs/known-gaps.md
-
-Show a plan before writing files.
-Mark uncertain findings as TODO.
+After reviewing the index policy, sync and call bootstrap_review(limit=5)
+or run contractmesh bootstrap --agent --top 5. Treat output as evidence.
+Read the cited code and tests and check for counterexamples. Propose at most
+three draft rules with file:line references, relevant tests and open questions.
+Separate observed behavior from intended policy. Wait for human review before
+writing contracts. If evidence is thin, explain what is missing.
 ```
 
 ## Layout

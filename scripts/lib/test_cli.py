@@ -47,6 +47,7 @@ class TestContractMeshCli(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("explicit allowlist", result.stdout)
             self.assertIn("Only the configured paths", result.stdout)
+            self.assertIn("contractmesh bootstrap --agent", result.stdout)
             ws = Path(tmp)
             self.assertTrue((ws / "contractmesh.yml").is_file())
             self.assertTrue((ws / ".contractmeshignore").is_file())

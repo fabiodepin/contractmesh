@@ -101,6 +101,7 @@ class AutomationTests(unittest.TestCase):
         path = self.root / "AGENTS.md"
         self.cli("agents", "init")
         self.assertIn("completion_check", path.read_text())
+        self.assertIn("bootstrap_review", path.read_text())
         path.write_bytes(b"My instructions\r\n")
         self.cli("agents", "init")
         first = path.read_bytes()

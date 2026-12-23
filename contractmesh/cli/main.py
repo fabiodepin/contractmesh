@@ -17,6 +17,7 @@ from pathlib import Path
 
 from contractmesh.cli.mcp_config import CLIENTS, cli_executable, render_config
 from contractmesh.cli.pr import register_pr
+from contractmesh.engine.bootstrap_review import review_brief, validate_review_options
 from contractmesh.engine.bootstrap_suggest import suggest_bootstrap, write_bootstrap_suggestions
 from contractmesh.engine.export_workspace_graph import export_graph
 from contractmesh.engine.symbol_review import ORIGINS, REASONS, SOURCES
@@ -630,6 +631,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     print_allowlist_suggestions(destination)
     print("Next: edit contractmesh.yml, then run: contractmesh index && contractmesh status")
     print("Hint: contractmesh index --show-policy")
+    if not with_examples:
+        print("After reviewing the index policy, try contractmesh bootstrap --agent with your coding agent.")
     return 0
 
 
@@ -1049,10 +1052,16 @@ def cmd_docs_impact(args: argparse.Namespace) -> int:
 def cmd_bootstrap(args: argparse.Namespace) -> int:
     from contractmesh.engine.sync import sync_index
 
-    if not args.suggest:
-        print("Usage: contractmesh bootstrap --suggest [--repo NAME] [--index] [--dry-run]")
+    if not args.suggest and not args.agent:
+        print("Usage: contractmesh bootstrap --suggest | --agent [--repo NAME] [--top N] [--focus TERM]")
         return 2
     workspace = resolve_workspace_arg(args)
+    limit = args.top if args.top is not None else (5 if args.agent else 10)
+    try:
+        validate_review_options(limit, args.focus)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     try:
         if args.repo is not None:
             names = {repo["name"] for repo in load_workspace_manifest(workspace)["repos"]}
@@ -1063,6 +1072,14 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
             sync_index(workspace, force=True, quiet=True)
         manifest, local = load_index(workspace)
         payload = suggest_bootstrap(workspace, manifest, repo_filter=args.repo, local=local)
+        brief = review_brief(payload, limit=limit, focus=args.focus)
+        if args.agent:
+            print(json.dumps(brief, ensure_ascii=False))
+            return 0
+        payload["shortlist"] = {
+            "focus": args.focus, "matching_groups": brief["matching_groups"],
+            "group_ids": [g["id"] for g in brief["groups"]],
+        }
         if args.dry_run:
             print(json.dumps(payload, indent=2, ensure_ascii=False))
             return 0
@@ -1074,21 +1091,26 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
     sources = summary["files_by_source"]
     print(f"{len(payload['contracts'])} draft candidates from {summary['files_scanned']} files "
           f"({sources.get('indexed', 0)} indexed, {sources.get('validation_scan', 0)} scanned for constraints)")
-    shown = set()
-    for item in payload["contracts"]:
-        kind = item["kind"]
-        if kind not in shown:
-            shown.add(kind)
-            loc = item["evidence"][0]
-            title = item["title"]
-            print(f"  {kind} ({summary['by_kind'][kind]})  {title[:140]}{'...' if len(title) > 140 else ''}")
-            print(f"    {loc['path']}:{loc['line']}")
+    print(f"{summary['groups']} review groups. Showing {len(brief['groups'])} of "
+          f"{brief['matching_groups']} matching groups in priority order.")
+    if summary["by_kind"]:
+        print("Drafts by kind  " + ", ".join(f"{k}={v}" for k, v in summary["by_kind"].items()))
+    for number, group in enumerate(brief["groups"], 1):
+        priority = group["relevance"]
+        example = group["examples"][0]
+        reasons = ", ".join(s.replace("_", " ") for s in priority["signals"])
+        print(f"  {number}. [{priority['level']} {priority['score']}] {Path(group['path']).name}"
+              f" ({sum(group['by_kind'].values())} drafts)  {reasons}")
+        print(f"     {example['title']}")
+        print(f"     {example['path']}:{example['evidence'][0]['line']}")
     if summary["files_skipped"]:
         print("Skipped files  " + ", ".join(f"{k}={v}" for k, v in summary["files_skipped"].items()))
     if summary["files_skipped"].get("stale"):
         print("Run contractmesh sync to refresh stale files.")
-    if not shown:
+    if not summary["groups"]:
         print("No supported evidence found. Check index coverage and the selected repository.")
+    elif not brief["groups"]:
+        print("No groups matched. Try another --focus path or symbol.")
     print(f"[ok] Draft suggestions written to {out.relative_to(workspace)}")
     print(TRUST_BOOTSTRAP_NOTE)
     return 0
@@ -1288,6 +1310,9 @@ def build_parser() -> argparse.ArgumentParser:
         description="Review evidence-backed drafts. Never executes tests or confirms decisions.",
     )
     p_bootstrap.add_argument("--suggest", action="store_true", help="generate review candidates")
+    p_bootstrap.add_argument("--agent", action="store_true", help="print compact JSON for your agent without saving")
+    p_bootstrap.add_argument("--top", type=int, help="shortlist 1-20 groups (default 10, or 5 for --agent)")
+    p_bootstrap.add_argument("--focus", help="restrict the shortlist to a path or symbol fragment")
     p_bootstrap.add_argument("--repo", help="only analyze files in this declared repository")
     p_bootstrap.add_argument("--dry-run", action="store_true", help="print JSON without writing suggestions.json")
     p_bootstrap.add_argument("--index", action="store_true", help="rebuild the index first")

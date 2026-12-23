@@ -3,9 +3,14 @@
 You are helping bootstrap ContractMesh for a monorepo.
 
 ContractMesh is a local-first, contracts-first engineering knowledge layer for
-AI coding agents. Before drafting files manually, run `contractmesh bootstrap
---suggest` and review `.contractmesh/generated/bootstrap-suggestions/`
-(draft-only).
+AI coding agents. Check the installation and workspace configuration using
+the [IDE instructions](../README.md#ask-your-coding-agent). Review repository
+boundaries and index policy before indexing. After sync, call
+`bootstrap_review(repo="NAME", limit=5)` or run
+`contractmesh bootstrap --agent --repo NAME --top 5` when supported. Use a
+declared repository name. Inspect the actual code and tests before proposing
+up to three rules for that repository. Cite file and line references and
+ask about unresolved intent. Keep unrelated services separate.
 Your task is to detect the monorepo structure and propose an
 initial ContractMesh knowledge layer. Do not create an autonomous agent and do
 not add external AI dependencies.

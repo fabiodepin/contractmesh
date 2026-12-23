@@ -6,9 +6,12 @@ import json
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from importlib.util import find_spec
 from pathlib import Path
+from unittest.mock import patch
 
 from contractmesh.cli.main import main
+from contractmesh.engine.bootstrap_review import review_brief, review_groups
 from contractmesh.engine.bootstrap_rules import extract
 from contractmesh.engine.bootstrap_suggest import suggest_bootstrap, write_bootstrap_suggestions
 from contractmesh.engine.sync import sync_index
@@ -39,12 +42,24 @@ REQUEST = """public class BulkRequest {
 }
 """
 SERVICE = """public class BatchService {
-    private static final int MAX_SIZE = 40;
+    static final int MAX_SIZE = 40;
     public int check(int size) {
         if (size > MAX_SIZE) {
             throw new BusinessException("private message");
         }
         return Math.min(Math.max(size, 1), MAX_SIZE);
+    }
+}
+"""
+
+
+JAVA_TEST = """class BatchServiceTest {
+    @Test void smoke() { assertTrue(enabled); }
+    @Test void rejectsLargeBatch() {
+        String ignore = "BatchService.MAX_SIZE";
+        // BatchService.MAX_SIZE
+        int size = BatchService.MAX_SIZE + 1;
+        assertThrows(BusinessException.class, () -> service.check(size));
     }
 }
 """
@@ -236,3 +251,117 @@ class BootstrapTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             write_bootstrap_suggestions(self.root, {})
         self.assertEqual(target.read_text(), "original content")
+
+    def indexed(self):
+        sync_index(self.root, quiet=True)
+        manifest, local = load_index(self.root)
+        return suggest_bootstrap(self.root, manifest, local=local)
+
+    def pair(self):
+        self.put("api/src/main/java/pkg/BatchService.java", SERVICE)
+        self.put("api/src/test/java/pkg/BatchServiceTest.java", JAVA_TEST)
+
+    def test_ranked_groups_are_lossless_and_deterministic(self):
+        self.pair()
+        self.put("other/src/main/java/pkg/BatchService.java", SERVICE)
+        self.put("api/src/test/java/other/BatchServiceTest.java", JAVA_TEST)
+        payload = self.indexed()
+        groups = payload["review_groups"]
+        self.assertEqual(len(groups), 3)
+        self.assertEqual(groups, review_groups(list(reversed(payload["contracts"]))))
+        self.assertEqual(groups[0]["by_kind"], {"guard": 1, "limit": 1, "test": 2})
+        self.assertEqual(groups[1]["repo"], "other")
+        self.assertEqual(groups[1]["by_kind"], {"guard": 1, "limit": 1})
+        self.assertEqual(groups[2]["by_kind"], {"test": 2})
+        self.assertEqual(len({g["id"] for g in groups}), 3)
+        self.assertCountEqual([i for g in groups for i in g["candidate_ids"]],
+                              [d["id"] for d in payload["contracts"]])
+        self.assertEqual(payload["summary"]["by_relevance"], {"high": 2, "medium": 1})
+
+    def test_bound_used_twice_has_one_definition_and_exact_test_reference(self):
+        self.pair()
+        data = self.indexed()
+        group, = data["review_groups"]
+        link, = group["bound_links"]
+        self.assertEqual((link["declaration_line"], link["usage_lines"]), (2, [4, 7]))
+        self.assertEqual([e["line"] for e in link["test_references"]], [6])
+        self.assertIn("test_mentions_bound", group["relevance"]["signals"])
+        count = sum(len(d["evidence"]) for d in data["contracts"])
+        self.assertEqual(group["evidence_count"], count - 1)
+        selected = review_brief(data)["groups"][0]["examples"]
+        self.assertIn(link["test_references"][0]["candidate_id"], [i["id"] for i in selected])
+
+    def test_score_does_not_reward_volume_or_unrelated_references(self):
+        self.pair()
+        self.put("api/src/test/java/pkg/BatchServiceTest.java", JAVA_TEST.replace(
+            "BatchService.MAX_SIZE +", "OtherService.MAX_SIZE +"))
+        first = self.indexed()["review_groups"][0]
+        self.assertNotIn("test_mentions_bound", first["relevance"]["signals"])
+        self.put("api/src/test/java/pkg/BatchServiceTest.java", "class BatchServiceTest {\n" + "".join(
+            f" @Test void check{i}() {{ assertTrue(enabled); }}\n" for i in range(25)) + "}")
+        second = self.indexed()["review_groups"][0]
+        self.assertEqual(second["relevance"], first["relevance"])
+        self.assertEqual(second["id"], first["id"])
+        self.assertEqual(second["by_kind"]["test"], 25)
+        self.assertEqual(second["relevance"]["score"], sum(second["relevance"]["signals"].values()))
+
+    def test_two_annotations_one_field_and_isolated_constant(self):
+        self.put("api/src/main/java/BulkRequest.java", REQUEST)
+        self.put("api/src/main/java/BatchService.java",
+                 "public class BatchService {\n static final int MAX_SIZE = 9;\n}")
+        data = self.indexed()
+        validation, declaration = data["review_groups"]
+        self.assertEqual(validation["bound_links"][0]["usage_lines"], [5])
+        self.assertEqual(validation["relevance"]["score"], 45)
+        self.assertEqual(declaration["relevance"]["level"], "low")
+        self.assertEqual(declaration["bound_links"], [])
+
+    def test_agent_focus_is_read_only_and_keeps_context(self):
+        self.pair()
+        self.put("other/src/main/java/BatchService.java", SERVICE)
+        full = json.loads(self.run_cli("--dry-run", "--focus", "rejectslarge", "--top", "1")[0])
+        self.assertEqual(len(full["review_groups"]), 2)
+        self.assertEqual(full["shortlist"]["matching_groups"], 1)
+        brief = json.loads(self.run_cli("--agent", "--focus", "rejectslarge", "--top", "1")[0])
+        group, = brief["groups"]
+        self.assertEqual(full["shortlist"]["group_ids"], [group["id"]])
+        self.assertEqual(group["examples"][0]["kind"], "test")
+        self.assertEqual(group["omitted_candidates"], 1)
+        self.assertEqual(brief["trust_level"], "draft")
+        self.assertNotIn("contracts", brief)
+        self.assertNotIn(str(self.root), json.dumps(brief))
+        self.assertNotIn("private message", json.dumps(brief))
+        empty = json.loads(self.run_cli("--agent", "--focus", "not_present")[0])
+        self.assertEqual(empty["groups"], [])
+        self.assertFalse(self.out.exists())
+
+    def test_shortlist_saves_all_groups_and_stays_bounded(self):
+        for repo in ("api", "other"):
+            self.put(f"{repo}/src/main/java/BatchService.java", SERVICE)
+        message = self.run_cli("--top", "1")[0]
+        self.assertIn("Showing 1 of 2", message)
+        self.assertIn("bound linked to usage", message)
+        saved = self.out.read_bytes()
+        data = json.loads(saved)
+        self.assertEqual(len(data["review_groups"]), 2)
+        self.assertEqual(len(data["shortlist"]["group_ids"]), 1)
+        result = json.loads(self.run_cli("--agent", "--top", "1")[0])
+        self.assertEqual(result["omitted_groups"], 1)
+        self.assertEqual(result["groups"][0]["repo"], "api")
+        self.assertEqual(saved, self.out.read_bytes())
+        for args in (("--top", "0"), ("--top", "21"), ("--focus", " ")):
+            self.run_cli("--agent", *args, code=2)
+
+    @unittest.skipUnless(find_spec("mcp"), "optional MCP dependency")
+    def test_mcp_read_only_and_cli_agree(self):
+        from contractmesh.mcp import server
+        self.pair()
+        with patch.object(server, "_workspace", return_value=self.root):
+            self.assertEqual(json.loads(server.bootstrap_review())["error"], "index_not_found")
+            self.assertFalse((self.root / ".contractmesh").exists())
+            cli = json.loads(self.run_cli("--agent", "--repo", "api", "--focus", "max_size")[0])
+            result = json.loads(server.bootstrap_review(repo="api", focus="max_size"))
+            self.assertEqual(cli, result)
+            for kwargs in ({"repo": "missing"}, {"limit": 0}, {"focus": " "}):
+                self.assertEqual(json.loads(server.bootstrap_review(**kwargs))["error"], "invalid_query")
+            self.assertFalse(self.out.exists())

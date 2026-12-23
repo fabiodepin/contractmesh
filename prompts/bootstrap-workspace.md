@@ -3,9 +3,13 @@
 You are helping bootstrap ContractMesh for this workspace.
 
 ContractMesh is a local-first, contracts-first engineering knowledge layer for
-AI coding agents. Before drafting files manually, run `contractmesh bootstrap
---suggest` and review `.contractmesh/generated/bootstrap-suggestions/`
-(draft-only).
+AI coding agents. First check the installation and workspace configuration.
+For setup, follow the [IDE instructions](../README.md#ask-your-coding-agent).
+Review the index policy and ignore rules before indexing. After sync, call
+`bootstrap_review(limit=5)` or run `contractmesh bootstrap --agent --top 5`
+when supported. Inspect the cited files and test bodies. Prioritize up to
+three draft rules with file and line references, exceptions, uncertain
+assumptions and questions for the team. Priority alone establishes no fact.
 Your job is to propose and, after approval, create an initial
 workspace knowledge structure. Do not create an autonomous agent, do not add
 external AI dependencies and do not call external services.

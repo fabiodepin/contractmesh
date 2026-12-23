@@ -7,6 +7,9 @@ import json
 import sys
 from pathlib import Path
 
+from contractmesh.engine.bootstrap_review import review_brief, validate_review_options
+from contractmesh.engine.bootstrap_suggest import suggest_bootstrap
+from contractmesh.engine.workspace_manifest import load_workspace_manifest
 from contractmesh.engine.git_workspace_tools import (
     branch_context as compute_branch_context,
     docs_drift_check as compute_docs_drift_check,
@@ -416,6 +419,31 @@ def related_tests(
     if message:
         return json.dumps({"error": "invalid_query", "message": message}, ensure_ascii=False)
     return json.dumps(result, ensure_ascii=False, indent=2)
+
+
+@mcp.tool()
+def bootstrap_review(repo: str | None = None, focus: str | None = None, limit: int = 5) -> str:
+    """Start without contracts. Review ranked local drafts and evidence with the current agent.
+
+    Optionally select one declared repository or focus on a path or symbol fragment.
+    Returns 1-20 groups at most. Reads the current index and permitted files without
+    rebuilding, writing suggestions, executing tests or confirming business rules.
+    """
+    try:
+        validate_review_options(limit, focus)
+        workspace = _workspace()
+        manifest, local = load_index(workspace)
+        if repo is not None and repo not in {r["name"] for r in load_workspace_manifest(workspace)["repos"]}:
+            raise ValueError(f"Unknown repository: {repo}")
+        payload = suggest_bootstrap(workspace, manifest, repo_filter=repo, local=local)
+        result = review_brief(payload, limit=limit, focus=focus)
+    except IndexNotFoundError as exc:
+        result = {"error": "index_not_found", "message": str(exc), "hint": exc.hint}
+    except ValueError as exc:
+        result = {"error": "invalid_query", "message": str(exc)}
+    except OSError as exc:
+        result = {"error": "bootstrap_unavailable", "message": str(exc)}
+    return json.dumps(result, ensure_ascii=False)
 
 
 @mcp.tool()

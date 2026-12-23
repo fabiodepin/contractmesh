@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .bootstrap_review import KIND_ORDER, review_groups
 from .bootstrap_rules import Candidate, extract
 from .change_specs import can_enter
 from .index_policy import IndexPolicy, load_index_policy
@@ -18,7 +19,6 @@ from .obligations.paths import normalize_relative_path
 from .workspace_paths import workspace_layout
 
 _EXTENSIONS = (".java", ".ts", ".tsx", ".js", ".go", ".py", ".kt")
-_ORDER = ("limit", "guard", "validation", "test", "declaration", "http_surface")
 
 
 def _controller_services(workspace: Path, edges: list[dict]) -> dict:
@@ -140,15 +140,19 @@ def suggest_bootstrap(
             _add_candidate(drafts, candidate, repo, path, symbol, docs)
 
     contracts = sorted(drafts.values(), key=lambda d: (
-        _ORDER.index(d["kind"]), -len({e["kind"] for e in d["evidence"]}),
+        KIND_ORDER.index(d["kind"]), -len({e["kind"] for e in d["evidence"]}),
         d["repo"], d["evidence"][0]["path"],
         d["evidence"][0]["line"], d["id"],
     ))
+    groups = review_groups(contracts)
     return {
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "repo_filter": repo_filter,
         "contracts": contracts, "adrs": [], "gaps": [],
+        "review_groups": groups,
         "summary": {
+            "candidates": len(contracts), "groups": len(groups),
+            "by_relevance": dict(Counter(g["relevance"]["level"] for g in groups)),
             "files_scanned": sum(scanned.values()), "files_by_source": dict(scanned),
             "files_skipped": dict(sorted(skipped.items())),
             "by_kind": dict(Counter(d["kind"] for d in contracts)),

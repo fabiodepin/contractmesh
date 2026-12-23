@@ -17,6 +17,10 @@ END = "<!-- contractmesh:end -->"
 GUIDE = f"""{BEGIN}
 ## ContractMesh
 
+- When onboarding a workspace without contracts, review the index policy
+  first. After sync, use `bootstrap_review` or `contractmesh bootstrap --agent`.
+  Inspect the cited files and tests. Propose a few draft rules and open
+  questions for human review. Priority describes where to look first.
 - Before changing code or contracts, run `contractmesh sync` from the workspace
   root. In the ContractMesh MCP server, check `index_status` and call
   `preflight_change` with the relevant symbol or workspace-relative paths.

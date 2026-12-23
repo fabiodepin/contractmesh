@@ -82,6 +82,7 @@ Generated artifacts:
 | `preflight_change` | Compact preflight card (`card.text`) + `details` JSON; soft block via `agent_policy` on HIGH risk. Accepts `symbol`/`symbols`, `paths`, or `contract_ids`. |
 | `related_tests` | Finds tests related to a behavior query or code symbol. |
 | `orient_workspace` | Summarizes services, routes, layers and top contracts from indexed evidence. |
+| `bootstrap_review` | Ranks draft observations for human review when adopting a project without contracts. |
 | `list_drift` | Lists optional drift findings when `index.drift` is enabled. |
 | `evolution_trace` | Traces optional evolution links when `index.git_mining` is enabled. |
 | `search_docs` | Metadata-only search. Useful for broad exploration. |

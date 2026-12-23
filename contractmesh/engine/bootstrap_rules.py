@@ -25,6 +25,7 @@ _NAME = r"[A-Za-z_]\w{0,79}"
 _ACCESS = rf"{_NAME}(?:\(\))?(?:\.{_NAME}(?:\(\))?){{0,4}}"
 _VALUE = r"(?:-?\d{1,9}|true|false|True|False|null|None)"
 _BOUND = r"(?:MIN|MAX)_[A-Z][A-Z0-9_]{0,79}"
+_TEST_BOUND = re.compile(rf"(?<![\w.])[A-Z]\w{{0,79}}\.{_BOUND}\b")
 _LIMIT = re.compile(
     rf"^\s*(?:(?:public|private|protected|static|final|const|export|internal|int|long|val)\s+)*"
     rf"({_BOUND})\s*(?::\s*(?:int|number))?\s*=\s*(\d{{1,9}})[Ll]?\s*;?\s*$"
@@ -126,6 +127,9 @@ def _tests(path: str, lines: list[str]):
         if checks:
             refs = [Evidence("test", name, first + 1)]
             refs.extend(Evidence("assertion", name, n) for n in checks.values())
+            if path.endswith(".java"):
+                refs.extend(Evidence("test_reference", m[0], i + 1)
+                            for i in range(first, end) for m in _TEST_BOUND.finditer(lines[i]))
             yield Candidate("test", f"{name} checks " + ", ".join(checks), tuple(refs))
 
 
