@@ -62,7 +62,7 @@ class DistributionTests(unittest.TestCase):
                 self.assertTrue(path.is_relative_to(ROOT) and path.is_file(), link)
                 if target.fragment and path.suffix == ".md":
                     self.assertIn(target.fragment, document_anchors(path), link)
-        for gif in ("mailplatform.gif", "preflight.gif"):
+        for gif in ("spec-to-pr.gif", "mailplatform.gif", "preflight.gif"):
             url = f"{RAW}v{VERSION}/docs/assets/{gif}"
             self.assertIn(url, images, f"Missing image {url}")
 

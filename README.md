@@ -19,10 +19,11 @@ and on a [Bitbucket or GitHub pull request](#check-contracts-on-a-pull-request).
 
 [Install](#install) · [Try the demo](#try-the-demo) · [Connect your agent](#mcp-setup) · [Use in your project](#use-in-your-project) · [MailPlatform results](#mailplatform-results)
 
-![Of 119 unlinked names in MailPlatform, 85 now link to code or tests and 34 have explanations. The review queue has no pending references.](docs/assets/mailplatform.gif)
+![ContractMesh flags 1,000 rows against a 500-row limit even when the PR changes the contract. Strict mode fails the check. Revising the three specs to 500 rows clears the conflict.](docs/assets/spec-to-pr.gif)
 
-In MailPlatform, **85 of 119** previously unlinked names now point to code
-or tests. The other **34** have explanations. [See what changed and how we checked it](#mailplatform-results).
+The animation uses the [source CLI](#develop-contractmesh) and simulates
+the [Bitbucket and GitHub checks](#bitbucket-cloud-and-github) locally.
+[Read the commands and results](#spec-driven-development).
 
 ## Install
 
@@ -303,9 +304,14 @@ the hosted CI services.
 
 ## MailPlatform results
 
-The opening animation summarizes the December 2026 index comparison and
-selected CLI and MCP results. Each square in the first chart represents
-one name. The mailbox diagram shows what the suggested test expects.
+In MailPlatform, **85 of 119** previously unlinked names now point to code
+or tests. The other **34** have explanations.
+
+![Of 119 unlinked names in MailPlatform, 85 now link to code or tests and 34 have explanations. The review queue has no pending references.](docs/assets/mailplatform.gif)
+
+This animation summarizes the December 2026 index comparison and selected
+CLI and MCP results. Each square represents one name. The mailbox diagram
+shows what the suggested test expects.
 
 > Two requests try to create a mailbox at the same time. The tenant has
 > one license seat left. Can both requests succeed?
