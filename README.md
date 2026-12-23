@@ -435,10 +435,20 @@ and review counts. `check` validates workspace configuration and knowledge
 structure. To investigate a missing link, run `contractmesh index --explain src/example.py`
 with the path to your file. An allowed file may have no indexed symbols.
 
-If you have no contracts yet, `contractmesh bootstrap --suggest` writes
-[drafts for review](docs/bootstrap-with-ai.md) to
-`.contractmesh/generated/bootstrap-suggestions/`. Move accepted material
-into your team's documentation and run `contractmesh sync` again.
+### Start without existing contracts
+
+```bash
+contractmesh bootstrap --suggest --dry-run
+contractmesh bootstrap --suggest
+```
+
+Preview JSON first, then save [drafts for review](docs/bootstrap-with-ai.md)
+to `.contractmesh/generated/bootstrap-suggestions/suggestions.json`.
+For example, if `BatchService` declares `MAX_SIZE = 40` and throws
+`BusinessException` when `size > MAX_SIZE`, the draft points to the constant,
+condition and exception by file, symbol and line. A constant alone gets a
+separate “usage unverified” label. Test assertions describe expected outcomes.
+Run the tests and review the evidence before adopting a rule in `docs/contracts/`.
 
 ### Keep the index current and guide your agent
 
@@ -607,7 +617,7 @@ for diagnostic options.
 |---|---|---|
 | `contractmesh init --here` | Project root | Initialize configuration and knowledge directories |
 | `contractmesh init --here --with-examples` | Empty/demo dir | Also copy scaffold example code, tests, and demo contracts |
-| `contractmesh bootstrap --suggest` | Initialized project | Generate untrusted knowledge drafts for review |
+| `contractmesh bootstrap --suggest` | Initialized project | Review drafts with source locations. Add `--dry-run` for JSON or `--repo NAME` to narrow the search. |
 | `contractmesh index` | Initialized project | Build or refresh the local retrieval index |
 | `contractmesh sync [--force] [--quiet]` | Initialized project | Refresh the index when needed |
 | `contractmesh index --show-policy` | Initialized project | Inspect effective indexing rules |

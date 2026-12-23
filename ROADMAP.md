@@ -60,7 +60,7 @@ knowledge (grounding).
 - `pipx install "contractmesh[mcp]"` and `contractmesh init --here`
 - Index and generated artifacts under `.contractmesh/`
 - MCP tools, code anchors, crosslinks, preflight cards
-- `contractmesh bootstrap --suggest` (draft-only foundation)
+- `contractmesh bootstrap --suggest` (drafts with source evidence)
 - `tests/fixtures/basic-workspace/` regression fixture (`example-app`)
 - `contractmesh check --release` maintainer gate
 - **Index security:** explicit allowlist by default for new workspaces;
@@ -82,11 +82,12 @@ human is willing to promote:
 - ADR drafts
 - known-gap drafts
 
-- **Available:** `contractmesh bootstrap --suggest` writes draft output to
-  `.contractmesh/generated/bootstrap-suggestions/`.
+- **Available:** `contractmesh bootstrap --suggest` finds assertions, field
+  constraints, guards, numeric bounds and controller dependencies. Each
+  draft links to files, symbols and lines. `--dry-run` previews the JSON.
 - **Available:** guided onboarding in `docs/bootstrap-with-ai.md` and
   `docs/dev-local.md`.
-- **Improving:** richer owner, contract, ADR, and known-gap suggestions.
+- **Planned:** owner, ADR and known-gap suggestions with supporting evidence.
 - **Improving:** shorter, more guided first-run workflows and prompts.
 
 **Rules:**

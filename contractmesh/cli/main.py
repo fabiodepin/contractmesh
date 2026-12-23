@@ -1047,24 +1047,50 @@ def cmd_docs_impact(args: argparse.Namespace) -> int:
 
 
 def cmd_bootstrap(args: argparse.Namespace) -> int:
+    from contractmesh.engine.sync import sync_index
+
     if not args.suggest:
         print("Usage: contractmesh bootstrap --suggest [--repo NAME] [--index] [--dry-run]")
         return 2
     workspace = resolve_workspace_arg(args)
-    if args.index:
-        run_build(workspace)
     try:
-        manifest, _ = load_index(workspace)
-    except IndexNotFoundError:
-        run_build(workspace)
-        manifest, _ = load_index(workspace)
-    payload = suggest_bootstrap(workspace, manifest, repo_filter=args.repo)
-    out = write_bootstrap_suggestions(workspace, payload)
+        if args.repo is not None:
+            names = {repo["name"] for repo in load_workspace_manifest(workspace)["repos"]}
+            if args.repo not in names:
+                print(f"Unknown repository: {args.repo}", file=sys.stderr)
+                return 2
+        if args.index or not workspace_layout(workspace).manifest_path.is_file():
+            sync_index(workspace, force=True, quiet=True)
+        manifest, local = load_index(workspace)
+        payload = suggest_bootstrap(workspace, manifest, repo_filter=args.repo, local=local)
+        if args.dry_run:
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+            return 0
+        out = write_bootstrap_suggestions(workspace, payload)
+    except (IndexNotFoundError, OSError, ValueError, subprocess.CalledProcessError) as exc:
+        print(f"Bootstrap failed: {exc}", file=sys.stderr)
+        return 1
+    summary = payload["summary"]
+    sources = summary["files_by_source"]
+    print(f"{len(payload['contracts'])} draft candidates from {summary['files_scanned']} files "
+          f"({sources.get('indexed', 0)} indexed, {sources.get('validation_scan', 0)} scanned for constraints)")
+    shown = set()
+    for item in payload["contracts"]:
+        kind = item["kind"]
+        if kind not in shown:
+            shown.add(kind)
+            loc = item["evidence"][0]
+            title = item["title"]
+            print(f"  {kind} ({summary['by_kind'][kind]})  {title[:140]}{'...' if len(title) > 140 else ''}")
+            print(f"    {loc['path']}:{loc['line']}")
+    if summary["files_skipped"]:
+        print("Skipped files  " + ", ".join(f"{k}={v}" for k, v in summary["files_skipped"].items()))
+    if summary["files_skipped"].get("stale"):
+        print("Run contractmesh sync to refresh stale files.")
+    if not shown:
+        print("No supported evidence found. Check index coverage and the selected repository.")
     print(f"[ok] Draft suggestions written to {out.relative_to(workspace)}")
     print(TRUST_BOOTSTRAP_NOTE)
-    print("Review before copying anything into docs/contracts/.")
-    if args.dry_run:
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -1258,13 +1284,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_bootstrap = sub.add_parser(
         "bootstrap",
-        help="suggest draft contracts, ADRs, and gaps",
-        description="Draft-only suggestions under .contractmesh/generated/ (never auto-confirms).",
+        help="suggest draft contracts from local code and tests",
+        description="Review evidence-backed drafts. Never executes tests or confirms decisions.",
     )
-    p_bootstrap.add_argument("--suggest", action="store_true")
-    p_bootstrap.add_argument("--repo")
-    p_bootstrap.add_argument("--dry-run", action="store_true")
-    p_bootstrap.add_argument("--index", action="store_true")
+    p_bootstrap.add_argument("--suggest", action="store_true", help="generate review candidates")
+    p_bootstrap.add_argument("--repo", help="only analyze files in this declared repository")
+    p_bootstrap.add_argument("--dry-run", action="store_true", help="print JSON without writing suggestions.json")
+    p_bootstrap.add_argument("--index", action="store_true", help="rebuild the index first")
     p_bootstrap.set_defaults(func=cmd_bootstrap)
 
     p_docs = sub.add_parser(
