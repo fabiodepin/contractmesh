@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 from contractmesh.cli.mcp_config import CLIENTS, cli_executable, render_config
-from contractmesh.cli.pr import register_pr
+from contractmesh.cli.pr import coverage_lines, register_pr
 from contractmesh.engine.bootstrap_history import DEFAULT_HISTORY, validate_history_limit
 from contractmesh.engine.bootstrap_review import review_brief, validate_review_options
 from contractmesh.engine.bootstrap_suggest import suggest_bootstrap, write_bootstrap_suggestions
@@ -653,6 +653,8 @@ def cmd_spec_validate(args: argparse.Namespace) -> int:
         print(f"Risk      {result['risk'] or 'unassessed'}")
         check = result["conflict_check"]
         print(f"Behavior  {check['status']} | comparisons {check['comparisons']}")
+        for line in coverage_lines(result["coverage"]):
+            print(line)
         for conflict in result["potential_conflicts"]:
             calculation = ""
             if conflict["rule"] == "capacity":

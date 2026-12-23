@@ -66,8 +66,8 @@ contract, implementation and tests together.
 
 | Exit | Report status | Meaning |
 | --- | --- | --- |
-| 0 | `passed` | At least one applicable obligation or comparison ran without a blocking finding or review flag. |
-| 0 | `review` | Inspect the evidence, outstanding references, changed decisions or warnings. |
+| 0 | `passed` | Every in-scope path received a check, with no recorded coverage gaps, blocking findings or review flags. |
+| 0 | `review` | Inspect partial coverage, outstanding references, changed decisions or warnings. |
 | 0 | `not_assessed` | No applicable obligation or supported comparison ran and there are no other review flags. |
 | 1 | `blocked` | A `block` obligation failed, or `--fail-on-conflict` was set and a potential conflict was detected. |
 | 2 | `error` | The command could not complete, for example due to missing history or an invalid configuration. |
@@ -78,10 +78,40 @@ heuristic findings too. A successful job alone cannot establish compliance.
 Check coverage and excluded paths before drawing conclusions.
 
 Use `--json` to capture the exact revisions in `git`, scoped `paths`,
-`excluded_count`, `decision_changes`, `completion`, `documentation_impact`,
+`excluded_count`, `coverage`, `decision_changes`, `completion`, `documentation_impact`,
 `proposals`, `code_limits`, `comparisons` and the `potential_conflicts` count.
 The report may include proposal text and contract excerpts. Store it as
 project data and avoid posting raw JSON to the CI log.
+
+### Read the coverage report
+
+The development checkout adds `coverage` and requests review for partial
+coverage. The PyPI version pinned below (0.4.0) predates this change.
+
+`coverage.checked_paths` counts changed paths with at least one structural
+check or quantitative comparison, including failed checks. `total_paths`
+counts all changed paths in scope. Excluded paths stay outside both counts.
+Look at `coverage.paths` for the checks (`obligation`, `proposal` or
+`code_limit`) and gaps on each path. An unchanged proposal file can provide
+context for its feature without counting toward changed paths.
+
+| `coverage.status` | Meaning |
+| --- | --- |
+| `assessed` | Every path received a check and the engine recorded no gaps. Other behavior still needs tests. |
+| `partial` | At least one check ran, but some path or recognized constraint still needs review. |
+| `not_assessed` | No path received a supported check. |
+
+For example, a page imports the required shell and a service changes
+`MAX_ITEMS = 80` to `MAX_ITEMS = 100 + 25`. The shell check passes. For a
+linked limit of 80, the service gets `unsupported_expression` with the
+location of the rule. The engine does not evaluate the expression. The
+report shows `partial` (1/2 paths) and requests `review` even with
+`--fail-on-conflict`. A separate blocking finding still takes precedence.
+
+Two changes in one file can also produce `partial` coverage (1/1 paths).
+Check `gaps` for ambiguous assignments, removed or renamed constants,
+baseline mismatches and [unmatched quantities](spec-driven.md). A path with
+no applicable check and no more specific reason gets `no_applicable_check`.
 
 ## Configure CI
 

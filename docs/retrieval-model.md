@@ -171,6 +171,7 @@ one line. Consider this contract.
 ```markdown
 The email field placeholder is `Login`.
 There is **no** `SecurityPage`.
+With no `SessionContext` on the request, the resolver falls back to UTC.
 The toolbar label is `Preview`. Render `Preview` in the content area.
 ```
 
@@ -186,6 +187,10 @@ English phrases and selected Portuguese phrases such as `não existe` and
   With drift enabled the finding is `declared_absence`. A same-name test
   or a `ServiceImpl` fallback alone cannot trigger that warning. Check
   whether the declaration is relevant to the scope of the statement.
+- The request can lack a `SessionContext` even when the class exists.
+  A nearby fallback in the same clause keeps this reference eligible for
+  linking. The same applies to “Sem `SessionContext` de usuário, a rotina
+  usa o valor padrão.” An explicit removal still triggers the absence check.
 - The second mention of `Preview` keeps normal resolution eligible. An
   explicit `related_anchors` entry or a `symbol_bindings` selection also
   preserves the normal checks, including diagnostics for stale bindings.

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .change_bindings import ChangeBindingsError, load_binding_registry, resolve_change_bindings
 from .change_specs import identify
+from .check_coverage import CheckCoverage
 from .documentation_impact import compute_documentation_impact
 from .git_workspace_tools import GitCommandError
 from .index_policy import load_index_policy
@@ -23,22 +24,32 @@ from .workspace_manifest import load_workspace_manifest, repo_specs
 from .workspace_search import load_index
 
 
-_CONSTANT = re.compile(
+_ASSIGNMENT = re.compile(
     r"^\s*(?:(?:public|private|protected|static|final|const|export|internal|int|long|var|val)\s+)*"
-    r"([A-Z][A-Z0-9_]{2,})\s*(?::\s*(?:int|number))?\s*=\s*(\d{1,9})[Ll]?\s*;?\s*$"
+    r"([A-Z][A-Z0-9_]{2,})\s*(?::\s*(?:int|number))?\s*=(?!=|>)\s*(.*)$"
 )
+_INTEGER = re.compile(r"(\d{1,9})[Ll]?\s*;?\s*")
 
 
-def _literals(path: str, text: str) -> dict:
-    """Skip expressions and ambiguous assignments. A matching number alone has no meaning."""
+def _literals(path: str, text: str, *, skipped: dict | None = None) -> dict:
+    """Recognize unique literals. Record unsupported assignments without evaluating them."""
     values = defaultdict(list)
     for line, raw in enumerate(mask_source(path, text).splitlines(), 1):
-        if match := _CONSTANT.fullmatch(raw):
-            values[match[1]].append((int(match[2]), line))
-    return {name: entries[0] for name, entries in values.items() if len(entries) == 1}
+        if match := _ASSIGNMENT.fullmatch(raw):
+            values[match[1]].append((match[2], line))
+    literals = {}
+    for name, entries in values.items():
+        value, line = entries[0]
+        if len(entries) == 1 and (literal := _INTEGER.fullmatch(value)):
+            literals[name] = (int(literal[1]), line)
+        elif skipped is not None:
+            reason = "multiple_assignments" if len(entries) > 1 else "unsupported_expression"
+            skipped[name] = (reason, line)
+    return literals
 
 
-def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str]) -> list[dict]:
+def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str],
+                 coverage: CheckCoverage) -> list[dict]:
     """Check changed integer constants explicitly named in linked decisions."""
     by_id = {doc["id"]: doc for doc in documents}
     links = defaultdict(set)
@@ -48,8 +59,10 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
     comparisons = []
     for path in sorted(links):
         old = _literals(path, previous[path])
-        new = _literals(path, (workspace / path).read_text(encoding="utf-8", errors="replace"))
-        changed = {k for k in old.keys() & new.keys() if old[k][0] != new[k][0]}
+        skipped = {}
+        text = (workspace / path).read_text(encoding="utf-8", errors="replace")
+        new = _literals(path, text, skipped=skipped)
+        changed = {k for k in old if k not in new or old[k][0] != new[k][0]}
         if not changed:
             continue
         for doc_id in sorted(links[path]):
@@ -64,15 +77,22 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                 if len(names) != 1 or names[0] not in changed:
                     continue
                 name = names[0]
+                evidence = {"path": doc["path"], "line": source["line"],
+                            "doc_id": doc_id, "trust_level": doc["trust_level"]}
                 if old[name][0] != rule.value:
+                    coverage.skipped(path, "baseline_mismatch", name=name, evidence=evidence)
+                    continue
+                if name not in new:
+                    reason, line = skipped.get(name, ("removed_or_renamed", None))
+                    coverage.skipped(path, reason, name=name, line=line, evidence=evidence)
                     continue
                 value, line = new[name]
+                coverage.checked(path, "code_limit")
                 comparisons.append({
                     "path": path, "line": line, "name": name, "previous": old[name][0], "value": value,
                     "rule": rule.rule, "limit": rule.value, "unit": rule.unit,
                     "potential_conflict": violates_bound(rule.rule, value, rule.value),
-                    "evidence": {"path": doc["path"], "line": source["line"],
-                                 "doc_id": doc_id, "trust_level": doc["trust_level"]},
+                    "evidence": evidence,
                 })
     return comparisons
 
@@ -90,7 +110,7 @@ def _specs(workspace: Path, documents: list[dict], changed: set[str]) -> list[di
             raise ValueError("Could not validate an indexed proposal.")
         results.append({k: review[k] for k in (
             "provider", "scope", "status", "risk", "pending_references", "skipped_symbols",
-            "conflict_check", "potential_conflicts",
+            "conflict_check", "potential_conflicts", "coverage",
         )})
     return results
 
@@ -123,7 +143,14 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool) -> di
     specs = _specs(workspace, docs, set(snapshot.changed))
     indexed = {d["path"] for d in docs if d["kind"] == "change_spec"}
     skipped = [p for p in snapshot.changed if p not in indexed and identify(p, policy)]
-    limits = _code_limits(workspace, docs, snapshot.previous_code)
+    coverage = CheckCoverage(snapshot.changed)
+    coverage.merge(completion["coverage"], snapshot.prefix)
+    for spec in specs:
+        coverage.merge(spec["coverage"])
+    for path in skipped:
+        coverage.skipped(path, "unindexed_proposal")
+    limits = _code_limits(workspace, docs, snapshot.previous_code, coverage)
+    assessed = coverage.report()
     impact = compute_documentation_impact(manifest=index, changed_paths=snapshot.changed, bindings=bindings)
     conflicts = sum(len(s["potential_conflicts"]) for s in specs) + sum(c["potential_conflict"] for c in limits)
     comparisons = len(limits) + sum(s["conflict_check"]["comparisons"] for s in specs)
@@ -133,7 +160,9 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool) -> di
           or impact["required_reviews"]
           or snapshot.decision_changes or any(s["status"] != "review" for s in specs)):
         status = "review"
-    elif not comparisons and not completion["applicable_obligations"]:
+    elif assessed["status"] == "partial":
+        status = "review"
+    elif assessed["status"] == "not_assessed":
         status = "not_assessed"
     else:
         status = "passed"
@@ -143,7 +172,7 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool) -> di
         "completion": completion, "documentation_impact": impact, "proposals": specs,
         "unindexed_proposals": skipped,
         "code_limits": limits, "comparisons": comparisons, "potential_conflicts": conflicts,
-        "fail_on_conflict": fail_on_conflict,
+        "coverage": assessed, "fail_on_conflict": fail_on_conflict,
     }
 
 

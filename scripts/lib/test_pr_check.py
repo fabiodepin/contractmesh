@@ -143,6 +143,63 @@ class PullRequestTests(unittest.TestCase):
         value = _literals("src/ex.java", "// comment\nstatic final int MAX_ITEMS = 900; // rows\n")
         self.assertEqual(value["MAX_ITEMS"], (900, 2))
 
+    def test_unassessed_limit_is_visible_even_when_another_check_passes(self):
+        self.write(CODE, self.read(CODE).replace("MAX_ITEMS = 80", "MAX_ITEMS = 100 + 25"))
+        self.commit()
+        alone = self.check(fail_on_conflict=True)
+        self.assertEqual(alone["status"], "not_assessed")
+        self.write(PAGE, 'import { Shell } from "../Shell";\n')
+        self.commit()
+        result = self.check(fail_on_conflict=True)
+        self.assertEqual(result["completion"]["status"], "passed")
+        self.assertEqual(result["status"], "review")
+        self.assertEqual(result["potential_conflicts"], 0)
+        coverage = result["coverage"]
+        self.assertEqual((coverage["status"], coverage["checked_paths"], coverage["total_paths"]),
+                         ("partial", 1, 2))
+        code, page = coverage["paths"]
+        self.assertEqual((page["path"], page["checks"]), (PAGE, ["obligation"]))
+        gap, = code["gaps"]
+        self.assertEqual((code["path"], gap["name"], gap["reason"], gap["line"]),
+                         (CODE, "MAX_ITEMS", "unsupported_expression", 1))
+        self.assertEqual(gap["evidence"]["path"], RULE)
+        exit_code, text = self.cli("--fail-on-conflict")
+        self.assertEqual(exit_code, 0)
+        for snippet in ("Coverage  partial", CODE, "MAX_ITEMS", "unsupported_expression"):
+            self.assertIn(snippet, text)
+        self.assertEqual(json.loads(self.cli("--fail-on-conflict", "--json")[1]), result)
+
+    def test_renamed_limit_and_ambiguous_assignment_are_not_compared(self):
+        for replacement, reason in (
+            ("OTHER_LIMIT = 125", "removed_or_renamed"),
+            ("MAX_ITEMS = 125\nMAX_ITEMS = 80", "multiple_assignments"),
+            ("MAX_ITEMS = 125\nMAX_ITEMS = get_limit()", "multiple_assignments"),
+        ):
+            with self.subTest(reason=reason):
+                self.write(CODE, replacement + "\nclass ExampleService: pass\n")
+                self.commit()
+                result = self.check(fail_on_conflict=True)
+                self.assertEqual(result["comparisons"], 0)
+                self.assertEqual(result["coverage"]["status"], "not_assessed")
+                self.assertEqual(result["coverage"]["paths"][0]["gaps"][0]["reason"], reason)
+
+    def test_partial_coverage_for_two_limits_on_the_same_path(self):
+        self.write(RULE, self.read(RULE) + "| `pages` | Maximum 10 (`MAX_PAGES`) |\n")
+        self.write(CODE, "MAX_PAGES = 10\n" + self.read(CODE))
+        base = self.commit()
+        self.write(CODE, self.read(CODE).replace("= 10", "= 7").replace("= 80", "= calculate()"))
+        self.commit()
+        result = check_pull_request(self.root, base, fail_on_conflict=True)
+        self.assertEqual((result["comparisons"], result["status"]), (1, "review"))
+        self.assertEqual(result["coverage"]["status"], "partial")
+        path, = result["coverage"]["paths"]
+        self.assertEqual(path["checks"], ["code_limit"])
+        self.assertEqual(path["gaps"][0]["name"], "MAX_ITEMS")
+        self.write(CODE, self.read(CODE).replace("= 7", "= 20"))
+        self.commit()
+        blocked = check_pull_request(self.root, base, fail_on_conflict=True)
+        self.assertEqual((blocked["status"], blocked["coverage"]["status"]), ("blocked", "partial"))
+
     def test_disabled_provider_is_visible_even_with_a_passing_check(self):
         path = "specs/002-catalog/spec.md"
         self.write("contractmesh.yml", self.read("contractmesh.yml").replace("    - spec-kit\n", ""))
@@ -155,6 +212,28 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual(report["completion"]["status"], "passed")
         self.assertEqual(report["status"], "review")
         self.assertEqual(report["unindexed_proposals"], [path])
+        self.assertEqual(report["coverage"]["status"], "partial")
+
+    def test_unchanged_spec_sibling_does_not_cover_a_changed_plan(self):
+        self.write(SPEC, "FR-001: Allow 60 items.\nAPP-CONTRACT-001\n")
+        base = self.commit()
+        self.write("specs/001-delivery/plan.md", "Implement FR-001.")
+        self.write(PAGE, 'import { Shell } from "../Shell";\n')
+        self.commit()
+        report = check_pull_request(self.root, base)
+        self.assertGreater(report["comparisons"], 0)
+        self.assertEqual(report["coverage"]["status"], "partial")
+        self.assertEqual(report["status"], "review")
+        self.assertNotIn(SPEC, [row["path"] for row in report["coverage"]["paths"]])
+
+    def test_unchecked_source_does_not_hide_behind_a_passing_check(self):
+        self.write("src/other.py", "def work(): pass\n")
+        self.write(PAGE, 'import { Shell } from "../Shell";\n')
+        self.commit()
+        result = self.check()
+        self.assertEqual(result["coverage"]["status"], "partial")
+        self.assertEqual(result["status"], "review")
+        self.assertIn("src/other.py  no_applicable_check", self.cli()[1])
 
     def test_change_binding_is_read_from_destination(self):
         path = "docs/contracts/APP-CONTRACT-001.bindings.yml"
@@ -252,3 +331,5 @@ index:
         result = check_pull_request(parent, "main", repo="api")
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(result["paths"], ["workspace/" + PAGE])
+        self.assertEqual(result["coverage"]["status"], "assessed")
+        self.assertEqual(result["coverage"]["paths"][0]["path"], "workspace/" + PAGE)

@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -144,6 +144,7 @@ class CompletionResult:
     agent_policy: AgentPolicy
     applicable_obligations: int = 0
     verification: VerificationKind = "no_applicable_obligations"
+    coverage: dict = field(default_factory=dict, hash=False)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -152,6 +153,7 @@ class CompletionResult:
             "requires_ack": self.requires_ack,
             "applicable_obligations": self.applicable_obligations,
             "verification": self.verification,
+            "coverage": self.coverage,
             "obligations": [item.as_dict() for item in self.obligations],
             "agent_policy": self.agent_policy.as_dict(),
         }

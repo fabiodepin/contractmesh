@@ -21,6 +21,20 @@ def register_pr(sub) -> None:
     check.set_defaults(func=cmd_pr_check)
 
 
+def coverage_lines(coverage: dict):
+    yield (f"Coverage  {coverage['status']}  {coverage['checked_paths']}/{coverage['total_paths']} "
+           "in-scope paths with at least one check")
+    for row in coverage["paths"]:
+        path = row["path"]
+        for gap in row["gaps"]:
+            location = f"{path}:{gap['line']}" if gap.get("line") else path
+            subject = gap.get("name") or gap.get("unit") or gap.get("obligation_id")
+            evidence = gap.get("evidence")
+            source = f"  {evidence['path']}:{evidence['line']}" if evidence else ""
+            detail = f"{subject}  " if subject else ""
+            yield f"  Not assessed  {location}  {detail}{gap['reason']}{source}"
+
+
 def _lines(report: dict):
     if "error" in report:
         yield "Error  " + report["error"]["message"]
@@ -28,6 +42,7 @@ def _lines(report: dict):
     git = report["git"]
     yield f"ContractMesh PR  {report['status']}  {git['base'][:12]}...{git['head'][:12]}"
     yield f"Paths  {len(report['paths'])} in scope, {report['excluded_count']} excluded"
+    yield from coverage_lines(report["coverage"])
     completion = report["completion"]
     yield f"Obligations  {completion['applicable_obligations']}  {completion['verification']}"
     for item in completion["obligations"]:
@@ -60,7 +75,7 @@ def _lines(report: dict):
         state = "Potential conflict" if item["potential_conflict"] else "Compared"
         yield (f"  {state}  {item['path']}:{item['line']}  {item['name']}  "
                f"{item['previous']} -> {item['value']}  {source['path']}:{source['line']}")
-    if not report["comparisons"] and not completion["applicable_obligations"]:
+    if report["coverage"]["status"] == "not_assessed":
         yield "No applicable checks established compliance. Review coverage manually."
 
 

@@ -437,6 +437,8 @@ The job fails when a `block` obligation is violated. Potential conflicts
 request review by default. Add `--fail-on-conflict` to make them blocking too.
 Check the report even when CI passes. A `not_assessed` result means no
 applicable obligation or supported comparison ran.
+The development checkout also reports [coverage by changed file](docs/pull-requests.md#read-the-coverage-report).
+Partial coverage requests `review` even when every completed check passes.
 [See CI setup and exit codes](docs/pull-requests.md).
 
 **After a merge**, sync the updated destination checkout. For a merged

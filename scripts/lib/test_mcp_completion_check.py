@@ -56,6 +56,7 @@ class TestMcpCompletionCheck(unittest.TestCase):
         self.assertEqual(payload["obligations"], [])
         self.assertEqual(payload["applicable_obligations"], 0)
         self.assertEqual(payload["verification"], "no_applicable_obligations")
+        self.assertEqual(payload["coverage"]["status"], "not_assessed")
         self.assertNotIn("error", payload)
 
     def test_engine_mcp_parity_passing_path(self) -> None:
@@ -69,6 +70,19 @@ class TestMcpCompletionCheck(unittest.TestCase):
     def test_engine_mcp_parity_non_applicable_path(self) -> None:
         paths = ["src/utils/Helper.ts"]
         self.assertEqual(self._engine(paths), self._mcp(paths))
+
+    def test_coverage_is_separate_from_the_obligation_verdict(self):
+        paths = ["src/utils/Helper.ts", "src/pages/UserPage.tsx"]
+        result = self._mcp(paths)
+        self.assertEqual(result, self._engine(paths))
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["coverage"]["status"], "partial")
+        self.assertEqual(result["coverage"]["checked_paths"], 1)
+        page, helper = result["coverage"]["paths"]
+        self.assertEqual(page["checks"], ["obligation"])
+        self.assertEqual(helper["checks"], [])
+        self.assertEqual(helper["path"], paths[0])
+        self.assertEqual(helper["gaps"], [{"reason": "no_applicable_check"}])
 
     def test_allowed_path_success_shape(self) -> None:
         payload = self._mcp(["src/pages/UserPage.tsx"])

@@ -14,6 +14,19 @@ def compare(proposal, constraint, artifact="spec"):
 
 
 class ConflictTests(unittest.TestCase):
+    def test_multiple_claims_in_one_file_have_separate_coverage(self):
+        result = compare("FR-001: Allow 60 items.\nFR-002: Accept 3 records.", "Maximum 80 items.")
+        self.assertTrue(result["behavior_checked"])
+        self.assertEqual(result["coverage"]["status"], "partial")
+        path, = result["coverage"]["paths"]
+        self.assertEqual(path["checks"], ["proposal"])
+        self.assertEqual(path["gaps"], [{"reason": "no_matching_constraint", "unit": "records", "line": 2}])
+
+        ambiguous = compare("FR-001: Allow 60 items.", "Maximum 80 items.\nMaximum 90 items.")
+        self.assertEqual(ambiguous["coverage"]["status"], "not_assessed")
+        row, = ambiguous["coverage"]["paths"]
+        self.assertEqual(row["gaps"][0]["reason"], "ambiguous_constraint")
+
     def test_minimums_are_compared_in_the_right_direction(self):
         for statement, rule in (
             ("Accept 4 characters.", "Minimum 8 characters."),
@@ -53,6 +66,7 @@ class ConflictTests(unittest.TestCase):
         self.assertEqual(result["conflict_check"], {
             "status": "potential_conflict", "comparisons": 1, "advisory": True,
         })
+        self.assertEqual(result["coverage"]["status"], "assessed")
         conflict, = result["potential_conflicts"]
         self.assertEqual((conflict["rule"], conflict["unit"]), ("upper_bound", "items"))
         self.assertEqual((conflict["proposed"], conflict["limit"]), (120, 80))

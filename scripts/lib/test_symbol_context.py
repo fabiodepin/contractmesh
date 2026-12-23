@@ -73,6 +73,32 @@ class TestSymbolContext(unittest.TestCase):
         self.assertIn("[WARN]", out.getvalue())
         self.assertFalse(sync_index(self.root, quiet=True))
 
+    def test_runtime_fallback_keeps_reference_and_real_absence_still_warns(self):
+        self.write("src/SessionContext.java", "public class SessionContext {}")
+        self.write("src/OldContext.java", "public class OldContext {}")
+        issues = self.build("""Sem `SessionContext` de utilizador, `resolveZone` cai no valor padrão.
+Sem `OldContext`. Não reintroduzir `OldContext`.""")
+        self.assertNotIn("SessionContext", issues)
+        self.assertEqual(self.impacted("SessionContext"), [self.doc["path"]])
+        self.assertEqual([i["symbol"] for i in self.conflicts], ["OldContext"])
+        self.assertTrue(issues["OldContext"]["possible_contradiction"])
+        self.assertNotIn("SessionContext", self.doc["symbol_mentions"])
+
+    def test_runtime_cues_are_scoped_to_the_current_mention(self):
+        self.write("src/views.tsx", "function SessionState() {}\nfunction OldPanel() {}")
+        for text in (
+            "**Sem** `SessionState` de usuário, a rotina usa o valor padrão.",
+            "With no `SessionState` on the request, the resolver falls back to UTC.",
+            "A request with **no** `SessionState` uses the default timezone.",
+            "Sem `SessionState`, o serviço recorre ao valor padrão.",
+        ):
+            with self.subTest(text=text):
+                issues = self.build(text + " Sem `OldPanel`.")
+                self.assertNotIn("SessionState", issues)
+                self.assertTrue(issues["OldPanel"]["possible_contradiction"])
+        issues = self.build("Sem `OldPanel` no projeto. A tela usa outro componente.")
+        self.assertTrue(issues["OldPanel"]["possible_contradiction"])
+
     def test_label_beats_import_and_supplemental_component(self):
         self.write("src/Other.tsx", "import { Login } from 'other-sdk'")
         text = "The field placeholder is generic (`Login` / i18n `auth.emailPlaceholder`)."

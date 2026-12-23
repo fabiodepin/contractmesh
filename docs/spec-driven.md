@@ -164,6 +164,15 @@ available as review context. Free-form language, exceptions, conditional
 limits and unit conversions require manual review. The checks are advisory
 and leave the preflight score, confirmation policy and exit code unchanged.
 
+In the development checkout, `spec validate --json` and the MCP tool
+`validate_change_spec` return [coverage](pull-requests.md#read-the-coverage-report)
+for each artifact in the feature. A file with no recognized quantity gets
+`no_supported_quantity`. For a recognized quantity, `no_matching_constraint`
+means the engine found no applicable limit and `ambiguous_constraint` means
+it found competing limits. Check the unit and line in `gaps`. One compatible
+comparison can coexist with an unchecked quantity in the same file. In that
+case `behavior_checked` is true and `coverage.status` is `partial`.
+
 For CI, [check the pull request](pull-requests.md) against the destination
 branch. One command covers changed proposals, structural obligations and
 changes to documented integer constants.

@@ -182,7 +182,8 @@ async def check_changes(client):
         assert spec["conflict_check"]["comparisons"] > 0
         if size == 40:
             assert not spec["potential_conflicts"]
-            assert json.loads(cli(*pr, "--fail-on-conflict"))["status"] == "passed"
+            passed = json.loads(cli(*pr, "--fail-on-conflict"))
+            assert passed["status"] == "passed" and passed["coverage"]["status"] == "assessed"
         else:
             assert spec["potential_conflicts"][0]["limit"] == 40
             assert json.loads(cli(*pr))["status"] == "review"
@@ -193,6 +194,13 @@ async def check_changes(client):
     promotion = json.loads(cli("spec", "suggest-promotions", SPEC, "--base", base, "--json"))
     assert promotion == await call(client, "suggest_spec_promotions", path=SPEC, base=base)
     assert promotion["status"] == "needs_reconciliation" and not promotion["suggestions"]
+    write(SPEC, "FR-001: Allow 40 items in `BatchService`.\nAPP-CONTRACT-001\n")
+    write(SERVICE, service.replace("= 40", "= 40 + 40"))
+    commit()
+    partial = json.loads(cli(*pr, "--fail-on-conflict"))
+    assert partial["status"] == "review" and partial["coverage"]["status"] == "partial"
+    assert any(g["reason"] == "unsupported_expression"
+               for p in partial["coverage"]["paths"] if p["path"] == SERVICE for g in p["gaps"])
     print("Installed package passed spec, PR and post-merge checks")
 
 

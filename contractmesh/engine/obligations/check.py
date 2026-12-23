@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Iterable
 
+from contractmesh.engine.check_coverage import CheckCoverage
 from contractmesh.engine.index_policy import IndexPolicy
 
 from .aggregate import aggregate_completion_result
@@ -36,8 +38,15 @@ def completion_check(
         paths = normalize_paths_changed(paths_changed)
 
     applicable = resolve_applicable_obligations(paths, registry)
-    evaluations = [
-        evaluate_obligation(obligation, matched_paths, workspace)
-        for obligation, matched_paths in applicable
-    ]
-    return aggregate_completion_result(evaluations)
+    coverage = CheckCoverage(paths)
+    evaluations = []
+    for obligation, matched_paths in applicable:
+        result = evaluate_obligation(obligation, matched_paths, workspace)
+        evaluations.append(result)
+        verified = {e.path for e in result.evidence if e.type != "unresolved"}
+        for path in matched_paths:
+            if path in verified:
+                coverage.checked(path, "obligation")
+            else:
+                coverage.skipped(path, "unresolved_obligation", obligation_id=result.id)
+    return replace(aggregate_completion_result(evaluations), coverage=coverage.report())

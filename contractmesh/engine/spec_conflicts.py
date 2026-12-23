@@ -5,6 +5,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
+from .check_coverage import CheckCoverage
 from .spec_extraction import proposed_statements, visible_lines
 
 
@@ -202,7 +203,15 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
 
     comparisons = set()
     findings = {}
+    coverage = CheckCoverage(d["path"] for d in files)
+    # A request for one quantity probes both bounds. One matching bound is
+    # sufficient, but a conflicting set of limits still needs human review.
+    claims = set()
+    checked = set()
+    ambiguous = set()
     for (rule, unit, count, capacity), claim in _claims(files):
+        location = (claim["path"], claim["line"], unit)
+        claims.add(location)
         scope = scopes[claim["path"]]
         item = capacity[0] if capacity else ""
         limits = defaultdict(list)
@@ -211,7 +220,11 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
                 limits[value].append(source)
         # Different limits for the same field may describe separate operations.
         if len(limits) != 1:
+            if limits:
+                ambiguous.add(location)
             continue
+        checked.add(location)
+        coverage.checked(claim["path"], "proposal")
         value, evidence = next(iter(limits.items()))
         proposed = count * value if capacity else count
         limit = capacity[1] if capacity else value
@@ -229,9 +242,16 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         finding["proposal"].append(claim)
     for finding in findings.values():
         finding["evidence"] = _closest(finding["evidence"], finding["proposal"])
+    for location in sorted((claims - checked) | ambiguous):
+        path, line, unit = location
+        reason = "ambiguous_constraint" if location in ambiguous else "no_matching_constraint"
+        coverage.skipped(path, reason, line=line, unit=unit)
+    for path in sorted(set(scopes) - {claim[0] for claim in claims}):
+        coverage.skipped(path, "no_supported_quantity")
     status = "no_conflict_detected" if comparisons else "not_assessed"
     return {
         "behavior_checked": bool(comparisons),
+        "coverage": coverage.report(),
         "conflict_check": {
             "status": "potential_conflict" if findings else status,
             "comparisons": len(comparisons), "advisory": True,

@@ -31,6 +31,16 @@ _ABSENT_AFTER = re.compile(
     r"^\s+(?:(?:does not exist|is absent|has been removed|(?:was|is|are|were) removed|"
     r"não existe|foi removid[ao]|apagad[ao])\b|\((?:removed|removid[ao])\))", re.I
 )
+# A request can lack a value even though the type is present in the repository.
+# Require a fallback in this clause, with no intervening sentence or table cell.
+_WITHOUT_VALUE = re.compile(r"\b(?:sem|with no)\s+$", re.I)
+_FALLBACK = re.compile(
+    r"^(?:\s+(?:d[eo] (?:utilizador|usuário|sessão|requisição)|"
+    r"(?:in|on|for) (?:the |a )?(?:request|session|user)))?"
+    r"(?:\s*,\s*(?:[`\w-]+\s+){0,5}|\s+)"
+    r"(?:cai (?:no|na|em)|recorre (?:ao|à|a)|usa (?:o |a )?(?:valor )?padrão|"
+    r"falls? back to|defaults? to|uses? (?:the |a )?default)\b", re.I
+)
 _REMOVED_CELL = re.compile(r"^\s*\|\s*(?:removid[ao]|removed)\s*(?:[|—–-]|$)", re.I)
 # Only adjacent inline names can share a trailing predicate across a soft wrap.
 _REMOVED_LIST = re.compile(
@@ -132,8 +142,7 @@ def _header(name: str, left: str, right: str, before: str, host_route: bool) -> 
 
 def mention_category(name: str, before: str, after: str, *, host_route: bool = False) -> str:
     # Keep the emphasis signal in **no** before normalizing Markdown for other cues.
-    if "**" in before and _ABSENCE.search(before):
-        return "absence"
+    emphasized_absence = "**" in before and _ABSENCE.search(before)
     before = before.replace("**", "")
     after = after.replace("**", "")
     if _REMOVED_LIST.match(after):
@@ -144,8 +153,11 @@ def mention_category(name: str, before: str, after: str, *, host_route: bool = F
     if re.search(r"\bnão (?:entra|inclui)\s+$", before, re.I) and re.match(
             r"\s*\(campo inexistente na UI\b", after, re.I):
         return "absence"
-    if (_ABSENCE.search(before) or _ABSENT_AFTER.search(after)
-            or (before.lstrip().startswith("|") and _REMOVED_CELL.match(after))):
+    if _ABSENT_AFTER.search(after) or (before.lstrip().startswith("|") and _REMOVED_CELL.match(after)):
+        return "absence"
+    if emphasized_absence or _ABSENCE.search(before):
+        if _WITHOUT_VALUE.search(before) and _FALLBACK.match(after):
+            return "reference"
         return "absence"
     if _LABEL.search(before):
         return "label"

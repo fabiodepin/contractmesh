@@ -259,6 +259,14 @@ No `symbol` narrowing in v0.
   "requires_ack": true,
   "applicable_obligations": 1,
   "verification": "evaluated",
+  "coverage": {
+    "status": "assessed",
+    "checked_paths": 1,
+    "total_paths": 1,
+    "paths": [
+      {"path": "src/pages/UserPage.tsx", "checks": ["obligation"], "gaps": []}
+    ]
+  },
   "obligations": [
     {
       "id": "FE-UI-SHELL-001.use-shared-shell",
@@ -295,6 +303,15 @@ Aggregate `status` values: `passed` | `warning` | `blocked`.
 
 Agents must not report “everything passed” when `verification` is
 `no_applicable_obligations` — say that no applicable obligations were found.
+
+In the development checkout, `completion_check` reports
+[coverage](pull-requests.md#read-the-coverage-report) separately from
+`status` and `agent_policy`. Both passing and failing structural checks
+count. An unresolved obligation records `unresolved_obligation` and its
+ID. With no applicable obligations, `coverage.status` is `not_assessed`.
+If a page passes its import check and a helper has no applicable check,
+the obligations pass with `partial` coverage. A PR can also cover that
+helper through a supported comparison against a documented limit.
 
 | Aggregate `status` | Condition |
 | --- | --- |
@@ -479,7 +496,7 @@ A reviewer decides whether the behavior is compatible.
 
 See [spec-driven.md](spec-driven.md).
 
-## Obligation coverage (future metric)
+## Workspace-wide obligation coverage (future metric)
 
 Workspaces should eventually report how much confirmed knowledge is executable:
 
