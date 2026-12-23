@@ -1,5 +1,7 @@
 # ContractMesh
 
+<!-- mcp-name: io.github.fabiodepin/contractmesh -->
+
 [![Tests](https://github.com/fabiodepin/contractmesh/actions/workflows/checks.yml/badge.svg)](https://github.com/fabiodepin/contractmesh/actions/workflows/checks.yml)
 [![PyPI](https://img.shields.io/pypi/v/contractmesh)](https://pypi.org/project/contractmesh/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
@@ -89,6 +91,8 @@ contractmesh sync
 ```
 
 ### MCP setup
+
+[Browse the ContractMesh MCP tools on Glama](https://glama.ai/mcp/servers/fabiodepin/contractmesh).
 
 Choose your client. The generator prints settings with absolute paths
 and leaves your files untouched. Merge the entry with any existing servers.
