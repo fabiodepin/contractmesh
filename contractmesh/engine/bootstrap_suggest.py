@@ -87,6 +87,7 @@ def suggest_bootstrap(
     repo_filter: str | None = None,
     local: dict | None = None,
     history_limit: int = 0,
+    source_bytes: dict[str, bytes] | None = None,
 ) -> dict[str, Any]:
     """Use the current policy and indexed file hashes, never stored absolute paths."""
     validate_history_limit(history_limit)
@@ -142,6 +143,9 @@ def suggest_bootstrap(
         services = controllers.get((repo, path, symbol), set())
         text = content.decode("utf-8", errors="replace")
         for candidate in extract(path, text, symbol, is_test, services):
+            if source_bytes is not None:
+                # Keep the exact policy-checked snapshot for draft citations, never in JSON.
+                source_bytes[path] = content
             if history_limit and is_test:
                 test_sources[path] = text
             _add_candidate(drafts, candidate, repo, path, symbol, docs)

@@ -89,6 +89,8 @@ human is willing to promote:
   agent through `contractmesh bootstrap --agent` or `bootstrap_review` over MCP.
 - **Available:** opt-in [Git signals](docs/bootstrap-with-ai.md#local-git-history)
   for recurring changes and tests that evolve with a source file.
+- **Available:** [IDE-assisted contract drafts](docs/bootstrap-with-ai.md#draft-one-contract)
+  with snapshot checks, per-rule citations and read-only MCP previews.
 - **Available:** guided onboarding in `docs/bootstrap-with-ai.md` and
   `docs/dev-local.md`.
 - **Planned:** owner, ADR and known-gap suggestions with supporting evidence.

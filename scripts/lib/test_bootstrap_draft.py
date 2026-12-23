@@ -1,0 +1,191 @@
+"""Assisted contract generation from policy-checked evidence."""
+from __future__ import annotations
+
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from importlib.util import find_spec
+from pathlib import Path
+from unittest.mock import patch
+
+from contractmesh.cli.main import main
+from contractmesh.engine.bootstrap_draft import bootstrap_draft, save_draft
+from contractmesh.engine.bootstrap_suggest import suggest_bootstrap
+from contractmesh.engine.build_search_index import parse_front_matter
+from contractmesh.engine.sync import sync_index
+from contractmesh.engine.trust_metadata import infer_trust
+from contractmesh.engine.workspace_paths import workspace_layout
+from contractmesh.engine.workspace_search import load_index
+from scripts.lib.test_bootstrap import CONFIG, JAVA_TEST, REQUEST, SERVICE
+
+CODE = "api/src/main/java/pkg/BatchService.java"
+TEST = "api/src/test/java/pkg/BatchServiceTest.java"
+
+
+class AssistedDraftTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.put("contractmesh.yml", CONFIG)
+        self.put(CODE, SERVICE + "\n// no source here\n")
+        self.put(TEST, JAVA_TEST)
+        self.put("other/src/main/java/pkg/BatchService.java", SERVICE)
+        self.folder = workspace_layout(self.root).bootstrap_drafts_dir
+        self.group = self.index()[CODE]
+        self.context = bootstrap_draft(self.root, self.group)
+        self.proposal = {
+            **self.context["proposal_template"],
+            "title": "Maximum batch size",
+            "rules": [{"text": "Reject a batch above 40 items.", "citations": ["S1:4", "S1:5", "S2:7"]}],
+            "questions": ["Does this limit apply to imports?"],
+            "test_plan": ["Try 40 and 41 items."],
+        }
+
+    def put(self, path, text):
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+    def index(self):
+        sync_index(self.root, force=True, quiet=True)
+        manifest, local = load_index(self.root)
+        data = suggest_bootstrap(self.root, manifest, local=local)
+        return {g["path"]: g["id"] for g in data["review_groups"]}
+
+    def cli(self, *args, stdin="", code=0):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err), patch("sys.stdin", io.StringIO(stdin)):
+            actual = main(["--workspace", str(self.root), "bootstrap", "--draft", self.group, *args])
+        self.assertEqual(actual, code, err.getvalue())
+        return err.getvalue() if code else json.loads(out.getvalue())
+
+    def preview(self, **overrides):
+        return bootstrap_draft(self.root, self.group, proposal={**self.proposal, **overrides})
+
+    def test_context_is_read_only_scoped_and_excludes_raw_code(self):
+        self.assertEqual(self.cli("--repo", "api"), self.context)
+        self.assertEqual([(s["id"], s["path"]) for s in self.context["sources_consulted"]],
+                         [("S1", CODE), ("S2", TEST)])
+        self.assertEqual(self.context["trust_level"], "draft")
+        self.assertNotIn("private message", json.dumps(self.context))
+        self.assertNotIn(str(self.root), json.dumps(self.context))
+        self.assertNotIn("other/", json.dumps(self.context))
+        self.assertFalse(self.folder.exists())
+        self.assertEqual(self.context, bootstrap_draft(self.root, self.group))
+
+    def test_markdown_has_draft_authority_evidence_and_no_automatic_promotion(self):
+        preview = self.preview()
+        self.assertEqual(self.cli("--proposal", "-", stdin=json.dumps(self.proposal)), preview)
+        self.assertFalse(self.folder.exists())
+        self.assertFalse(preview["tests_executed"])
+        md = preview["markdown"]
+        meta, body = parse_front_matter(md)
+        self.assertEqual(meta["id"], preview["id"])
+        self.assertEqual(infer_trust("contract", meta["status"]), ("contract", "draft"))
+        self.assertEqual(meta["owner"], {"team": "TODO", "service": "TODO"})
+        self.assertEqual(meta["related_anchors"], ["BatchService"])
+        for text in (CODE + ":4", CODE + ":5", TEST + ":7", self.group,
+                     "## Proposed rules", "Does this limit apply", "Try 40 and 41"):
+            self.assertIn(text, body)
+        self.assertNotIn("private message", md)
+        self.assertFalse((self.root / "docs").exists())
+
+    def test_unknown_group_repo_and_untrusted_cached_report(self):
+        self.put(".contractmesh/generated/bootstrap-suggestions/suggestions.json", '{"contracts": []}')
+        self.assertEqual(self.cli(), self.context)
+        for key in ("../bad", "GROUP-0000000000000000"):
+            with self.assertRaises(ValueError):
+                bootstrap_draft(self.root, key)
+        with self.assertRaises(ValueError):
+            bootstrap_draft(self.root, self.group, repo="other")
+
+    def test_rejects_unsupported_claims_and_hostile_fields(self):
+        for fields in ({"status": "confirmed"}, {"owner": {}}, {"trust_level": "confirmed"},
+                       {"id": "../escape"}, {"markdown": "override"}, {"rules": []},
+                       {"rules": [{"text": "missing citations"}]}, {"title": "claim\nstatus: confirmed"},
+                       {"language": []}, {"questions": "none"}, {"test_plan": [""]}, {"title": " "}):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                self.preview(**fields)
+        safe = self.preview(questions=["<script> [example](target)"])
+        self.assertNotIn("<script>", safe["markdown"])
+        self.assertNotIn("[example](target)", safe["markdown"])
+
+    def test_requires_primary_source_on_every_rule_and_real_lines(self):
+        result = self.preview(rules=self.proposal["rules"] + [{"text": "Boundary", "citations": ["S1:4"]}])
+        self.assertEqual(result["rules_without_test_citations"], [2])
+        self.assertIn("No test cited for this rule", result["markdown"])
+        for citations in ([], ["S2:7"], ["S1:4", "S3:1"], ["S1:0"], ["S1:10"], ["S1:11"],
+                          ["S1:9999"], ["S1:8"], ["../../secret:1"], [None], ["S1:4\n"]):
+            with self.subTest(citations=citations), self.assertRaises(ValueError):
+                self.preview(rules=self.proposal["rules"] + [{"text": "Another rule", "citations": citations}])
+
+    def test_stale_after_reindex_or_policy_change(self):
+        self.put(CODE, SERVICE + "// same candidate, changed file\n")
+        with self.assertRaises(ValueError):
+            self.preview()
+        self.assertEqual(self.index()[CODE], self.group)
+        with self.assertRaisesRegex(ValueError, "snapshot"):
+            self.preview()
+        self.put(".contractmeshignore", "BatchService.java\n")
+        with self.assertRaises(ValueError):
+            self.preview()
+
+    def test_changed_untagged_dto_invalidates_draft(self):
+        path = "api/src/main/java/BulkRequest.java"
+        self.put(path, REQUEST)
+        group = self.index()[path]
+        context = bootstrap_draft(self.root, group)
+        proposal = {**self.proposal, "snapshot": context["proposal_template"]["snapshot"],
+                    "rules": [{"text": "Items are required", "citations": ["S1:3"]}]}
+        self.assertNotIn("related_anchors:", bootstrap_draft(self.root, group, proposal=proposal)["markdown"])
+        self.put(path, REQUEST + "// changed\n")
+        with self.assertRaisesRegex(ValueError, "snapshot"):
+            bootstrap_draft(self.root, group, proposal=proposal)
+
+    def test_test_only_group_discloses_evidence_limit(self):
+        (self.root / CODE).unlink()
+        group = self.index()[TEST]
+        context = bootstrap_draft(self.root, group)
+        proposal = {**self.proposal, "language": "pt-BR", "snapshot": context["proposal_template"]["snapshot"],
+                    "rules": [{"text": "Espera recusa", "citations": ["S1:7"]}]}
+        result = bootstrap_draft(self.root, group, proposal=proposal)
+        self.assertIn("Apenas expectativas de testes", result["markdown"])
+        self.assertNotIn("related_anchors:", result["markdown"])
+
+    def test_save_is_explicit_and_never_overwrites_or_indexes_output(self):
+        self.put("proposal.json", json.dumps(self.proposal))
+        args = ("--proposal", str(self.root / "proposal.json"), "--save")
+        result = self.cli(*args)
+        target = self.root / result["saved_to"]
+        self.assertEqual(target.parent, self.folder)
+        self.assertEqual(target.read_text(), self.preview()["markdown"])
+        target.write_text("manual review", encoding="utf-8")
+        self.assertIn("already exists", self.cli(*args, code=1))
+        self.assertEqual(target.read_text(), "manual review")
+        self.index()
+        manifest, _ = load_index(self.root)
+        self.assertFalse(any(d["kind"] == "contract" for d in manifest["documents"]))
+        self.assertFalse((self.root / "docs").exists())
+
+    def test_symlinked_destination_and_malformed_cli_input(self):
+        self.folder.parent.mkdir(parents=True, exist_ok=True)
+        self.folder.symlink_to(self.root / "other", target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            save_draft(self.root, self.preview())
+        for args, data in [(("--save",), ""), (("--proposal", "-", "--dry-run", "--save"), "{}"),
+                           (("--proposal", "-"), "invalid"), (("--proposal", "-"), "null"),
+                           (("--agent",), ""), (("--proposal", "-"), "a" * 65537)]:
+            self.assertTrue(self.cli(*args, stdin=data, code=1))
+        self.assertFalse(list((self.root / "other").glob("*.md")))
+
+    @unittest.skipUnless(find_spec("mcp"), "optional MCP dependency")
+    def test_mcp_cli_parity_and_never_writes(self):
+        from contractmesh.mcp import server
+        with patch.object(server, "_workspace", return_value=self.root):
+            self.assertEqual(json.loads(server.bootstrap_draft(self.group)), self.context)
+            self.assertEqual(json.loads(server.bootstrap_draft(self.group, proposal=self.proposal)), self.preview())
+            self.assertEqual(json.loads(server.bootstrap_draft(self.group, proposal={}))["error"], "invalid_draft")
+            self.assertFalse(self.folder.exists())

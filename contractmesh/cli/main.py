@@ -1050,17 +1050,46 @@ def cmd_docs_impact(args: argparse.Namespace) -> int:
     return 0
 
 
+def _bootstrap_draft(args: argparse.Namespace, workspace: Path) -> int:
+    from contractmesh.engine.bootstrap_draft import bootstrap_draft, save_draft
+
+    if args.agent or args.suggest or args.index or args.focus is not None or args.top is not None:
+        raise ValueError("--draft takes a single group from the current index. Run the review separately.")
+    if args.save and (args.dry_run or args.proposal is None):
+        raise ValueError("--save requires a proposal and cannot be combined with --dry-run")
+    proposal = None
+    if args.proposal is not None:
+        if args.proposal == "-":
+            raw = sys.stdin.read(65537)
+        else:
+            with Path(args.proposal).open(encoding="utf-8") as stream:
+                raw = stream.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("Proposal exceeds 65536 characters")
+        proposal = json.loads(raw)
+        if not isinstance(proposal, dict):
+            raise ValueError("Expected a JSON proposal object")
+    result = bootstrap_draft(workspace, args.draft, repo=args.repo, history_limit=args.git_history,
+                             proposal=proposal)
+    if args.save:
+        result["saved_to"] = save_draft(workspace, result).relative_to(workspace).as_posix()
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_bootstrap(args: argparse.Namespace) -> int:
     from contractmesh.engine.sync import sync_index
 
-    if not args.suggest and not args.agent:
-        print("Usage: contractmesh bootstrap --suggest | --agent [--repo NAME] [--top N] [--focus TERM]")
+    if not args.suggest and not args.agent and args.draft is None:
+        print("Usage: contractmesh bootstrap --suggest | --agent | --draft GROUP_ID")
         return 2
     workspace = resolve_workspace_arg(args)
     limit = args.top if args.top is not None else (5 if args.agent else 10)
     try:
         validate_review_options(limit, args.focus)
         validate_history_limit(args.git_history)
+        if args.draft is None and (args.proposal is not None or args.save):
+            raise ValueError("--proposal and --save require --draft GROUP_ID")
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
@@ -1070,6 +1099,8 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
             if args.repo not in names:
                 print(f"Unknown repository: {args.repo}", file=sys.stderr)
                 return 2
+        if args.draft is not None:
+            return _bootstrap_draft(args, workspace)
         if args.index or not workspace_layout(workspace).manifest_path.is_file():
             sync_index(workspace, force=True, quiet=True)
         manifest, local = load_index(workspace)
@@ -1114,6 +1145,7 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
               f" ({sum(group['by_kind'].values())} drafts)  {reasons}")
         print(f"     {example['title']}")
         print(f"     {example['path']}:{example['evidence'][0]['line']}")
+        print(f"     Draft group  {group['id']}")
         if git := group.get("git_history"):
             print(f"     Git  {git['changes']} changes, {git['focused_changes']} in small commits, "
                   f"latest {git['commits'][0][:12]}")
@@ -1330,6 +1362,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_bootstrap.add_argument("--suggest", action="store_true", help="generate review candidates")
     p_bootstrap.add_argument("--agent", action="store_true", help="print compact JSON for your agent without saving")
+    p_bootstrap.add_argument("--draft", metavar="GROUP_ID", help="prepare a draft task or preview a cited proposal")
+    p_bootstrap.add_argument("--proposal", metavar="FILE", help="agent proposal JSON (use - for stdin)")
+    p_bootstrap.add_argument("--save", action="store_true", help="save a new Markdown draft under .contractmesh/generated")
     p_bootstrap.add_argument("--top", type=int, help="shortlist 1-20 groups (default 10, or 5 for --agent)")
     p_bootstrap.add_argument("--focus", help="restrict the shortlist to a path or symbol fragment")
     p_bootstrap.add_argument("--git-history", nargs="?", type=int, default=0, const=DEFAULT_HISTORY,

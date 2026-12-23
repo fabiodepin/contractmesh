@@ -124,6 +124,7 @@ to call `index_status` and compare the document count with
 | `related_tests` | Find tests related to a behavior query or symbol. |
 | `orient_workspace` | Summarize services, routes, layers, and top contracts; structural evidence is inferred. |
 | `bootstrap_review` | [Start with ranked evidence](bootstrap-with-ai.md#review-order) using `repo`, `focus` and `limit` (1–20). Opt into [local Git history](bootstrap-with-ai.md#local-git-history) with `history_limit=200`. |
+| `bootstrap_draft` | [Prepare or preview a contract](bootstrap-with-ai.md#draft-one-contract) using `group_id` and optional `repo`, `history_limit` and `proposal`. Both calls are read-only. |
 | `list_drift` | List optional drift findings when `index.drift` is enabled. |
 | `evolution_trace` | Trace optional evolution links when `index.git_mining` is enabled. |
 | `pr_impact` | Map git diff/PR to contracts, ADRs, anchors, tests, gaps and documentation impact. |

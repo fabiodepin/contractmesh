@@ -14,6 +14,8 @@ GUIDANCE = [
     "Group membership and priority do not establish coverage, business intent or test success.",
     "Propose up to three draft rules in the user's language. Cite path:line, exceptions and relevant tests.",
     "Separate observations from assumptions. Ask focused questions about intent or conflicting evidence.",
+    "For a selected group, call bootstrap_draft(group_id, repo) or contractmesh bootstrap --draft GROUP_ID --repo NAME. "
+    "Keep the same history limit, fill proposal_template and preview the draft before saving.",
     "Show the plan to the user before writing files. Leave confirmation to a human.",
 ]
 

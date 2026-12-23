@@ -10,6 +10,11 @@ Review the index policy and ignore rules before indexing. After sync, call
 when supported. Inspect the cited files and test bodies. Prioritize up to
 three draft rules with file and line references, exceptions, uncertain
 assumptions and questions for the team. Priority alone establishes no fact.
+For a selected group, use `bootstrap_draft` or `contractmesh bootstrap --draft GROUP_ID`
+when available. Read the listed files, fill `proposal_template` with a primary
+source citation per rule and cite relevant assertions. Keep the snapshot
+unchanged. Present the Markdown preview and flag rules without test citations.
+See the [draft workflow](../docs/bootstrap-with-ai.md#draft-one-contract).
 Your job is to propose and, after approval, create an initial
 workspace knowledge structure. Do not create an autonomous agent, do not add
 external AI dependencies and do not call external services.

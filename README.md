@@ -40,8 +40,10 @@ Show me the proposed source and test roots before indexing. Exclude
 secrets and generated files. Once approved, sync the index and check
 contractmesh bootstrap --help for --agent. If available, run
 contractmesh bootstrap --agent --top 5. Otherwise inspect code and tests
-directly. Propose up to three draft rules with file:line citations, tests
-and open questions. Wait for review before writing any contracts.
+directly. For one group, use bootstrap_draft or bootstrap --draft if
+supported. Read the files, fill proposal_template and preview up to three
+rules with citations, tests and open questions. Show me the Markdown
+before saving anything. Leave contract approval to the team.
 ```
 
 The agent can start with the CLI alone. [Connect MCP](#mcp-setup) when you
@@ -57,7 +59,7 @@ contractmesh self check
 ```
 
 The PyPI 0.3.0 package supports the demo and manual MCP setup. For
-`bootstrap --agent`, ranked groups, `bootstrap_review`, `mcp config`,
+`bootstrap --agent`, `bootstrap --draft`, `bootstrap_review`, `bootstrap_draft`, `mcp config`,
 `spec validate`, `spec suggest-promotions` and `pr check`,
 [install from source](#develop-contractmesh).
 
@@ -488,6 +490,26 @@ condition and exception by file, symbol and line. A constant alone gets a
 separate “usage unverified” label. Test assertions describe expected outcomes.
 Run the tests and review the evidence before adopting a rule in `docs/contracts/`.
 
+### Draft a contract with your IDE agent
+
+Choose one review group. Ask your agent to open the source and test files,
+describe a rule, and cite the lines that support it. ContractMesh checks
+the citations against the current files and renders a Markdown preview.
+For example, a test for 500 **deliveries** may say nothing about a limit
+of 500 **input messages**. The preview flags rules without test citations.
+
+```bash
+contractmesh bootstrap --draft GROUP_ID
+contractmesh bootstrap --draft GROUP_ID --proposal proposal.json
+```
+
+Replace `GROUP_ID` with an ID from `bootstrap --agent`. The first command
+returns the template for the agent. The second previews its completed
+proposal. Both also work through the read-only `bootstrap_draft` MCP tool.
+After review, add `--save` to the second command to create a draft under
+`.contractmesh/generated/bootstrap-drafts/`. See the
+[proposal format and review workflow](docs/bootstrap-with-ai.md#draft-one-contract).
+
 ### Keep the index current and guide your agent
 
 MailPlatform uses both optional integrations. Once you have reviewed
@@ -640,6 +662,7 @@ Use these tools from Codex, Cursor, Claude Code, Gemini CLI, or another
 | `symbol_diagnostics` | Inspect pending or explained references by reason, origin, or source |
 | `orient_workspace` | Explore services, routes, and top contracts |
 | `bootstrap_review` | Review ranked drafts without writing files. Optional `repo`, `focus`, `limit` and `history_limit` |
+| `bootstrap_draft` | Prepare a group for the agent or preview its cited Markdown proposal |
 | `preflight_change` | Review contracts, gaps, tests, and risk before editing (`symbol` / `paths` / `contract_ids`) |
 | `validate_change_spec` | Review a feature's references, preflight risk and potential conflicts with documented limits (`path`) |
 | `suggest_spec_promotions` | Review durable outcomes after a merge (`path`, optional `merge` and `base`) |
@@ -658,6 +681,7 @@ for diagnostic options.
 | `contractmesh init --here --with-examples` | Empty/demo dir | Also copy scaffold example code, tests, and demo contracts |
 | `contractmesh bootstrap --suggest` | Initialized project | Save all ranked groups. Add `--dry-run` for JSON or `--repo NAME` to narrow the search. |
 | `contractmesh bootstrap --agent` | Initialized project | Print a short review for your coding agent. Use `--top N` or `--focus TERM` to guide it. |
+| `contractmesh bootstrap --draft GROUP_ID` | Indexed project | Get the template. Add `--proposal FILE` to preview and `--save` to save a draft. |
 | `contractmesh index` | Initialized project | Build or refresh the local retrieval index |
 | `contractmesh sync [--force] [--quiet]` | Initialized project | Refresh the index when needed |
 | `contractmesh index --show-policy` | Initialized project | Inspect effective indexing rules |

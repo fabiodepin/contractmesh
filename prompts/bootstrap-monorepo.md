@@ -11,6 +11,10 @@ boundaries and index policy before indexing. After sync, call
 declared repository name. Inspect the actual code and tests before proposing
 up to three rules for that repository. Cite file and line references and
 ask about unresolved intent. Keep unrelated services separate.
+For one group, use `bootstrap_draft` or `contractmesh bootstrap --draft GROUP_ID`
+with the same repository and history options. Fill `proposal_template` with
+citations from that group only. Show the preview and unresolved questions
+before saving. See the [draft workflow](../docs/bootstrap-with-ai.md#draft-one-contract).
 Your task is to detect the monorepo structure and propose an
 initial ContractMesh knowledge layer. Do not create an autonomous agent and do
 not add external AI dependencies.

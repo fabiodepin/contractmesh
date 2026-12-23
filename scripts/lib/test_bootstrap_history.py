@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from contractmesh.cli.main import main
 from contractmesh.engine import bootstrap_history
+from contractmesh.engine.bootstrap_draft import bootstrap_draft
 from contractmesh.engine.bootstrap_suggest import suggest_bootstrap
 from contractmesh.engine.sync import sync_index
 from contractmesh.engine.workspace_search import load_index
@@ -95,7 +96,10 @@ class BootstrapHistoryTests(unittest.TestCase):
         self.assertEqual(group["relevance"]["score"], self.group(baseline)["relevance"]["score"] + 15)
         self.assertTrue(all(word not in json.dumps(report) for word in
                             ("private commit", "Private Author", "private@example", str(self.root))))
-        self.assertEqual(report, self.report())
+        repeated = self.report()
+        for generated in (report, repeated):
+            generated.pop("generated_at")
+        self.assertEqual(report, repeated)
 
     def test_window_applies_before_paths_and_ignores_uncommitted_state(self):
         ids = self.history(4)
@@ -155,6 +159,24 @@ class BootstrapHistoryTests(unittest.TestCase):
         group = self.group(self.report())
         self.assertIsNone(group["git_history"]["co_changed_tests"][0]["reference"])
         self.assertNotIn("git_test_cochange", group["relevance"]["signals"])
+        packet = bootstrap_draft(self.root, group["id"], history_limit=200)
+        self.assertEqual([s["path"] for s in packet["sources_consulted"]], [CODE])
+
+    def test_draft_must_recheck_a_history_link_before_accepting_its_test(self):
+        ids = self.history()
+        self.build()
+        key = self.group(self.report())["id"]
+        context = bootstrap_draft(self.root, key, history_limit=200)
+        source, test = context["sources_consulted"]
+        self.assertEqual((source["path"], test["path"]), (CODE, TEST))
+        self.assertEqual(test["git_link"]["trust_level"], "inferred")
+        data = {**context["proposal_template"], "title": "Batch size",
+                "rules": [{"text": "Reject oversized batches", "citations": ["S1:4", "S2:7"]}]}
+        result = bootstrap_draft(self.root, key, history_limit=200, proposal=data)
+        self.assertIn(ids[0][:12], result["markdown"])
+        self.assertIn(TEST + ":7", result["markdown"])
+        with self.assertRaisesRegex(ValueError, "snapshot"):
+            bootstrap_draft(self.root, key, proposal=data)
 
     def test_workspaces_sharing_a_git_root_still_keep_test_links_scoped(self):
         other_test = TEST.replace("api/", "other/")

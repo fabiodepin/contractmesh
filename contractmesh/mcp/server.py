@@ -451,6 +451,29 @@ def bootstrap_review(repo: str | None = None, focus: str | None = None, limit: i
 
 
 @mcp.tool()
+def bootstrap_draft(group_id: str, repo: str | None = None, history_limit: int = 0,
+                    proposal: dict | None = None) -> str:
+    """Prepare or preview one contract draft. Read-only, no automatic promotion.
+
+    Start with a group from bootstrap_review and the same repo and history_limit.
+    Read the returned source locations, then supply a filled proposal_template
+    as proposal. Each rule needs a primary citation such as S1:24. Return the
+    Markdown for human review. The CLI has an explicit --save option.
+    """
+    from contractmesh.engine.bootstrap_draft import bootstrap_draft as prepare
+
+    try:
+        result = prepare(_workspace(), group_id, repo=repo, history_limit=history_limit, proposal=proposal)
+    except IndexNotFoundError as exc:
+        result = {"error": "index_not_found", "message": str(exc), "hint": exc.hint}
+    except ValueError as exc:
+        result = {"error": "invalid_draft", "message": str(exc)}
+    except OSError:
+        result = {"error": "bootstrap_unavailable", "message": "Unable to read the local evidence."}
+    return json.dumps(result, ensure_ascii=False)
+
+
+@mcp.tool()
 def orient_workspace(
     repo: str | list[str] | None = None,
     rebuild_if_missing: bool = False,

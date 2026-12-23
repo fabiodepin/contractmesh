@@ -37,6 +37,10 @@ class WorkspaceLayout:
     def bootstrap_suggestions_dir(self) -> Path:
         return self.generated_dir / "bootstrap-suggestions"
 
+    @property
+    def bootstrap_drafts_dir(self) -> Path:
+        return self.generated_dir / "bootstrap-drafts"
+
 
 from contractmesh.paths import tool_root as _paths_tool_root
 

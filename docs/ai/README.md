@@ -83,6 +83,7 @@ Generated artifacts:
 | `related_tests` | Finds tests related to a behavior query or code symbol. |
 | `orient_workspace` | Summarizes services, routes, layers and top contracts from indexed evidence. |
 | `bootstrap_review` | Ranks draft observations for human review when adopting a project without contracts. |
+| `bootstrap_draft` | Returns a proposal template or checks the agent's cited rules and previews a draft. |
 | `list_drift` | Lists optional drift findings when `index.drift` is enabled. |
 | `evolution_trace` | Traces optional evolution links when `index.git_mining` is enabled. |
 | `search_docs` | Metadata-only search. Useful for broad exploration. |
