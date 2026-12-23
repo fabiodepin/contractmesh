@@ -9,6 +9,7 @@ from pathlib import PurePosixPath
 from typing import Iterator
 
 from .build_structural_graph import VUE_IMPORT_ALIASES
+from .display_evidence import DisplayEvidence
 from .evidence_selection import Evidence, EvidenceContext
 
 _TAG = re.compile(r"<([A-Z]\w*)(?=[\s/>])")
@@ -37,12 +38,20 @@ class _Component(HTMLParser):
         self.setup = False
         self.scripts: list[tuple[int, str]] = []
         self.tags: dict[str, int] = {}
+        self.slots: dict[str, int] = {}
 
     def handle_starttag(self, tag, attrs):
         if tag == "template":
             self.template = True
             self.depth += 1
         elif self.depth:
+            if tag == "slot":
+                options = dict(attrs)
+                expr = options.get(":name") or options.get("v-bind:name") or ""
+                if suffix := re.fullmatch(r"""\s*[\w.]+\s*\+\s*(['"])(\w+)\1\s*""", expr):
+                    raw = self.get_starttag_text()
+                    line = self.getpos()[0] + raw[:raw.find(expr)].count("\n")
+                    self.slots.setdefault(suffix[2], line)
             # HTMLParser folds tag names to lowercase. Binding names are case sensitive.
             if match := _TAG.match(self.get_starttag_text()):
                 self.tags.setdefault(match[1], self.getpos()[0])
@@ -84,11 +93,12 @@ def _bindings(script: str, masked: str) -> Iterator[tuple[str, str, int, str]]:
                     yield binding[1], package, offset, "named"
 
 
-def vue_imports(path: str, component: _Component, wanted: set[str],
-                tokens: re.Pattern) -> Iterator[tuple[str, Evidence]]:
+def vue_imports(path: str, component: _Component, wanted: set[str], tokens: re.Pattern,
+                repo: str, display: DisplayEvidence) -> Iterator[tuple[str, Evidence]]:
     """Require the imported local name and a live PascalCase tag in this file."""
     for first_line, script in component.scripts:
         masked = tokens.sub(lambda t: re.sub(r"[^\n]", " ", t[0]), script)
+        display.observe(repo, path, script, masked, first_line)
         async_factory = False
         for name, package, offset, kind in _bindings(script, masked):
             if name == "defineAsyncComponent" and package == "vue" and kind == "named":
@@ -147,8 +157,9 @@ def _scoped_imports(name: str, context: EvidenceContext, imports: list[Evidence]
 class VueImports:
     """Keep component examples separate from the existing declaration and import scans."""
 
-    def __init__(self, wanted: set[str]):
+    def __init__(self, wanted: set[str], display: DisplayEvidence):
         self.wanted = wanted
+        self.display = display
         self.repos: dict[str, str] = {}
         self.examples: dict[str, list[Evidence]] = defaultdict(list)
         self.local: list[tuple[str, str, Evidence]] = []
@@ -156,7 +167,7 @@ class VueImports:
 
     def observe(self, path: str, text: str, repo: str, tokens: re.Pattern) -> None:
         target = PurePosixPath(path).stem in self.wanted
-        if "<template" not in text or (not target and "import" not in text):
+        if "<template" not in text or (not target and "<script" not in text and "<slot" not in text):
             return
         component = _Component()
         # A tag-shaped string in an interpolation is not a component.
@@ -164,7 +175,10 @@ class VueImports:
         component.close()
         if target and component.template:
             self.components[path] = repo
-        for name, entry in vue_imports(path, component, self.wanted, tokens):
+        for suffix, line in component.slots.items():
+            if suffix in self.wanted:
+                self.display.record(repo, "slot", suffix, path, line)
+        for name, entry in vue_imports(path, component, self.wanted, tokens, repo, self.display):
             if entry.kind == "vue_local":
                 self.local.append((name, repo, entry))
                 continue

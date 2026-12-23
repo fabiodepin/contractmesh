@@ -13,6 +13,7 @@ from .build_code_anchors import (
 )
 from .build_contract_crosslinks import build_anchor_registry
 from .build_structural_graph import resolve_vue_import
+from .display_evidence import LOCALE_DIRS
 from .index_policy import IndexPolicy
 from .scoped_declarations import ScopedDeclarations
 from .symbol_diagnostics import ImportEvidence
@@ -55,21 +56,27 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
         dirs[:] = sorted(d for d in dirs if d not in _SKIP and not (root / d).is_symlink())
         policy.prune_walk_dirs(root, dirs)
         for name in sorted(files):
-            if not name.endswith((".java", ".tsx", ".ts", ".go", ".php", ".vue")) or name.endswith(
+            if not name.endswith((".java", ".tsx", ".ts", ".go", ".php", ".vue", ".json")) or name.endswith(
                 (".test.vue", ".spec.vue", ".story.vue", ".stories.vue",
+                 ".test.json", ".spec.json", ".stories.json",
                  ".test.ts", ".spec.ts", ".d.ts", ".test.tsx", ".spec.tsx", ".stories.tsx",
                  "_test.go", "Test.java", "Tests.java", "Test.php", "TestCase.php")
             ):
                 continue
             path = root / name
             relative = path.relative_to(workspace)
-            if name.endswith(".vue") and "stories" in relative.parts:
+            if name.endswith(".json") and LOCALE_DIRS.isdisjoint(relative.parts[:-1]):
+                continue
+            if name.endswith((".vue", ".json")) and "stories" in relative.parts:
                 continue
             rel = relative.as_posix()
             repo, _ = policy.resolve_repo(rel)
             if not repo or not policy.allows(rel) or path.is_symlink() or not path.is_file():
                 continue
             raw = path.read_text(encoding="utf-8", errors="replace")
+            if name.endswith(".json"):
+                imports.display.catalog(repo, rel, raw)
+                continue
             if name.endswith(".vue"):
                 imports.vue.observe(rel, raw, repo, _TS_NON_CODE)
                 continue

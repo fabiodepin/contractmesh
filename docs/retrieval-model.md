@@ -214,6 +214,14 @@ call or an implementation table remains a potential code reference.
 These cues apply to individual occurrences, even if another repository
 declares a field or method with the same spelling.
 
+An ignored sentinel, a comparison with a legacy status, or an environment
+name repeated as a path segment can establish a literal. For example,
+`item.status` = `Active` describes a value. In a different contract,
+“**Não** entra `Active` (campo inexistente na UI)” describes an absent
+field. A style comparison such as “estilos em `panel.css` (espelho de
+`EmptyPanel`)” describes a visual reference. Each document keeps its
+own interpretation.
+
 When all mentions are contextual, the reference stays in the diagnostic
 totals with `reason: context_only`. It creates no code or test link, does
 not consume supplemental anchor capacity and cannot cause reverse links
@@ -446,6 +454,48 @@ calls and comparisons to a UI design. It uses patterns within eligible
 source files and the document itself. These clues can be incomplete, for
 example when Go variables shadow one another or two packages use the
 same message. They never add code anchors.
+
+### Display values and translation catalogs
+
+For an inferred name that still has no link, ContractMesh checks whether
+the surrounding text and a matching source location agree. Examples
+include a list of accepted values and a Java string comparison, a command
+output prefix tested by Go's `strings.HasPrefix`, a Windows registry value
+passed to `SetStringValue`, or a wildcard slot such as `*RowFilter` whose
+suffix is appended in a Vue template. Each mention must support the same
+interpretation. An ordinary use elsewhere in the document keeps this
+inference from applying.
+
+A menu action can be identified across repositories. Suppose the contract
+says “**UI (viewer):** menu actions (`Publish` / `Archive`)”. The viewer
+has an eligible `locale/en.json` containing the following entries.
+
+```json
+{"page": {"itemMenu": {"publish": "Publish", "archive": "Archive"}}}
+```
+
+If the viewer's TypeScript or Vue setup script maps `publish` to
+`page.itemMenu.publish`, the diagnostic can explain `Publish` as a
+translation. A value in another application's catalog cannot supply
+the missing consumer. Without an explicit UI owner in the sentence,
+the search stays in the document's repository.
+
+The scan reads nested JSON objects in eligible `locale`, `locales`, `lang`,
+`i18n`, `l10n` and `translations` directories. A malformed catalog is
+skipped. Duplicate keys exclude the affected branch. Catalogs provide
+evidence only and do not become searchable documents. Other supported
+patterns include numbered names, preset labels, boolean and audit text,
+and PDF labels with a named dictionary section and Java consumer.
+
+Inspect `evidence_selection.top` in `contractmesh doctor --symbols --json`
+or MCP `symbol_diagnostics` with `status="explained"`. Translation evidence
+includes the consumer's `path` and `line`, the `catalog_key` and up to
+eight `catalog_paths`. Identical translations of a key across locales
+count once per consumer. If several PDF keys support the same caption,
+the category is `label` and the candidates remain visible. An explanation
+records an inference and never satisfies an explicit anchor obligation.
+
+### Classification sources
 
 `origin` describes where the name appeared in documentation. The separate
 `classification_source` describes how its category was chosen. It can be

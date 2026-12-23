@@ -5,6 +5,7 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from .display_evidence import DisplayEvidence
 from .evidence_selection import Evidence, EvidenceContext
 from .go_usage import GoUsages
 from .php_go_symbols import mask_php, php_imports, php_packages
@@ -39,7 +40,8 @@ class ImportEvidence:
         self.os_calls: dict[str, list[Evidence]] = defaultdict(list)
         self.examples: dict[str, dict[tuple[str, str], Evidence]] = defaultdict(dict)
         self.embedded: dict[str, dict[tuple[str, str], Evidence]] = defaultdict(dict)
-        self.vue = VueImports(wanted)
+        self.display = DisplayEvidence(wanted)
+        self.vue = VueImports(wanted, self.display)
 
     def literal(self, path: str, token: re.Match) -> None:
         self.hints.literal(path, token)
@@ -59,6 +61,7 @@ class ImportEvidence:
 
     def observe(self, path: str, text: str, masked: str, repo: str = "") -> None:
         self.repo_by_path[path] = repo
+        self.display.observe(repo, path, text, masked)
 
         def record(package: str, name: str, line: int) -> None:
             if name in self.wanted:
@@ -158,7 +161,8 @@ def classify(
                         if evidence and evidence["category"] == "literal":
                             inference = evidence
                 else:
-                    inference = (imports.lookup(name, context) or imports.hints.lookup(name, context)
+                    display = imports.display.lookup(name, context, doc) if issue["origin"] == "inferred" else None
+                    inference = (display or imports.lookup(name, context) or imports.hints.lookup(name, context)
                                  or imports.vue.lookup(name, context, doc["repo"])
                                  or {"category": "unclassified"})
                 rule = by_key.get((doc["path"], name))

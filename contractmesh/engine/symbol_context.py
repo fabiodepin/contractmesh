@@ -12,10 +12,10 @@ RestartSec WantedBy MemoryMax TasksMax KillMode TimeoutStartSec
 _HEADERS = {"Forwarded", "Host", "Origin", "Referer", "Cookie", "Accept", "From",
             "Subject", "Location", "Via", "Connection", "Date", "Server", "Pragma", "References"}
 _DESIGN_CONTEXT = re.compile(
-    r"\b(?:matches|mirrors|modeled after|modelled after|based on|visual reference:?)\s+"
+    r"\b(?:matches|mirrors|modeled after|modelled after|based on|visual reference:?|espelho de|inspirado em)\s+"
     r"(?:[\w.-]+\s+){0,3}$", re.I
 )
-_UI_TERMS = re.compile(r"\b(?:toolbar|layout|grid|buttons?|sidebar|styling|visual|design|UI)\b", re.I)
+_UI_TERMS = re.compile(r"\b(?:toolbar|layout|grid|buttons?|sidebar|styling|estilos?|css|visual|design|UI)\b", re.I)
 
 
 # Match the introducer immediately before a name or a short list of names.
@@ -44,6 +44,10 @@ _LITERAL = re.compile(
     r"\b(?:literal value|default (?:value|name)|defaults)\s*[:=(]\s*$"
     r"|\b(?:kind|mode)\s*\|\s*$", re.I
 )
+_STATUS = re.compile(r"`(?:\w+\.)*status`(?: [A-Z]{2,4})?\s*(?P<op>==?|!=|≠|\|)\s*$")
+_ENVIRONMENT = re.compile(r"\b(?:workstation|ambiente|environment)\s*\($", re.I)
+_SENTINEL = re.compile(r"\b(?:sentinel|sentinela)\s+$", re.I)
+_DISCARDED = re.compile(r"^[\s:(-]*(?:ignorada?|removid[ao]|ignored|removed)\b", re.I)
 _CONFIG = re.compile(r"\b(?:config(?:uration)? (?:key|option)|setting|directive)\s*$", re.I)
 _SYSTEMD = re.compile(r"systemd|\bunit\b|=|\.service\b", re.I)
 _SENTENCE = re.compile(r"[.!?]\s+")
@@ -135,12 +139,22 @@ def mention_category(name: str, before: str, after: str, *, host_route: bool = F
     if _REMOVED_LIST.match(after):
         return "absence"
     after = after.partition("\n")[0][:90]
+    if _SENTINEL.search(before) and _DISCARDED.match(after):
+        return "literal"
+    if re.search(r"\bnão (?:entra|inclui)\s+$", before, re.I) and re.match(
+            r"\s*\(campo inexistente na UI\b", after, re.I):
+        return "absence"
     if (_ABSENCE.search(before) or _ABSENT_AFTER.search(after)
             or (before.lstrip().startswith("|") and _REMOVED_CELL.match(after))):
         return "absence"
     if _LABEL.search(before):
         return "label"
     if _LITERAL.search(before):
+        return "literal"
+    if name.isalpha() and name.istitle() and (status := _STATUS.search(before)):
+        if status["op"] != "|" or re.match(r"\s*\(case-insensitive\)", after, re.I):
+            return "literal"
+    if _ENVIRONMENT.search(before) and re.search(r"`[^`]*/" + re.escape(name) + r"/", after):
         return "literal"
     left = _SENTENCE.split(before)[-1]
     right = _SENTENCE.split(after, maxsplit=1)[0]

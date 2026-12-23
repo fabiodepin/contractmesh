@@ -24,6 +24,8 @@ class Evidence:
     detail: str = ""
     template_line: int = 0
     module: str = ""
+    catalogs: tuple[str, ...] = ()
+    catalog_key: str = ""
 
 
 def _words(text: str) -> set[str]:
@@ -47,7 +49,7 @@ def _locations(candidates: Iterable[Evidence], adjacent: set[str]) -> list[Evide
     """Keep one location per file and provider, preferring a matching Go function."""
     locations = {}
     for example in candidates:
-        key = example.path, example.package
+        key = example.path, example.package, example.catalog_key
         match = len(_words(example.detail) & adjacent) if example.kind == "os_call" else 0
         choice = -match, example
         if key not in locations or choice < locations[key]:
@@ -148,6 +150,8 @@ class EvidenceContext:
                 record["package"] = example.package
             if example.kind == "vue_import":
                 record.update(template_line=example.template_line, import_kind=example.detail)
+            if example.catalog_key:
+                record.update(catalog_key=example.catalog_key, catalog_paths=list(example.catalogs[:_SAMPLE]))
             if operations or modules:
                 record["matched_terms"] = sorted(operations | modules)
             ranked.append((rank, example, record))
@@ -179,7 +183,9 @@ def _report(ranked: list[tuple[tuple, Evidence, dict]]) -> dict:
     if len(top) == 1:
         item = top[0]
         location = f"{item.path}:{item.line}"
-        if item.kind == "embedded_php":
+        if item.catalog_key:
+            description = f"{item.catalog_key} in {', '.join(item.catalogs[:_SAMPLE])}, used at {location}"
+        elif item.kind == "embedded_php":
             description = f"{item.package} embedded PHP reference in {location}"
         elif item.kind == "os_call":
             description = f"os call in {location}"
@@ -189,6 +195,9 @@ def _report(ranked: list[tuple[tuple, Evidence, dict]]) -> dict:
             description = f"{item.package} import in {location}"
         else:
             description = f"{location} ({item.detail})"
+    elif top[0].catalog_key:
+        keys = sorted({item.catalog_key for item in top})
+        description = f"{', '.join(keys[:_SAMPLE])} ({len(top)} tied uses)"
     else:
         provider = ", ".join(packages) or top[0].kind
         files = len({row[1].path for row in ranked})
