@@ -8,19 +8,178 @@
 
 **Show your coding agent which rules and tests a change could affect.**
 
-ContractMesh links code to behavioral contracts, architecture decisions,
-known gaps, and tests. It builds a local index that you can inspect from
-the CLI or query through the Model Context Protocol (MCP).
+ContractMesh connects code to behavioral contracts, architecture decisions,
+known gaps, and tests. Query the local index from your terminal or let your
+agent check a change through the Model Context Protocol (MCP).
 
-[MailPlatform results](#mailplatform-results) · [Try the Python demo](#try-the-demo) · [Use in your project](#use-in-your-project) · [Connect your agent](docs/mcp-clients.md)
-
-## MailPlatform results
+[Install](#install) · [Try the demo](#try-the-demo) · [Connect your agent](#mcp-setup) · [Use in your project](#use-in-your-project) · [MailPlatform results](#mailplatform-results)
 
 ![Of 119 unlinked names in MailPlatform, 85 now link to code or tests and 34 have explanations. The review queue has no pending references.](docs/assets/mailplatform.gif)
 
-*The animation summarizes the December 2026 index comparison and selected
-MCP and CLI results. Each square in the first chart represents one name.
-The mailbox diagram shows what the suggested test expects.*
+In MailPlatform, **85 of 119** previously unlinked names now point to code
+or tests. The other **34** have explanations. [See what changed and how we checked it](#mailplatform-results).
+
+## Install
+
+Use Python 3.10+ and [pipx](https://pipx.pypa.io/).
+
+```bash
+pipx install "contractmesh[mcp]"
+contractmesh self check
+```
+
+The published 0.3.0 package supports the demo and manual MCP setup.
+The new `mcp config` command is available in the [source checkout](#develop-contractmesh).
+
+## Try the demo
+
+Create a disposable Python project with a contract, a known gap, and two
+tests. For an existing codebase, [start with your own project](#use-in-your-project).
+
+```bash
+mkdir example-test
+cd example-test
+contractmesh init --here --template basic --with-examples
+contractmesh sync
+```
+
+### MCP setup
+
+Choose your client. The generator prints settings with absolute paths
+and leaves your files untouched. Merge the entry with any existing servers.
+Using 0.3.0? Copy the manual example and replace both paths. On macOS or
+Linux, run `command -v contractmesh` and `pwd` inside the project to find them.
+
+<details>
+<summary>Cursor and Claude Desktop · JSON</summary>
+
+For **Cursor**, merge the output into `.cursor/mcp.json` in your project.
+
+```bash
+contractmesh mcp config --client cursor
+```
+
+For **Claude Desktop**, open `claude_desktop_config.json` under
+**Settings → Developer → Edit Config** and merge the output there.
+
+```bash
+contractmesh mcp config --client claude-desktop
+```
+
+Both clients use the same JSON structure.
+
+```json
+{
+  "mcpServers": {
+    "contractmesh": {
+      "command": "/absolute/path/to/contractmesh",
+      "args": ["--workspace", "/absolute/path/to/example-test", "mcp"]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary>Claude Code · JSON</summary>
+
+Merge the output into `.mcp.json` at the project root.
+
+```bash
+contractmesh mcp config --client claude-code
+```
+
+```json
+{
+  "mcpServers": {
+    "contractmesh": {
+      "type": "stdio",
+      "command": "/absolute/path/to/contractmesh",
+      "args": ["--workspace", "/absolute/path/to/example-test", "mcp"]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary>Codex · TOML</summary>
+
+Add the generated section to `~/.codex/config.toml` or update the existing
+`[mcp_servers.contractmesh]` section.
+
+```bash
+contractmesh mcp config --client codex
+```
+
+```toml
+[mcp_servers.contractmesh]
+command = "/absolute/path/to/contractmesh"
+args = ["--workspace", "/absolute/path/to/example-test", "mcp"]
+```
+
+</details>
+
+Keep machine-specific paths local. Restart your client and ask it to call
+`index_status`. [More clients and troubleshooting](docs/mcp-clients.md)
+
+### First prompt
+
+> Before editing anything, call `preflight_change` and `related_tests` with
+> `symbol="ExampleService.greet"`. Read the linked contract, gap, and test.
+> What would break if a blank name returned "Hello, guest"? Cite the files.
+
+The preflight card includes these lines.
+
+```text
+Risk: HIGH
+Why: touches known enforcement gaps
+Review: APP-CONTRACT-001, APP-KG-001
+Run: TestExampleService
+```
+
+The sample gap is a placeholder that explains the risk rating. The
+[draft contract](contractmesh/templates/basic/docs/contracts/example-contract.md)
+leaves blank names unspecified. The [test](contractmesh/templates/basic/tests/test_example.py)
+expects `ValueError`. Returning `"Hello, guest"` would change existing behavior.
+
+<details>
+<summary>Watch the Python example</summary>
+
+![ContractMesh flags an open gap and finds the test that fails when a blank name returns a greeting instead of raising ValueError.](docs/assets/preflight.gif)
+
+This animation condenses the MCP responses and a separate Python test run.
+
+</details>
+
+<details>
+<summary>Reproduce the test failure without an MCP client</summary>
+
+Run the baseline in `example-test` on macOS or Linux.
+
+```bash
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+```
+
+Both tests pass. In `src/example.py`, change the blank-name branch.
+
+```diff
+-            raise ValueError("name is required")
++            return "Hello, guest"
+```
+
+Run the same command again. `test_greet_returns_message` still passes.
+`test_greet_rejects_empty_name` fails with `AssertionError: ValueError not raised`.
+
+</details>
+
+## MailPlatform results
+
+The opening animation summarizes the December 2026 index comparison and
+selected CLI and MCP results. Each square in the first chart represents
+one name. The mailbox diagram shows what the suggested test expects.
 
 > Two requests try to create a mailbox at the same time. The tenant has
 > one license seat left. Can both requests succeed?
@@ -105,88 +264,11 @@ a possible contradiction for review.
 
 </details>
 
-## Try the demo
-
-Try a smaller case locally with the bundled Python example. The
-[draft contract](contractmesh/templates/basic/docs/contracts/example-contract.md)
-leaves blank names unspecified. The [test](contractmesh/templates/basic/tests/test_example.py)
-expects `ValueError`. Returning `"Hello, guest"` would change existing behavior.
-
-<details>
-<summary>Watch the Python example</summary>
-
-![ContractMesh flags an open gap and finds the test that fails when a blank name returns a greeting instead of raising ValueError.](docs/assets/preflight.gif)
-
-This animation condenses the MCP responses and a separate Python test run.
-
-</details>
-
-After [installation](#install), create a disposable workspace.
-
-```bash
-mkdir example-test
-cd example-test
-contractmesh init --here --template basic --with-examples
-contractmesh index
-contractmesh check
-```
-
-[Configure your MCP client](docs/mcp-clients.md) to launch `contractmesh mcp`
-in `example-test` using its absolute path. Give your agent this prompt.
-
-> Before editing anything, call `preflight_change` and `related_tests` with
-> `symbol="ExampleService.greet"`. Read the linked contract, gap, and test.
-> What would break if a blank name returned "Hello, guest"? Cite the files.
-
-The preflight card includes these lines.
-
-```text
-Risk: HIGH
-Why: touches known enforcement gaps
-Review: APP-CONTRACT-001, APP-KG-001
-Run: TestExampleService
-```
-
-The sample gap is a placeholder. It explains the risk rating, while the
-test supplies the evidence about blank names.
-
-<details>
-<summary>Reproduce the test failure without an MCP client</summary>
-
-Run the baseline in `example-test` on macOS or Linux.
-
-```bash
-PYTHONPATH=src python3 -m unittest discover -s tests -v
-```
-
-Both tests pass. In `src/example.py`, change the blank-name branch.
-
-```diff
--            raise ValueError("name is required")
-+            return "Hello, guest"
-```
-
-Run the same command again. `test_greet_returns_message` still passes.
-`test_greet_rejects_empty_name` fails with `AssertionError: ValueError not raised`.
-
-</details>
-
-## Install
-
-Use Python 3.10 or newer. For the published package, [pipx](https://pipx.pypa.io/)
-installs the CLI and its MCP dependencies in an isolated environment.
-
-```bash
-pipx install "contractmesh[mcp]"
-contractmesh self check
-```
-
-The diagnostics and automation shown here require ContractMesh 0.3.0 or
-later. If you already use pipx, run `pipx upgrade contractmesh`. Then run
-`contractmesh sync --force` in each workspace and restart its MCP server.
-For an editable installation, see [Develop ContractMesh](#develop-contractmesh).
-
 ## Use in your project
+
+The diagnostics and automation below require ContractMesh 0.3.0 or later.
+To upgrade an existing pipx installation, run `pipx upgrade contractmesh`,
+then `contractmesh sync --force` in each workspace and restart its MCP server.
 
 ### Choose what the agent can see
 
@@ -247,9 +329,9 @@ for hook managers, removal, and use outside Git.
 
 ### Connect your agent
 
-Configure your [MCP client](docs/mcp-clients.md) to launch `contractmesh mcp`
-with the project root as its working directory. The server runs over stdio.
-The generated `AGENTS.md` section guides the agent through a change.
+Follow [MCP setup](#mcp-setup) from your own project root. If you tried the
+demo, replace its server entry with the configuration for this workspace.
+The optional `AGENTS.md` section guides the agent through a change.
 
 | When | What to ask the agent |
 |---|---|
@@ -411,6 +493,7 @@ for diagnostic options.
 | `contractmesh check` | Initialized project | Validate workspace configuration and knowledge structure |
 | `contractmesh graph` | Initialized project | Export the indexed knowledge graph as JSON |
 | `contractmesh mcp` | Initialized project | Start the MCP server for that workspace |
+| `contractmesh mcp config --client CLIENT` | Initialized project | Print [client settings](#mcp-setup) for Cursor, Claude Code, Claude Desktop, or Codex |
 | `contractmesh doctor` | Any directory | Diagnose installation and workspace setup |
 | `contractmesh doctor --symbols [--json]` | Indexed project | Inspect [pending and explained references](docs/retrieval-model.md#reviewing-symbol-references), evidence and linked tests |
 | `contractmesh self check` | Any directory | Validate the installed ContractMesh package and optional MCP runtime |

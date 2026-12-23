@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from contractmesh.cli.mcp_config import CLIENTS, cli_executable, render_config
 from contractmesh.engine.bootstrap_suggest import suggest_bootstrap, write_bootstrap_suggestions
 from contractmesh.engine.export_workspace_graph import export_graph
 from contractmesh.engine.symbol_review import ORIGINS, REASONS, SOURCES
@@ -747,8 +748,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(f"Code:       {code[0].relative_to(workspace)}")
     if tests:
         print(f"Tests:      {tests[0].relative_to(workspace)}")
-    mcp_cfg = layout.mcp_dir / "cursor.json"
-    print(f"MCP:        {'ready' if mcp_cfg.is_file() else 'not configured'} ({mcp_cfg.relative_to(workspace)})")
+    print("MCP:        run contractmesh mcp config --help for client settings")
     return 0
 
 
@@ -838,6 +838,17 @@ def cmd_graph(args: argparse.Namespace) -> int:
         print(f"[ok] wrote {out}")
     else:
         print(json.dumps(graph, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_mcp_config(args: argparse.Namespace) -> int:
+    workspace = resolve_workspace_arg(args)
+    try:
+        executable = cli_executable()
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(render_config(args.client, executable, workspace))
     return 0
 
 
@@ -1005,7 +1016,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Quick start:\n"
             "  contractmesh init --here\n"
             "  contractmesh index\n"
-            "  contractmesh mcp"
+            "  contractmesh mcp config --client cursor"
         ),
     )
     parser.add_argument(
@@ -1096,11 +1107,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_graph.add_argument("--output", "-o")
     p_graph.set_defaults(func=cmd_graph)
 
-    sub.add_parser(
+    mcp = sub.add_parser(
         "mcp",
-        help="start the local MCP server for AI clients",
-        description="Run the workspace-knowledge MCP server over stdio.",
-    ).set_defaults(func=cmd_mcp)
+        help="start the local MCP server or print a client configuration",
+        description="Run the MCP server over stdio. Use the config subcommand to print client settings.",
+    )
+    mcp.set_defaults(func=cmd_mcp)
+    config = mcp.add_subparsers(dest="mcp_command").add_parser(
+        "config",
+        help="print MCP client settings",
+        description=(
+            "Print client settings with absolute CLI and workspace paths. "
+            "Merge this output into your client configuration. No files are written."
+        ),
+    )
+    config.add_argument("--client", required=True, choices=CLIENTS, help="Codex uses TOML. Other clients use JSON.")
+    config.set_defaults(func=cmd_mcp_config)
     doctor = sub.add_parser(
         "doctor",
         help="diagnose tool install and workspace setup",

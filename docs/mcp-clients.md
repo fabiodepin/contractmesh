@@ -1,111 +1,113 @@
 # MCP client setup
 
-ContractMesh exposes the local workspace knowledge layer over MCP stdio. The
-server is read-only by default: it exposes retrieval context, source provenance,
-impact analysis and related tests. It does not edit code.
+ContractMesh runs a local server over stdio. It lets a coding agent inspect
+contracts, source locations, test suggestions, and change impact. Run one
+instance per workspace.
 
-Install ContractMesh, then initialize and index the project you want the client
-to understand:
+## Prepare the workspace
+
+Install Python 3.10+ and [pipx](https://pipx.pypa.io/). From your project
+root, install the MCP extra and initialize the project once.
 
 ```bash
 pipx install "contractmesh[mcp]"
-cd /path/to/your-project
+contractmesh self check
 contractmesh init --here
-# edit contractmesh.yml allowlist for your real roots, then:
-contractmesh index
+contractmesh index --show-policy
 ```
 
-Default `init` is non-invasive (no example source or demo contracts). Add
-`--with-examples` only for a throwaway scaffold demo.
-The examples below assume that `contractmesh` is available on `PATH`. Set `cwd`
-to the initialized project—not to the ContractMesh source repository.
-If a desktop client does not inherit your shell `PATH`, replace `contractmesh`
-with the absolute path reported by `command -v contractmesh`.
+Review the paths in `contractmesh.yml` and `.contractmeshignore` before the
+first `contractmesh sync`. For a disposable workspace with a contract and
+tests, follow the [demo](../README.md#try-the-demo).
 
-## Generic stdio config
+## Generate settings
 
-```json
-{
-  "mcpServers": {
-    "contractmesh": {
-      "command": "contractmesh",
-      "args": ["mcp"],
-      "cwd": "/path/to/your-project"
-    }
-  }
-}
-```
+The [source checkout](../README.md#develop-contractmesh) provides
+`contractmesh mcp config`. For the published 0.3.0 package, use the
+[manual configuration](#manual-configuration).
 
-## Cursor
+Run the command for your client inside the initialized workspace. It prints
+a configuration to standard output and leaves existing files unchanged.
+The generator works before the first index build. Run `contractmesh sync`
+before querying the server.
 
-Cursor can use an MCP server definition like:
+| Client | Command | Where to merge the entry |
+|---|---|---|
+| [Cursor](https://cursor.com/docs/context/mcp) | `contractmesh mcp config --client cursor` | `.cursor/mcp.json` in the project or `~/.cursor/mcp.json` globally |
+| [Claude Code](https://code.claude.com/docs/en/mcp) | `contractmesh mcp config --client claude-code` | `.mcp.json` at the project root |
+| [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers) | `contractmesh mcp config --client claude-desktop` | `claude_desktop_config.json` under Settings → Developer → Edit Config |
+| [Codex](https://developers.openai.com/codex/mcp) | `contractmesh mcp config --client codex` | `~/.codex/config.toml` or the trusted project's `.codex/config.toml` |
 
-```json
-{
-  "mcpServers": {
-    "contractmesh": {
-      "command": "contractmesh",
-      "args": ["mcp"],
-      "cwd": "/path/to/your-project"
-    }
-  }
-}
-```
-
-Maintainers working from this repository can generate a local Cursor
-configuration with:
+To target another workspace, put `--workspace` before `mcp`.
 
 ```bash
-bash scripts/write-mcp-cursor-config.sh
+contractmesh --workspace "/path/to/my project" mcp config --client codex
 ```
 
-## Claude Code / Claude Desktop
+The output contains absolute paths to the current CLI installation and
+the selected project. Keep them local. Regenerate the entry if you move
+the project or switch Python environments. Global entries always point to
+the specified project, even when another project is open.
 
-Use the same stdio shape:
+In JSON, merge the `contractmesh` entry into `mcpServers`. In TOML, add or
+update the `[mcp_servers.contractmesh]` table once. Preserve unrelated
+entries. To use multiple workspaces in one client, give each server a
+distinct name.
+
+## Manual configuration
+
+The server command is `contractmesh --workspace /absolute/path/to/project mcp`.
+Use `command -v contractmesh` and `pwd` in the project on macOS or Linux.
+In PowerShell, use `(Get-Command contractmesh).Source` and `(Get-Location).Path`.
+Replace both paths below. Double each Windows backslash in JSON and TOML
+double-quoted strings.
+
+### Cursor and Claude Desktop
 
 ```json
 {
   "mcpServers": {
     "contractmesh": {
-      "command": "contractmesh",
-      "args": ["mcp"],
-      "cwd": "/path/to/your-project"
+      "command": "/absolute/path/to/contractmesh",
+      "args": ["--workspace", "/absolute/path/to/project", "mcp"]
     }
   }
 }
 ```
 
-## Gemini CLI
+### Claude Code
 
-Project-level settings can point to the local CLI:
+Use the JSON above with `"type": "stdio"` inside the `contractmesh` object.
+See the [full example](../README.md#mcp-setup).
 
-```json
-{
-  "mcpServers": {
-    "contractmesh": {
-      "command": "contractmesh",
-      "args": ["mcp"],
-      "cwd": "/path/to/your-project"
-    }
-  }
-}
+### Codex
+
+```toml
+[mcp_servers.contractmesh]
+command = "/absolute/path/to/contractmesh"
+args = ["--workspace", "/absolute/path/to/project", "mcp"]
 ```
 
-## Cline / Roo
+### Gemini CLI, Cline, Roo and other stdio clients
 
-Use a stdio-compatible MCP server entry:
+For clients with an `mcpServers` object, start with the
+[JSON example](#cursor-and-claude-desktop). Otherwise use the same
+`command` and `args` in the client's server settings.
 
-```json
-{
-  "mcpServers": {
-    "contractmesh": {
-      "command": "contractmesh",
-      "args": ["mcp"],
-      "cwd": "/path/to/your-project"
-    }
-  }
-}
-```
+## Verify the connection
+
+Restart the client, review the server entry and enable it. Ask the agent
+to call `index_status` and compare the document count with
+`contractmesh status` in the project. In the demo, a call to
+`preflight_change` for `ExampleService.greet` should suggest `TestExampleService`.
+
+- If the client cannot launch the command, run `contractmesh self check`
+  in the installation you used to generate the entry. Check that the
+  executable exists and the MCP dependency is installed.
+- If the server opens the wrong project, verify the absolute path after
+  `--workspace` and restart the client.
+- If the index is missing, run `contractmesh sync` in that workspace.
+  The plain `contractmesh mcp` command waits for a client on stdio.
 
 ## Tool Surface
 
