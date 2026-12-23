@@ -145,8 +145,10 @@ acceptance criteria and explicit references retain source line numbers.
 `validate_change_spec` and `contractmesh spec validate PATH` resolve the
 feature's citations and run preflight on indexed targets. Reviewers can
 inspect contracts, ADRs, registered gaps, owners and suggested tests.
-Quantitative checks flag potential conflicts with explicit upper bounds and
-per-item capacity constraints. General semantic comparison remains open.
+Quantitative checks flag potential conflicts with explicit minimums, maximums
+and per-item capacity constraints. [Pull request checks](docs/pull-requests.md)
+also compare changed integer constants with named limits on the destination
+branch. General semantic comparison remains open.
 
 After integration, `suggest_spec_promotions` and `contractmesh spec suggest-promotions`
 compare local Git revisions and suggest durable outcomes for human review.

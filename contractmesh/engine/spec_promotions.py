@@ -5,26 +5,20 @@ from collections import defaultdict
 from pathlib import Path
 
 from .change_specs import can_enter
-from .git_workspace_tools import GitCommandError, _run_git
+from .git_workspace_tools import GitCommandError, _run_git, resolve_commit
 from .index_policy import IndexPolicy, load_index_policy
 from .spec_validation import _error, validate_change_spec
 
 
-def _commit(root: Path, ref: str) -> str:
-    if not ref or ref.startswith("-") or any(c in ref for c in ("\0", "\n", ":", "..")):
-        raise ValueError("Expected a single Git commit or ref.")
-    return _run_git(root, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").strip()
-
-
 def _integration(root: Path, merge: str | None, base: str | None) -> dict:
     """Default to a merge's first parent. Never infer a merge from an ordinary HEAD."""
-    head = _commit(root, "HEAD")
-    tip = _commit(root, merge) if merge is not None else head
+    head = resolve_commit(root, "HEAD")
+    tip = resolve_commit(root, merge) if merge is not None else head
     if tip != head and _run_git(root, "merge-base", tip, head).strip() != tip:
         return _error("not_integrated", "The selected commit is outside the checked-out branch history.")
     parents = _run_git(root, "rev-list", "--parents", "-1", tip).split()[1:]
     if base is not None:
-        before = _commit(root, base)
+        before = resolve_commit(root, base)
         if before == tip or _run_git(root, "merge-base", before, tip).strip() != before:
             return _error("invalid_base", "The base must be an earlier ancestor of the selected commit.")
         mode = "explicit_range"
@@ -92,7 +86,7 @@ def _merge_evidence(workspace: Path, review: dict, merge: str | None, base: str 
         if repo == root:
             revision = integration["commit"]
         else:
-            revision = _commit(repo, "HEAD")
+            revision = resolve_commit(repo, "HEAD")
             external[repo.relative_to(workspace).as_posix()] = revision
         after = _blobs(repo, revision, paths)
         if repo == root:

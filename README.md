@@ -351,6 +351,24 @@ For a branch review, try this prompt.
 > `documentation_impact` with the same base and head and `include_worktree=false`
 > to identify decisions we should revisit. Label inferred relationships separately.
 
+### Check contracts on a pull request
+
+From a [source installation](#develop-contractmesh), compare the PR with the
+contracts and obligations already on the destination branch.
+
+```bash
+contractmesh pr check --base origin/main
+```
+
+If a PR raises a documented constant from 500 to 1000, the report can point
+to the code and the original limit even when the PR edits both. No proposal
+file is required. Failed blocking obligations stop the check. Quantitative
+findings request review by default.
+
+[Set up PR checks](docs/pull-requests.md) with the
+[GitHub Actions](docs/examples/github-contractmesh.yml) or
+[Bitbucket Cloud Pipelines](docs/examples/bitbucket-pipelines.yml) example.
+
 ## Inspect the review queue
 
 To see what still needs a decision, run the following in an indexed project.
@@ -419,7 +437,7 @@ blank name to raise `ValueError`. Decide which behavior to keep before coding.
 The MCP equivalent is `validate_change_spec(path="specs/001-greeting/spec.md")`.
 It resolves citations across the feature and runs preflight on indexed targets.
 It can also flag [potential conflicts](docs/spec-driven.md#review-potential-conflicts)
-with explicit maximums and per-item capacity rules. If a proposal requests
+with explicit minimums, maximums and per-item capacity rules. If a proposal requests
 120 items and the contract caps the result at 80, the report cites both lines.
 Proposals keep `proposed` trust. Review the evidence before making a decision.
 After implementation, run `completion_check` on the files you changed.

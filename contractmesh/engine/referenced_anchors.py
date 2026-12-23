@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 
 from .build_code_anchors import (
@@ -33,6 +34,7 @@ _GO_NON_CODE = re.compile(
     re.DOTALL,
 )
 _TS_NON_CODE = re.compile(_NON_CODE.pattern + r"|'(?:\\.|[^'\\\n])*'", re.DOTALL)
+_PY_NON_CODE = re.compile(r"'''(?s:.*?)'''|#[^\n]*|" + _TS_NON_CODE.pattern, re.DOTALL)
 _GO_METHODS = {"go_method", "go_interface_method"}
 
 # Named React declarations, including local route guards and exported prop types.
@@ -42,6 +44,16 @@ _JSX = re.compile(
 )
 _SKIP = {".git", ".contractmesh", "node_modules", "target", "build", "generated",
          "vendor", "dist", "test", "tests", "__tests__", "fixtures", "__mocks__"}
+
+
+def mask_source(path: str, raw: str, mask: Callable[[re.Match], str] | None = None) -> str:
+    """Mask comments and strings without moving source locations."""
+    if path.endswith(".php"):
+        return mask_php(raw, mask=mask)
+    pattern = _GO_NON_CODE if path.endswith(".go") else _TS_NON_CODE
+    if path.endswith(".py"):
+        pattern = _PY_NON_CODE
+    return pattern.sub(mask or (lambda m: re.sub(r"[^\n]", " ", m[0])), raw)
 
 
 def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
@@ -80,7 +92,7 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
             if name.endswith(".js"):
                 # Plain JavaScript supplies browser evidence only.
                 if any(symbol in raw for symbol in imports.runtime.browser):
-                    masked = _TS_NON_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), raw)
+                    masked = mask_source(name, raw)
                     imports.runtime.javascript(repo, rel, masked)
                 continue
             if name.endswith(".json"):
@@ -95,12 +107,7 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
                 imports.literal(rel, token)
                 return re.sub(r"[^\n]", " ", token[0])
 
-            if name.endswith(".php"):
-                text = mask_php(raw, mask=mask)
-            elif name.endswith(".go"):
-                text = _GO_NON_CODE.sub(mask, raw)
-            else:
-                text = _TS_NON_CODE.sub(mask, raw)
+            text = mask_source(name, raw, mask)
             imports.observe(rel, raw, text, repo)
             scoped.observe(repo, rel, text)
             if name.endswith(".ts"):

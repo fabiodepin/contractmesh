@@ -21,6 +21,7 @@ Use this index to find the right ContractMesh documentation for your task.
 - [Agent UX candidates](agent-ux-candidates.md) — preflight paths, examples, operational gaps, PR loop.
 - [Re-anchor check](reanchor-check.md) — context freshness during long/wide work (parked).
 - [Spec-driven development](spec-driven.md) — ContractMesh alongside Spec Kit and SDD workflows.
+- [Pull request checks](pull-requests.md) — validate contracts locally, in GitHub Actions and in Bitbucket Cloud Pipelines.
 - [Trust model](trust-model.md) — source types, trust levels, and precedence.
 - [Retrieval model](retrieval-model.md) — how tools find and cite knowledge.
 - [Adapter API](adapter-api.md) — normalize optional external structural evidence.

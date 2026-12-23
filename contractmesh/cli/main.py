@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 
 from contractmesh.cli.mcp_config import CLIENTS, cli_executable, render_config
+from contractmesh.cli.pr import register_pr
 from contractmesh.engine.bootstrap_suggest import suggest_bootstrap, write_bootstrap_suggestions
 from contractmesh.engine.export_workspace_graph import export_graph
 from contractmesh.engine.symbol_review import ORIGINS, REASONS, SOURCES
@@ -653,7 +654,7 @@ def cmd_spec_validate(args: argparse.Namespace) -> int:
             if conflict["rule"] == "capacity":
                 calculation = f"{conflict['count']} × {conflict['per_item']} = "
             print(f"Potential conflict [{conflict['rule']}]  {calculation}"
-                  f"{conflict['proposed']} > {conflict['limit']} ({conflict['unit']})")
+                  f"{conflict['proposed']} {conflict['operator']} {conflict['limit']} ({conflict['unit']})")
             for key, label in (("proposal", "Proposed"), ("evidence", "Existing")):
                 for source in conflict[key]:
                     for step in source.get("context", []):
@@ -716,7 +717,7 @@ def cmd_spec_promotions(args: argparse.Namespace) -> int:
         for conflict in result["potential_conflicts"]:
             for source in conflict["evidence"]:
                 print(f"Conflict  {source['path']}:{source['line']}  "
-                      f"{conflict['proposed']} > {conflict['limit']} ({conflict['unit']})")
+                      f"{conflict['proposed']} {conflict['operator']} {conflict['limit']} ({conflict['unit']})")
         for key, label in (("suggestions", "Suggest"), ("review_actions", "Review")):
             for item in result[key]:
                 target = (item["target"] or {}).get("path", "")
@@ -1180,6 +1181,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_index.set_defaults(func=cmd_index)
 
+    register_pr(sub)
     spec = sub.add_parser("spec", help="review indexed change proposals")
     spec_sub = spec.add_subparsers(dest="spec_command", required=True)
     validate = spec_sub.add_parser(
@@ -1317,7 +1319,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if args.command in {"check"} and args.release:
                 pass
-            elif args.command not in {"doctor"}:
+            elif args.command not in {"doctor", "pr"}:
                 resolve_workspace_arg(args)
         except FileNotFoundError as exc:
             print(str(exc), file=sys.stderr)

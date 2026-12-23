@@ -21,16 +21,20 @@ _VALUES = {"one": 1, "single": 1, "two": 2, "both": 2, "three": 3, "four": 4, "f
            "um": 1, "uma": 1, "dois": 2, "duas": 2, "ambos": 2, "ambas": 2}
 _NUM = rf"(?:{_INT}|{'|'.join(_VALUES)})"
 _MAX = r"(?:max(?:imum)?|máxim[oa]|máx|at most|no more than|no máximo|limit[e]?)\b\.?(?: of| de)?"
+_MIN = r"(?:min(?:imum)?|mínim[oa]|mín|at least|no mínimo|pelo menos)\b\.?(?: of| de)?"
 _TABLE_MAX = re.compile(rf"\b{_MAX}\s*[:=]?\s*({_INT})\b")
+_TABLE_MIN = re.compile(rf"\b{_MIN}\s*[:=]?\s*({_INT})\b")
 _PROSE_MAX = re.compile(rf"\b{_MAX}\s*[:=]?\s*({_INT})\s+({_WORD})")
+_PROSE_MIN = re.compile(rf"\b{_MIN}\s*[:=]?\s*({_INT})\s+({_WORD})")
 _FIELD_MAX = re.compile(rf"\b({_WORD})\s+(?:must not exceed|cannot exceed|não pode exceder|<=|≤)\s*({_INT})")
+_FIELD_MIN = re.compile(rf"\b({_WORD})\s+(?:must be at least|cannot be below|deve ser no mínimo|>=|≥)\s*({_INT})")
 _COST = re.compile(
     rf"\b(?:creating (?:a|an)|each|every|cada|criar (?:um|uma))\s+({_WORD})"
     rf"(?:\s+with\s+{_WORD})?\s+(?:consumes|uses|requires|consome|requer)\s+({_NUM})\s+({_WORD})"
 )
 _REQUEST = re.compile(
-    rf"\b(?:allow|permit|support|return|show|display|send|permitir|retornar|exibir|aceitar|suportar)s?"
-    rf"\s+(?:(?:up to|at most|até|no máximo)\s+)?({_INT})\s+({_WORD})"
+    rf"\b(?:allow|permit|support|return|show|display|send|accept|permitir|retornar|exibir|aceitar|suportar)s?"
+    rf"\s+(?:(?:up to|at most|até|no máximo|at least|no mínimo|pelo menos)\s+)?({_INT})\s+({_WORD})"
 )
 _CREATE = re.compile(
     rf"\b({_NUM})\s+"
@@ -88,7 +92,7 @@ class Constraint:
     item: str = ""
 
 
-def _constraints(text: str):
+def constraints(text: str):
     """Extract limits with an explicit field or unit. Ignore examples and code."""
     skip_depth = 0
     section = ""
@@ -108,6 +112,8 @@ def _constraints(text: str):
             field = cells[0].strip()
             if re.fullmatch(_WORD, field) and (m := _TABLE_MAX.search(cells[-1])):
                 yield Constraint("upper_bound", field, int(m[1])), source
+            if re.fullmatch(_WORD, field) and (m := _TABLE_MIN.search(cells[-1])):
+                yield Constraint("lower_bound", field, int(m[1])), source
             continue
         if m := _COST.search(text_line):
             yield Constraint("capacity", _singular(m[3]), _number(m[2]), _singular(m[1])), source
@@ -115,6 +121,10 @@ def _constraints(text: str):
             yield Constraint("upper_bound", m[1], int(m[2])), source
         elif m := _PROSE_MAX.search(text_line):
             yield Constraint("upper_bound", m[2], int(m[1])), source
+        if m := _FIELD_MIN.search(text_line):
+            yield Constraint("lower_bound", m[1], int(m[2])), source
+        elif m := _PROSE_MIN.search(text_line):
+            yield Constraint("lower_bound", m[2], int(m[1])), source
 
 
 def _quantities(statement: dict, steps: list[dict]):
@@ -125,7 +135,10 @@ def _quantities(statement: dict, steps: list[dict]):
             or _NEGATIVE.search(outcome) or "?" in outcome):
         return
     if m := _REQUEST.search(outcome):
-        yield "upper_bound", m[2], int(m[1]), None
+        # The proposed endpoint must fit the documented range. A minimum
+        # above the current maximum (or the reverse) leaves no overlap.
+        for rule in ("upper_bound", "lower_bound"):
+            yield rule, m[2], int(m[1]), None
     created = _CREATE.search(outcome) or _CREATE_DIRECT.search(outcome)
     if not created:
         return
@@ -176,13 +189,13 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
     """Return advisory findings. No comparison can establish compliance."""
     decisions = {d["id"] for d in sources if d["kind"] in {"contract", "adr"}}
     scopes = _scopes(files, refs, decisions)
-    constraints = defaultdict(list)
+    by_unit = defaultdict(list)
     for doc in sources:
         if not is_authority(doc):
             continue
-        for constraint, source in _constraints(texts[doc["path"]]):
+        for constraint, source in constraints(texts[doc["path"]]):
             key = constraint.rule, constraint.unit, constraint.item
-            constraints[key].append((constraint.value, {
+            by_unit[key].append((constraint.value, {
                 "doc_id": doc["id"], "path": doc["path"], **source,
                 "kind": doc["kind"], "trust_level": doc["trust_level"],
             }))
@@ -193,7 +206,7 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         scope = scopes[claim["path"]]
         item = capacity[0] if capacity else ""
         limits = defaultdict(list)
-        for value, source in constraints[rule, unit, item]:
+        for value, source in by_unit[rule, unit, item]:
             if source["doc_id"] in scope:
                 limits[value].append(source)
         # Different limits for the same field may describe separate operations.
@@ -204,10 +217,11 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         limit = capacity[1] if capacity else value
         key = rule, unit, item, proposed, limit, value, frozenset(scope)
         comparisons.add(key)
-        if proposed <= limit:
+        if not violates_bound(rule, proposed, limit):
             continue
         finding = findings.setdefault(key, {
             "rule": rule, "unit": unit, "proposed": proposed, "limit": limit,
+            "operator": "<" if rule == "lower_bound" else ">",
             "proposal": [], "evidence": evidence,
         })
         if capacity:
@@ -224,3 +238,7 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         },
         "potential_conflicts": list(findings.values()),
     }
+
+
+def violates_bound(rule: str, value: int, limit: int) -> bool:
+    return value < limit if rule == "lower_bound" else value > limit

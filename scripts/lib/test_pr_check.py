@@ -1,0 +1,254 @@
+"""Exercise the PR entry point using committed trees instead of the working copy."""
+from __future__ import annotations
+
+import io
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+from contractmesh.cli.main import main
+from contractmesh.engine.pr_check import _literals, check_pull_request
+from contractmesh.paths import templates_dir
+
+
+CODE = "src/example.py"
+RULE = "docs/contracts/example-contract.md"
+SPEC = "specs/001-delivery/spec.md"
+PAGE = "src/pages/Delivery.tsx"
+SIDECAR = "docs/contracts/APP-CONTRACT-001.obligations.yml"
+OBLIGATION = """obligations:
+  - id: shell
+    revision: 1
+    applies_when:
+      paths:
+        - src/pages/**
+    check:
+      type: reference
+      requires:
+        - src/Shell.tsx
+    severity: block
+    evidence_mode: structural
+"""
+
+
+@unittest.skipUnless(shutil.which("git"), "Git required")
+class PullRequestTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve() / "workspace"
+        shutil.copytree(templates_dir() / "basic", self.root)
+        self.git("init", "-q", "-b", "main")
+        self.write("contractmesh.yml", self.read("contractmesh.yml").replace(
+            "  include:", "  spec_driven:\n    - spec-kit\n  include:\n    - specs/**"))
+        self.write(RULE, self.read(RULE).replace("status: draft", "status: confirmed")
+                   + "\n## Delivery\n| `items` | Maximum 80 (`MAX_ITEMS`) |\n")
+        self.write(CODE, "MAX_ITEMS = 80\n" + self.read(CODE))
+        self.write("src/Shell.tsx", "export const Shell = 1;\n")
+        self.write(SIDECAR, OBLIGATION)
+        self.commit()
+        self.git("checkout", "-qb", "feature")
+
+    def read(self, path):
+        return (self.root / path).read_text(encoding="utf-8")
+
+    def write(self, path, value):
+        target = self.root / path
+        target.parent.mkdir(exist_ok=True, parents=True)
+        target.write_text(value, encoding="utf-8")
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-c", "user.name=Example", "-c", "user.email=test@example.invalid",
+             "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+            cwd=self.root, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    def commit(self):
+        self.git("add", "-f", ".")
+        self.git("commit", "-qm", "Change")
+        return self.git("rev-parse", "HEAD")
+
+    def check(self, **kwargs):
+        result = check_pull_request(self.root, "main", **kwargs)
+        self.assertNotIn("error", result)
+        return result
+
+    def cli(self, *args):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = main(["--workspace", str(self.root), "pr", "check", "--base", "main", *args])
+        return code, output.getvalue()
+
+    def test_pr_cannot_replace_rules_or_read_uncommitted_input(self):
+        self.write(SPEC, "FR-001: Allow 200 items.\nAPP-CONTRACT-001\n")
+        self.write("specs/001-delivery/plan.md", "Review APP-CONTRACT-001")
+        self.write(RULE, self.read(RULE).replace("Maximum 80", "Maximum 300"))
+        self.write("contractmesh.yml", "name: invalid-pr-policy\n")
+        self.write(".contractmeshignore", "specs/**\n")
+        sha = self.commit()
+        self.write(SPEC, "FR-001: Allow 60 items.")
+        before = self.git("status", "--porcelain")
+        report = self.check()
+        self.assertEqual(report["status"], "review")
+        self.assertEqual(report["git"]["head"], sha)
+        self.assertEqual(report["potential_conflicts"], 1)
+        self.assertIn(RULE, report["decision_changes"])
+        self.assertIn("contractmesh.yml", report["decision_changes"])
+        spec, = report["proposals"]
+        finding, = spec["potential_conflicts"]
+        self.assertEqual((finding["proposed"], finding["limit"]), (200, 80))
+        self.assertEqual(self.cli("--fail-on-conflict")[0], 1)
+        code, output = self.cli("--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output), report)
+        self.assertEqual(self.git("status", "--porcelain"), before)
+        self.assertFalse((self.root / ".contractmesh").exists())
+
+    def test_changed_constant_uses_named_limit_and_exact_lines(self):
+        self.write(CODE, self.read(CODE).replace("MAX_ITEMS = 80", "MAX_ITEMS = 125"))
+        self.commit()
+        report = self.check()
+        comparison, = report["code_limits"]
+        self.assertEqual(comparison["line"], 1)
+        self.assertEqual(comparison["evidence"]["path"], RULE)
+        self.assertEqual(comparison["evidence"]["line"], len(self.read(RULE).splitlines()))
+        self.assertTrue(comparison["potential_conflict"])
+        self.assertEqual(report["status"], "review")
+        self.assertFalse(report["proposals"])
+        self.assertEqual(self.check(fail_on_conflict=True)["status"], "blocked")
+
+    def test_compatible_change_and_unrelated_number(self):
+        self.write(CODE, self.read(CODE).replace("MAX_ITEMS = 80", "MAX_ITEMS = 40\nOTHER_LIMIT = 120"))
+        self.commit()
+        report = self.check(fail_on_conflict=True)
+        self.assertEqual(report["potential_conflicts"], 0)
+        self.assertEqual(report["comparisons"], 1)
+        self.assertEqual(report["status"], "passed")
+
+    def test_literal_comparison_skips_examples_expressions_and_duplicates(self):
+        for path, text in (
+            ("src/ex.py", "'''\nMAX_ITEMS = 900\n'''\n"),
+            ("src/ex.java", "/*\nstatic final int MAX_ITEMS = 900;\n*/\n"),
+            ("src/ex.ts", "const s = `\nMAX_ITEMS = 900\n`;\n"),
+            ("src/ex.java", "static final int MAX_ITEMS = 9 * 100;"),
+            ("src/ex.py", "MAX_ITEMS = 900\nMAX_ITEMS = 800"),
+        ):
+            with self.subTest(path=path, text=text):
+                self.assertEqual(_literals(path, text), {})
+        value = _literals("src/ex.java", "// comment\nstatic final int MAX_ITEMS = 900; // rows\n")
+        self.assertEqual(value["MAX_ITEMS"], (900, 2))
+
+    def test_disabled_provider_is_visible_even_with_a_passing_check(self):
+        path = "specs/002-catalog/spec.md"
+        self.write("contractmesh.yml", self.read("contractmesh.yml").replace("    - spec-kit\n", ""))
+        self.commit()
+        self.git("branch", "disabled")
+        self.write(path, "FR-002: Allow 250 items.")
+        self.write(PAGE, 'import { Shell } from "../Shell";\n')
+        self.commit()
+        report = check_pull_request(self.root, "disabled")
+        self.assertEqual(report["completion"]["status"], "passed")
+        self.assertEqual(report["status"], "review")
+        self.assertEqual(report["unindexed_proposals"], [path])
+
+    def test_change_binding_is_read_from_destination(self):
+        path = "docs/contracts/APP-CONTRACT-001.bindings.yml"
+        self.write(path, """id: APP-CONTRACT-001
+trust_level: confirmed
+sections:
+  "4":
+    title: Delivery
+    applies_to:
+      paths:
+        - src/example.py
+""")
+        self.commit()
+        self.git("branch", "rules")
+        (self.root / path).unlink()
+        self.write(CODE, self.read(CODE) + "\n# change\n")
+        self.commit()
+        report = check_pull_request(self.root, "rules")
+        review, = report["documentation_impact"]["required_reviews"]
+        self.assertEqual((review["contract_id"], review["section"]), ("APP-CONTRACT-001", "4"))
+        self.assertEqual(report["status"], "review")
+
+    def test_removed_obligation_cannot_disable_the_block(self):
+        self.write(PAGE, "export const Page = 2;\n")
+        (self.root / SIDECAR).unlink()
+        self.commit()
+        code, output = self.cli()
+        self.assertEqual(code, 1)
+        self.assertIn("APP-CONTRACT-001.shell", output)
+        self.assertIn("missing_reference", output)
+        self.assertIn(PAGE, output)
+
+    def test_valid_reference_and_deleted_page(self):
+        self.write(PAGE, 'import { Shell } from "../Shell";\n')
+        self.commit()
+        self.assertEqual(self.check()["completion"]["status"], "passed")
+        self.git("branch", "with-page")
+        (self.root / PAGE).unlink()
+        self.commit()
+        result = check_pull_request(self.root, "with-page")
+        self.assertEqual(result["completion"]["obligations"][0]["status"], "unresolved")
+        self.assertEqual(result["status"], "review")
+
+    def test_ignored_paths_and_symlinks_do_not_expose_data(self):
+        self.write("private/secret.txt", "do-not-disclose")
+        (self.root / "src/link.py").symlink_to("../private/secret.txt")
+        self.write("src/not-imported.py", 'raise RuntimeError("should never run")\n')
+        self.commit()
+        result = self.check()
+        self.assertEqual(result["status"], "not_assessed")
+        self.assertEqual(result["completion"]["verification"], "no_applicable_obligations")
+        self.assertNotIn("secret.txt", json.dumps(result))
+        self.assertNotIn("do-not-disclose", json.dumps(result))
+        self.assertGreater(result["excluded_count"], 0)
+
+    def test_base_only_commits_are_not_pr_changes(self):
+        self.write(SPEC, "FR-001: Return 70 items.\nAPP-CONTRACT-001")
+        head = self.commit()
+        self.git("checkout", "-q", "main")
+        self.write(RULE, self.read(RULE).replace("Maximum 80", "Maximum 50"))
+        self.commit()
+        result = self.check(head=head)
+        self.assertEqual(result["paths"], [SPEC])
+        self.assertEqual(result["potential_conflicts"], 1)
+        self.assertEqual(result["decision_changes"], [])
+
+    def test_missing_refs_are_errors_instead_of_empty_pass(self):
+        for ref in ("not-in-history", "--output", "HEAD:src"):
+            code, text = self.cli("--head=" + ref, "--json")
+            self.assertEqual(code, 2)
+            self.assertEqual(json.loads(text)["status"], "error")
+
+    def test_service_repo_uses_trusted_parent_policy(self):
+        parent = self.root.parent
+        self.root = parent
+        self.git("init", "-q", "-b", "main")
+        self.write("contractmesh.yml", """name: aggregate
+repos:
+  - name: api
+    path: workspace
+docs:
+  contracts:
+    - docs/contracts
+index:
+  mode: allowlist
+  include:
+    - api:docs/**
+    - api:src/**
+""")
+        self.git("add", "--", "contractmesh.yml")
+        self.git("commit", "-qm", "Policy")
+        self.root = parent / "workspace"
+        self.write(PAGE, "export const Page = 2;\n")
+        self.commit()
+        result = check_pull_request(parent, "main", repo="api")
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["paths"], ["workspace/" + PAGE])

@@ -132,8 +132,8 @@ The same JSON is available through MCP and `--json`. Inspect
 
 | Status | Meaning |
 |---|---|
-| `potential_conflict` | At least one proposed quantity exceeds a documented or available limit. Review each entry in `potential_conflicts`. |
-| `no_conflict_detected` | The supported comparisons found no excess. Other behavior can still conflict. |
+| `potential_conflict` | A proposed quantity falls outside a documented bound or exceeds capacity. Review each entry in `potential_conflicts`. |
+| `no_conflict_detected` | The supported comparisons found no violation. Other behavior can still conflict. |
 | `not_assessed` | The detector found no comparable pair, for example when the only contract is a draft. |
 
 `behavior_checked` means at least one comparison ran. Each finding includes
@@ -146,6 +146,11 @@ conditions and exceptions on the cited lines before editing.
   80, the comparison uses the response. If the same field has different
   limits in scope, the detector skips it. Matching words help rank citations
   only when the numeric limits agree.
+- `lower_bound` checks explicit minimums. For example, `Accept 4 characters`
+  against `Minimum 8 characters` yields `4 < 8`. The JSON field `operator`
+  records the direction of each conflict. A proposed endpoint is compared
+  with both bounds when available. For example, a request to return at
+  least 120 items is incompatible with a maximum of 80.
 - `capacity` multiplies the number of successful creations by the documented
   cost per item. For example, creating three workspaces with five credits
   available would require six credits if each workspace consumes two.
@@ -158,6 +163,10 @@ the comparison to the named decisions. Code, tests and known gaps remain
 available as review context. Free-form language, exceptions, conditional
 limits and unit conversions require manual review. The checks are advisory
 and leave the preflight score, confirmation policy and exit code unchanged.
+
+For CI, [check the pull request](pull-requests.md) against the destination
+branch. One command covers changed proposals, structural obligations and
+changes to documented integer constants.
 
 ### Use MCP
 

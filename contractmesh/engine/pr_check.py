@@ -1,0 +1,166 @@
+"""Evaluate a PR with the destination's contracts and an isolated index."""
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+import tempfile
+from collections import defaultdict
+from pathlib import Path
+
+from .change_bindings import ChangeBindingsError, load_binding_registry, resolve_change_bindings
+from .change_specs import identify
+from .documentation_impact import compute_documentation_impact
+from .git_workspace_tools import GitCommandError
+from .index_policy import load_index_policy
+from .obligations import CompletionCheckError, WorkspaceState, completion_check, load_workspace_state
+from .obligations.registry_loader import load_obligation_registry
+from .pr_snapshot import Snapshot, build_snapshot
+from .referenced_anchors import mask_source
+from .spec_conflicts import constraints, is_authority, violates_bound
+from .spec_validation import validate_change_spec
+from .workspace_manifest import load_workspace_manifest, repo_specs
+from .workspace_search import load_index
+
+
+_CONSTANT = re.compile(
+    r"^\s*(?:(?:public|private|protected|static|final|const|export|internal|int|long|var|val)\s+)*"
+    r"([A-Z][A-Z0-9_]{2,})\s*(?::\s*(?:int|number))?\s*=\s*(\d{1,9})[Ll]?\s*;?\s*$"
+)
+
+
+def _literals(path: str, text: str) -> dict:
+    """Skip expressions and ambiguous assignments. A matching number alone has no meaning."""
+    values = defaultdict(list)
+    for line, raw in enumerate(mask_source(path, text).splitlines(), 1):
+        if match := _CONSTANT.fullmatch(raw):
+            values[match[1]].append((int(match[2]), line))
+    return {name: entries[0] for name, entries in values.items() if len(entries) == 1}
+
+
+def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str]) -> list[dict]:
+    """Check changed integer constants explicitly named in linked decisions."""
+    by_id = {doc["id"]: doc for doc in documents}
+    links = defaultdict(set)
+    for doc in documents:
+        if doc["kind"] == "code_anchor" and doc["path"] in previous:
+            links[doc["path"]].update(doc.get("related_doc_ids", []))
+    comparisons = []
+    for path in sorted(links):
+        old = _literals(path, previous[path])
+        new = _literals(path, (workspace / path).read_text(encoding="utf-8", errors="replace"))
+        changed = {k for k in old.keys() & new.keys() if old[k][0] != new[k][0]}
+        if not changed:
+            continue
+        for doc_id in sorted(links[path]):
+            doc = by_id.get(doc_id)
+            if not doc or not is_authority(doc):
+                continue
+            text = (workspace / doc["path"]).read_text(encoding="utf-8", errors="replace")
+            for rule, source in constraints(text):
+                if rule.rule not in ("upper_bound", "lower_bound"):
+                    continue
+                names = re.findall(r"`([A-Z][A-Z0-9_]+)`", source["text"])
+                if len(names) != 1 or names[0] not in changed:
+                    continue
+                name = names[0]
+                if old[name][0] != rule.value:
+                    continue
+                value, line = new[name]
+                comparisons.append({
+                    "path": path, "line": line, "name": name, "previous": old[name][0], "value": value,
+                    "rule": rule.rule, "limit": rule.value, "unit": rule.unit,
+                    "potential_conflict": violates_bound(rule.rule, value, rule.value),
+                    "evidence": {"path": doc["path"], "line": source["line"],
+                                 "doc_id": doc_id, "trust_level": doc["trust_level"]},
+                })
+    return comparisons
+
+
+def _specs(workspace: Path, documents: list[dict], changed: set[str]) -> list[dict]:
+    """Validate each affected proposal once, even if a PR edits multiple artifacts."""
+    scopes = {}
+    for doc in documents:
+        if doc["kind"] == "change_spec" and doc["path"] in changed:
+            scopes.setdefault(doc["change_spec"]["scope"], doc["path"])
+    results = []
+    for scope in sorted(scopes):
+        review = validate_change_spec(workspace, scopes[scope])
+        if "error" in review:
+            raise ValueError("Could not validate an indexed proposal.")
+        results.append({k: review[k] for k in (
+            "provider", "scope", "status", "risk", "pending_references", "skipped_symbols",
+            "conflict_check", "potential_conflicts",
+        )})
+    return results
+
+
+def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool) -> dict:
+    config = load_workspace_manifest(workspace)
+    policy = load_index_policy(workspace, config)
+    registry = load_obligation_registry(workspace / snapshot.prefix, config)
+    # Obligations in an independent service repository use service-relative paths.
+    paths = [p.removeprefix(snapshot.prefix) for p in snapshot.changed]
+    state = WorkspaceState(files={})
+    if registry.obligations:
+        files = load_workspace_state(workspace, policy=policy).files
+        state = WorkspaceState(files={k.removeprefix(snapshot.prefix): v for k, v in files.items()
+                                      if k.startswith(snapshot.prefix)})
+    completion = completion_check(paths, registry=registry, workspace=state).as_dict()
+    bindings = resolve_change_bindings(
+        registry=load_binding_registry(workspace / snapshot.prefix, config),
+        paths_changed=paths, policy=None if snapshot.prefix else policy,
+    )
+
+    # Never put PR files on Python's import path. Only the installed engine runs.
+    subprocess.run(
+        [sys.executable, "-I", "-m", "contractmesh.engine.build_search_index",
+         str(workspace), ",".join(repo_specs(config))],
+        cwd=workspace, capture_output=True, check=True,
+    )
+    index, _ = load_index(workspace)
+    docs = index["documents"]
+    specs = _specs(workspace, docs, set(snapshot.changed))
+    indexed = {d["path"] for d in docs if d["kind"] == "change_spec"}
+    skipped = [p for p in snapshot.changed if p not in indexed and identify(p, policy)]
+    limits = _code_limits(workspace, docs, snapshot.previous_code)
+    impact = compute_documentation_impact(manifest=index, changed_paths=snapshot.changed, bindings=bindings)
+    conflicts = sum(len(s["potential_conflicts"]) for s in specs) + sum(c["potential_conflict"] for c in limits)
+    comparisons = len(limits) + sum(s["conflict_check"]["comparisons"] for s in specs)
+    if completion["status"] == "blocked" or (fail_on_conflict and conflicts):
+        status = "blocked"
+    elif (conflicts or skipped or any(o["status"] != "passed" for o in completion["obligations"])
+          or impact["required_reviews"]
+          or snapshot.decision_changes or any(s["status"] != "review" for s in specs)):
+        status = "review"
+    elif not comparisons and not completion["applicable_obligations"]:
+        status = "not_assessed"
+    else:
+        status = "passed"
+    return {
+        "status": status, "git": snapshot.revisions, "paths": snapshot.changed,
+        "excluded_count": snapshot.excluded, "decision_changes": snapshot.decision_changes,
+        "completion": completion, "documentation_impact": impact, "proposals": specs,
+        "unindexed_proposals": skipped,
+        "code_limits": limits, "comparisons": comparisons, "potential_conflicts": conflicts,
+        "fail_on_conflict": fail_on_conflict,
+    }
+
+
+def check_pull_request(workspace: Path, base: str, *, head: str = "HEAD", repo: str | None = None,
+                       fail_on_conflict: bool = False) -> dict:
+    """Read committed Git objects, without modifying the checkout or its normal index."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="contractmesh-pr-") as tmp:
+            dest = Path(tmp).resolve()
+            snapshot = build_snapshot(workspace.resolve(), dest, base, head, repo)
+            return _evaluate(dest, snapshot, fail_on_conflict)
+    except GitCommandError:
+        message = "Cannot resolve the PR range. Check both commit IDs and fetch the full history."
+    except (CompletionCheckError, ChangeBindingsError) as exc:
+        message = exc.message
+    except subprocess.CalledProcessError:
+        message = "Temporary index build failed. Check the installed package and destination configuration."
+    except (ValueError, OSError, KeyError) as exc:
+        message = str(exc)
+    return {"status": "error", "error": {"code": "pr_check_failed", "message": message}}

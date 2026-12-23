@@ -14,6 +14,33 @@ def compare(proposal, constraint, artifact="spec"):
 
 
 class ConflictTests(unittest.TestCase):
+    def test_minimums_are_compared_in_the_right_direction(self):
+        for statement, rule in (
+            ("Accept 4 characters.", "Minimum 8 characters."),
+            ("Aceitar 4 caracteres.", "Mínimo de 8 caracteres."),
+            ("Allow 4 items.", "| `items` | Min. **8** and max. **50** |"),
+            ("Accept 4 items.", "items >= 8"),
+        ):
+            with self.subTest(rule=rule):
+                result = compare("FR-001: " + statement, rule)
+                finding, = result["potential_conflicts"]
+                self.assertEqual((finding["rule"], finding["operator"], finding["limit"]),
+                                 ("lower_bound", "<", 8))
+                self.assertFalse(compare("FR-001: " + statement.replace("4", "8"), rule)["potential_conflicts"])
+        self.assertFalse(compare("FR-001: Reject 4 items.", "Minimum 8 items.")["behavior_checked"])
+
+    def test_disjoint_ranges_conflict_but_touching_bounds_are_compatible(self):
+        for proposal, rule, expected, boundary in (
+            ("Return at least 120 items.", "Maximum 80 items.", "upper_bound", "120"),
+            ("Aceitar até 4 caracteres.", "Mínimo de 80 caracteres.", "lower_bound", "4"),
+        ):
+            with self.subTest(proposal=proposal):
+                result = compare("FR-001: " + proposal, rule)
+                finding, = result["potential_conflicts"]
+                self.assertEqual(finding["rule"], expected)
+                touching = compare("FR-001: " + proposal.replace(boundary, "80"), rule)
+                self.assertEqual(touching["conflict_check"]["status"], "no_conflict_detected")
+
     def test_table_bound_with_repeated_claim_and_equivalent_endpoints(self):
         result = compare("""- FR-012: Permit 120 items for browsing.
 **Acceptance Scenarios**:

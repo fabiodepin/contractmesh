@@ -95,8 +95,8 @@ provenance, and retrieval across heterogeneous knowledge. See
 
 - [x] Index Spec Kit, Kiro and OpenSpec artifacts with `proposed` trust
 - [x] Review references and preflight evidence through `validate_change_spec` and `contractmesh spec validate`
-- [x] Flag potential conflicts with explicit upper bounds and per-item capacity constraints
-
+- [x] Flag potential conflicts with explicit minimums, maximums and per-item capacity constraints
+- [x] Check obligations, proposals and documented constants during [pull requests](../docs/pull-requests.md)
 - [x] Suggest post-merge promotions from local Git evidence for human review
 
 Do not promise an official Spec Kit extension or compete on authoring `spec.md` / plan / tasks.

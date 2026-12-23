@@ -1,0 +1,15 @@
+image: python:3.12
+
+pipelines:
+  pull-requests:
+    '**':
+      - step:
+          name: Review contracts
+          clone:
+            depth: full
+          script:
+            - |
+              set -eu
+              python -I -c 'import os, re, sys; sys.exit(0 if re.fullmatch("[a-fA-F0-9]{40}", os.getenv("CONTRACTMESH_REF", "")) else "Set CONTRACTMESH_REF to a full commit SHA")'
+              python -I -m pip install --no-deps "contractmesh @ git+https://github.com/fabiodepin/contractmesh.git@${CONTRACTMESH_REF}"
+            - contractmesh pr check --base "$BITBUCKET_PR_DESTINATION_COMMIT"

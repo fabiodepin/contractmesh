@@ -61,6 +61,13 @@ def _run_git(workspace: Path, *args: str) -> str:
     return proc.stdout
 
 
+def resolve_commit(root: Path, ref: str) -> str:
+    """Require a single commit, never an option, path or revision range."""
+    if not ref or ref.startswith("-") or any(c in ref for c in ("\0", "\n", ":", "..")):
+        raise ValueError("Expected a single Git commit or ref.")
+    return _run_git(root, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").strip()
+
+
 def _is_git_repo(workspace: Path) -> bool:
     try:
         _run_git(workspace, "rev-parse", "--git-dir")
