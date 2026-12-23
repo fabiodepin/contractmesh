@@ -403,10 +403,21 @@ from code back to its documentation.
 
 ### Spec-driven development
 
-If you plan changes with Spec Kit, Kiro, or OpenSpec, use `preflight_change`
-to check a proposal against existing decisions and `completion_check` to
-review applicable obligations after implementation. Direct ingestion of
-those tools' specs is planned.
+The [source checkout](#develop-contractmesh) can index proposals from
+Spec Kit, Kiro, and OpenSpec. [Enable the providers and paths](docs/spec-driven.md#enable-proposal-indexing)
+you use, then inspect a proposed change.
+
+```bash
+contractmesh sync
+contractmesh index --explain specs/001-greeting/spec.md
+```
+
+The result shows requirements, acceptance criteria and references with
+source lines. In MCP, ask for `fetch_hits(kind="change_spec")` to browse
+proposals. Ordinary search keeps them separate from established decisions.
+Run `preflight_change` on the cited code symbols or paths, then
+`completion_check` on the files you actually changed. Automatic conflict
+analysis of proposal text is still planned.
 
 See [spec-driven development and ContractMesh](docs/spec-driven.md) and
 the [contract obligations model](docs/obligations-model.md).
@@ -419,6 +430,7 @@ ContractMesh keeps the source of each kind of evidence visible.
 | Knowledge class | Example | How to use it |
 |---|---|---|
 | Explicit | A team decision in `docs/contracts/` or `docs/adrs/` | Check its scope, owner, and review status. |
+| Proposed | A feature in `specs/001-greeting/spec.md` | Check the requested change against existing decisions. |
 | Generated | A bootstrap suggestion under `.contractmesh/generated/` | Have a person review it before adopting it. |
 | Inferred | A relationship discovered through an import or a call site | Follow the evidence to the source and verify it. |
 

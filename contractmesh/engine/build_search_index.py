@@ -16,6 +16,8 @@ from pathlib import Path
 from dataclasses import dataclass
 from typing import Any
 
+from . import change_specs
+from .spec_extraction import extract as extract_spec
 from .build_code_anchors import DeferredAnchors, collect_code_anchors
 from .chunk_ids import chunk_id_for
 from .build_contract_crosslinks import CROSSLINK_SOURCE_KINDS, apply_contract_crosslinks, document_symbols
@@ -67,6 +69,7 @@ WEIGHT_BY_KIND = {
     "test_anchor": 57,
     "doc": 55,
     "openapi_spec": 50,
+    "change_spec": 35,
 }
 
 KNOWN_KIND_BY_BASENAME = {
@@ -461,7 +464,35 @@ def index_markdown_file(
 
     apply_trust_fields(manifest_doc)
 
-    raw_chunks = split_chunks(text, title, kind=kind)
+    return _write_markdown(workspace, abs_path, chunks_root, manifest_doc, text)
+
+
+def _index_proposal(workspace: Path, path: str, repo: str, info: dict, chunks_root: Path):
+    source = workspace / path
+    text = source.read_text(encoding="utf-8", errors="replace")
+    data = extract_spec(info, text)
+    title, headings = parse_markdown_meta(text, f"{info['feature']} / {info['artifact']}")
+    # Deliberately ignore authority fields (id, owner, status, links) and gap-like IDs.
+    keywords = [info["feature"], info["provider"], info["artifact"]]
+    keywords.extend(ref["value"] for ref in data["references"])
+    for key in ("requirements", "acceptance_criteria"):
+        keywords.extend(item["id"] for item in data[key] if "id" in item)
+    doc = {
+        "id": f"change_spec:{repo}:{path}", "repo": repo, "path": path,
+        "kind": "change_spec", "title": title, "headings": headings,
+        "keywords": list(dict.fromkeys(keywords)), "change_spec": data,
+        "links": {"related": []}, "known_gap_ids": [], "weight": WEIGHT_BY_KIND["change_spec"],
+        "chunking": {"strategy": CHUNK_STRATEGY},
+        "embedding": {"status": "pending", "model": None, "dimensions": None},
+    }
+    apply_trust_fields(doc)
+    return _write_markdown(workspace, source, chunks_root, doc, text)
+
+
+def _write_markdown(workspace: Path, abs_path: Path, chunks_root: Path, manifest_doc: dict,
+                    text: str) -> tuple[dict, dict, int]:
+    repo, doc_id, title = (manifest_doc[key] for key in ("repo", "id", "title"))
+    raw_chunks = split_chunks(text, title, kind=manifest_doc["kind"])
     chunk_repo = repo if repo != WORKSPACE_REPO else "_workspace"
     chunk_dir = chunks_root / chunk_repo
     chunk_dir.mkdir(parents=True, exist_ok=True)
@@ -477,6 +508,9 @@ def index_markdown_file(
                 "heading": ch["heading"],
                 "text": ch["text"],
             }
+            if "change_spec" in manifest_doc:
+                row.update(trust_level="proposed", source_type="change_spec",
+                           change_spec=change_specs.summary(manifest_doc["change_spec"]))
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     local_doc = {
@@ -762,6 +796,7 @@ def main() -> int:
     bindings = ws_manifest.get("symbol_bindings", [])
     errors = validate_symbol_rules(rules, bindings)
     errors.extend(validate_anchor_reserve(ws_manifest))
+    errors.extend(change_specs.validate_spec_driven(ws_manifest))
     if errors:
         raise SystemExit("[FAIL] " + "\n".join(errors))
     layout = ensure_workspace_dirs(workspace)
@@ -793,6 +828,8 @@ def main() -> int:
     total_chunks = 0
 
     for abs_path, rel in collect_workspace_docs(workspace, policy=policy, manifest=ws_manifest):
+        if change_specs.reserved(rel, policy):
+            continue
         m, l, n = index_markdown_file(
             workspace,
             abs_path,
@@ -811,6 +848,8 @@ def main() -> int:
         for abs_path, rel in collect_repo_docs(
             workspace, spec, policy=policy, manifest=ws_manifest
         ):
+            if change_specs.reserved(rel, policy):
+                continue
             m, l, n = index_markdown_file(
                 workspace,
                 abs_path,
@@ -920,6 +959,14 @@ def main() -> int:
             workspace,
             {"documents": manifest_docs},
         )
+
+    # Keep proposed text out of crosslinks, reserves, drift and evolution.
+    for rel, info in change_specs.discover(workspace, policy, index_flags.get("spec_driven", [])):
+        repo, _ = policy.resolve_repo(rel)
+        m, l, n = _index_proposal(workspace, rel, repo or workspace_repo, info, chunks_root)
+        manifest_docs.append(m)
+        local_docs.append(l)
+        total_chunks += n
 
     missing_repos = [s.rel_path for s in repo_specs if not (workspace / s.rel_path).is_dir()]
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

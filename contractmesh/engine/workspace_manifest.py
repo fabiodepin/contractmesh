@@ -32,6 +32,7 @@ DEFAULT_INDEX = {
     "openapi": False,
     "drift": False,
     "adapters": [],
+    "spec_driven": [],
     # Max code/test anchors kept per repo after type-priority truncation.
     "code_anchor_cap_per_repo": 500,
     # Extra slots shared by documented code and test anchors in each target repo.
@@ -154,6 +155,9 @@ def normalize_manifest(data: dict[str, Any], source: str) -> dict[str, Any]:
     index = dict(DEFAULT_INDEX)
     raw_index = data.get("index") or {}
     for key, value in raw_index.items():
+        if key == "spec_driven" and isinstance(value, list):
+            index[key] = [str(v).strip().strip("\"'") for v in value]
+            continue
         if key == "adapters":
             if isinstance(value, list):
                 index["adapters"] = [str(v) for v in value]
@@ -247,10 +251,12 @@ def validate_manifest(workspace: Path, manifest: dict[str, Any]) -> list[str]:
         value = (manifest.get("docs") or {}).get(key)
         if not isinstance(value, list):
             errors.append(f"{manifest['source']}: docs.{key} must be a list")
+    from .change_specs import validate_spec_driven
     from .index_policy import validate_index_security
     from .symbol_rules import validate_symbol_rules
 
     errors.extend(validate_anchor_reserve(manifest))
+    errors.extend(validate_spec_driven(manifest))
     errors.extend(validate_symbol_rules(
         manifest.get("symbol_rules", []), manifest.get("symbol_bindings", []),
     ))

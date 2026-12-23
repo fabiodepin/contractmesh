@@ -18,6 +18,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from .workspace_paths import normalize_path as _normalize_path
+
 # --- Evidence kinds (stable API for CLI/MCP/card renderers) -------------------
 
 EVIDENCE_LINKED_SYMBOL_CHANGED = "linked_symbol_changed"
@@ -114,10 +116,6 @@ TEST_PATH_HINTS = (
     "spec.ts",
     "spec.tsx",
 )
-
-
-def _normalize_path(path: str) -> str:
-    return path.replace("\\", "/").lstrip("./")
 
 
 def _paths_match(changed: str, indexed: str) -> bool:

@@ -22,6 +22,7 @@ from .build_contract_crosslinks import (
     build_related_anchors_for_hit,
     rank_code_anchor_ids,
 )
+from .change_specs import summary as proposal_summary
 from .chunk_ids import chunk_id_for, parse_chunk_id
 from .trust_metadata import trust_rank
 from .symbol_review import review_summary
@@ -142,6 +143,7 @@ class SearchHit:
     status: str | None = None
     source_type: str | None = None
     trust_level: str | None = None
+    change_spec: dict[str, Any] | None = None
 
 
 def get_workspace_root() -> Path:
@@ -289,6 +291,11 @@ def score_document(
         return 0
 
     content = 0
+    if symbol_exact and "change_spec" in doc:
+        # A cited symbol is a search term inside proposals, never a code anchor.
+        if any(ref["kind"] == "symbol" and ref["value"] == symbol_exact
+               for ref in doc["change_spec"]["references"]):
+            content += SYMBOL_EXACT_BOOST
     if symbol_exact and doc_symbol:
         if doc_symbol == symbol_exact:
             content += SYMBOL_EXACT_BOOST
@@ -353,6 +360,8 @@ def doc_passes_filters(
     repo_filters: list[str],
     kind_filters: list[str],
 ) -> bool:
+    if doc.get("kind") == "change_spec" and "change_spec" not in kind_filters:
+        return False
     if repo_filters:
         repo_l = doc.get("repo", "").lower()
         path_l = doc.get("path", "").lower()
@@ -579,7 +588,8 @@ def search_documents(
     symbol_exact = resolve_symbol_exact(query, symbol)
     repo_filters, kind_filters = normalize_repo_kind_filters(repo, kind)
 
-    if not tokens and not gap_exact and not symbol_exact:
+    listing = not tokens and not gap_exact and not symbol_exact
+    if listing and kind_filters != ["change_spec"]:
         return [], "query, gap, or symbol required"
 
     candidates = [
@@ -591,7 +601,7 @@ def search_documents(
 
     results: list[tuple[int, dict]] = []
     for doc in candidates:
-        sc = score_document(doc, tokens, gap_exact, symbol_exact, token_weights)
+        sc = 1 if listing else score_document(doc, tokens, gap_exact, symbol_exact, token_weights)
         if sc <= 0:
             continue
         results.append((sc, doc))
@@ -651,6 +661,7 @@ def search_documents(
                 status=doc.get("status"),
                 source_type=doc.get("source_type"),
                 trust_level=doc.get("trust_level"),
+                change_spec=proposal_summary(doc["change_spec"]) if "change_spec" in doc else None,
             )
         )
 
@@ -807,6 +818,8 @@ def fetch_hits(
             hit_out["external_id"] = hit.external_id
         if hit.status:
             hit_out["status"] = hit.status
+        if hit.change_spec:
+            hit_out["change_spec"] = hit.change_spec
         doc_meta = next((d for d in manifest.get("documents", []) if d.get("id") == hit.doc_id), {})
         if doc_meta.get("trust_level"):
             hit_out["trust_level"] = doc_meta["trust_level"]
@@ -928,6 +941,8 @@ def search_hit_to_dict(hit: SearchHit) -> dict[str, Any]:
         out["source_type"] = hit.source_type
     if hit.trust_level:
         out["trust_level"] = hit.trust_level
+    if hit.change_spec:
+        out["change_spec"] = hit.change_spec
     return out
 
 
@@ -992,6 +1007,9 @@ def read_doc_chunks(
             "truncated": truncated,
             "path": path,
         }
+        if "change_spec" in row:
+            for key in ("change_spec", "trust_level", "source_type"):
+                item[key] = row[key]
         out.append(item)
         if truncated:
             break
@@ -1885,6 +1903,7 @@ def index_status(workspace: Path, *, deep: bool = False) -> dict[str, Any]:
             "gaps_indexed_count": gaps_count,
             "gaps_by_prefix": gaps_by_prefix,
             "openapi_spec_count": openapi_spec_count,
+            "change_spec_count": sum(d.get("kind") == "change_spec" for d in manifest["documents"]),
             "openapi_enabled": openapi_enabled,
             "openapi_hint": openapi_status_hint(
                 openapi_enabled=openapi_enabled,

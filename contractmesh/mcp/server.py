@@ -84,6 +84,8 @@ def fetch_hits(
       repo=["app","web"]
     - Known gap: gap="APP-KG-001"
     - Symbols only: include_main_chunk=false, query="ExampleService", kind=["code_anchor"]
+    - Proposed changes: kind="change_spec" (explicit filter required, query optional).
+      Use explain_index_path on a hit for requirements, criteria and cited references.
 
     If truncated=true, use get_chunk(chunk_id) or get_doc_chunks(doc_id) for missing text.
     truncation_reason: max_total_chars | max_chars_per_chunk
@@ -134,6 +136,7 @@ def search_docs(
     Priority: symbol exact > gap exact > keyword > repo/kind filters.
 
     Example (deep dive after fetch_hits): symbol="EmailAccountService", kind=["code_anchor"]
+    Use kind="change_spec" to list proposed files separately from authoritative results.
     """
     try:
         manifest, local_by_id = _load_or_error(rebuild_if_missing)
@@ -491,7 +494,8 @@ def explain_index_path(path: str) -> str:
     """Explain policy access and whether a path becomes an index artifact.
 
     Shows the active policy, collector eligibility and actual artifacts in the
-    last manifest, including indexed symbols. Does not rebuild the index.
+    last manifest, including indexed symbols. For proposed changes, returns
+    line-numbered requirements, criteria and unverified references. Does not rebuild the index.
     """
     from contractmesh.engine.index_explain import explain_index_path as explain
 

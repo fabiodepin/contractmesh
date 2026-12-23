@@ -11,10 +11,12 @@ TRUST_RANK = {
     "detected_mismatch": 45,
     "implementation": 40,
     "inferred": 20,
+    "proposed": 15,
     "suggestion": 10,
 }
 
 KIND_DEFAULTS: dict[str, tuple[str, str]] = {
+    "change_spec": ("change_spec", "proposed"),
     "contract": ("contract", "confirmed"),
     "request_flow": ("contract", "confirmed"),
     "frontend_contract": ("contract", "confirmed"),

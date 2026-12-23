@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from . import change_specs
 from .workspace_paths import workspace_layout
 from .build_code_anchors import (
     collect_go_sources,
@@ -160,7 +161,11 @@ def explain_index_path(workspace: Path, path: str | Path) -> dict[str, Any]:
         return payload
 
     kind = matches[0].get("kind")
-    if kind in ("code_anchor", "test_anchor", "openapi_spec"):
+    if kind == "change_spec":
+        payload["indexed_as"] = kind
+        if exclusion is None:
+            payload.update(change_spec=matches[0]["change_spec"], trust_level="proposed", source_type=kind)
+    elif kind in ("code_anchor", "test_anchor", "openapi_spec"):
         payload["indexed_as"] = kind
     else:
         payload.update(indexed_as="markdown_doc", doc_kind=kind)
@@ -178,7 +183,17 @@ def _collector_exclusion(workspace: Path, policy: IndexPolicy, rel: str) -> str 
     suffix = abs_path.suffix.lower()
     name = abs_path.name.lower()
     if suffix == ".md":
-        roots = manifest_doc_roots(load_workspace_manifest(workspace))
+        manifest = load_workspace_manifest(workspace)
+        spec = change_specs.identify(rel, policy)
+        if spec:
+            if spec["provider"] not in manifest["index"].get("spec_driven", []):
+                return "spec_provider_disabled"
+            if not change_specs.can_enter(workspace, Path(rel).parent, policy) or abs_path.is_symlink():
+                return "spec_path_excluded_or_symlinked"
+            return None
+        if change_specs.reserved(rel, policy):
+            return "outside_active_change_specs"
+        roots = manifest_doc_roots(manifest)
         return _markdown_would_be_indexed(rel=rel, roots=roots, policy=policy)[1]
     if name in CONFIG_BASENAMES:
         return "config_boundary_only — allowlisted for review, not a search document or code anchor"

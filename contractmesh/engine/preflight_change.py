@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .workspace_paths import normalize_path as _normalize_path
 from .documentation_impact import (
     STATE_CONFIRMED,
     STATE_NONE,
@@ -55,10 +56,6 @@ TITLE_PHRASES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"security|rbac|permission", re.I), "security controls"),
     (re.compile(r"provision", re.I), "provisioning"),
 )
-
-
-def _normalize_path(path: str) -> str:
-    return path.replace("\\", "/").lstrip("./")
 
 
 def _symbol_search_query(class_symbol: str, contracts: list[dict[str, Any]]) -> str:
@@ -863,6 +860,9 @@ def preflight_change(
             agent_policy["documentation_enforcement"] = doc_impact.get("enforcement")
 
     docs_lines = documentation_impact_card_lines(doc_impact)
+    proposals = [_doc_ref(d) for d in path_docs if d.get("kind") == "change_spec"]
+    if proposals:
+        docs_lines.append("Proposed change: file scope only. Referenced behavior has not been validated.")
     card = _build_card(
         risk=risk,
         why=why,
@@ -914,6 +914,8 @@ def preflight_change(
             "explicit_contract_ids": contract_id_inputs,
         },
     }
+    if proposals:
+        details["change_specs"] = proposals
     if doc_impact.get("state") != STATE_NONE:
         details["documentation_impact_text"] = format_documentation_impact(doc_impact)
 

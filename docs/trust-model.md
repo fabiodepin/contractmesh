@@ -4,16 +4,16 @@ ContractMesh separates **facts from inferences**. Contracts, ADRs and known gaps
 are explicit engineering knowledge. Graphs, mining, OpenAPI indexes and
 embeddings are evidence. Agents should know the difference.
 
-The three high-level classes used in the README map to the typed model as
+The four high-level classes used in the README map to the typed model as
 follows:
 
 - **Explicit** knowledge uses reviewed levels such as `confirmed`, `accepted`,
   and `known_risk`.
 - **Generated** bootstrap drafts remain `draft` until a human reviews and
   promotes them (see `.contractmesh/generated/`).
-- **Proposed** change specs (planned SDD ingest) use trust level `proposed` —
-  not a synonym for `draft` or `generated`. A proposed spec is never
-  authoritative until durable knowledge is promoted by a human.
+- **Proposed** changes use `proposed` even when front matter claims approval.
+  [Proposal indexing](spec-driven.md#enable-proposal-indexing) keeps these
+  artifacts separate from the decisions a human approves.
 - **Inferred** evidence uses levels such as `implementation`, `inferred`,
   `suggestion`, and `detected_mismatch`.
 
@@ -32,17 +32,19 @@ follows:
 | Embedding hit | `embedding` | `suggestion` | Similarity recall only |
 | Drift finding | `drift` | `detected_mismatch` | Contract vs implementation mismatch |
 | Adapter import | `adapter` | `inferred` | Normalized external graph |
-| Feature / change spec (planned) | `change_spec` (planned) | `proposed` | Spec-driven proposal — check against confirmed knowledge; never auto-authoritative |
+| Feature / change spec | `change_spec` | `proposed` | Check requirements against existing decisions |
 
 ## Ranking
 
 When sources conflict, prefer higher trust:
 
 ```text
-confirmed > accepted > known_risk > detected_mismatch > implementation > inferred > suggestion
+confirmed > accepted > draft > known_risk > detected_mismatch > implementation > inferred > proposed > suggestion
 ```
 
 Trusted layers never auto-promote inferred evidence to `confirmed`.
+Search considers proposals only with an explicit `change_spec` kind filter.
+The ranking above is a scoring preference when searching multiple kinds.
 
 ## Precedence rules
 

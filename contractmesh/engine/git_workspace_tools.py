@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from .workspace_paths import normalize_path as _normalize_path
 from .documentation_impact import (
     DEPRECATION_DOCS_DRIFT_CHECK,
     STATE_NONE,
@@ -154,10 +155,6 @@ def git_worktree_changed_paths(
             add(line.strip(), "??", "untracked")
 
     return rows
-
-
-def _normalize_path(path: str) -> str:
-    return path.replace("\\", "/").lstrip("./")
 
 
 def _paths_match(changed: str, indexed: str) -> bool:

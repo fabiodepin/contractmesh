@@ -132,24 +132,20 @@ noisy lists.
 - **Improving (when OpenAPI is on a real happy path):** OpenAPI and
   client/server mismatch evidence.
 
-## 4. Spec-driven grounding — planned (P1 thin slice)
+## 4. Spec-driven grounding — ingestion available, validation planned
 
 Spec-driven tools (Spec Kit, Kiro, OpenSpec, and similar) drive a change through
 specification, planning, and implementation. They may encode constitutions,
 living specs, and organizational presets. ContractMesh complements them as an
 independent knowledge layer — not a replacement for their workflow.
 
-**Today:** `preflight_change` and retrieval consult existing knowledge and
-evidence only.
+The source checkout supports opt-in ingestion for Spec Kit, Kiro and OpenSpec.
+Artifacts carry `proposed` trust, provider and feature scope. Requirements,
+acceptance criteria and explicit references retain source line numbers.
+Agents can inspect them and run preflight separately on referenced targets.
 
-**Near-term planned (thin slice):**
-
-- ingest feature specs as knowledge with trust level `proposed` (not `draft` /
-  `generated`; those remain other artifact classes), with provenance and feature
-  scope
-- `validate_change_spec` (name TBD): formal check of a change-spec artifact
-  against confirmed contracts, accepted ADRs, known risks, and ownership —
-  distinct from today’s symbol/diff preflight
+**Planned** — `validate_change_spec` (name TBD) will compare a proposal with
+confirmed contracts, accepted ADRs, known risks and ownership.
 
 **After the thin slice proves value:**
 

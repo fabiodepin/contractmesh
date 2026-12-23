@@ -14,6 +14,7 @@ from .build_code_anchors import (
     GO_FUNC_RE,
 )
 from .build_search_index import is_known_gap_id, parse_front_matter
+from .change_specs import reserved
 from .index_policy import load_index_policy
 from .workspace_manifest import load_workspace_manifest, validate_manifest
 
@@ -33,6 +34,7 @@ def repo_docs(workspace: Path, repo_path: str, rel_dirs: list[str]) -> list[Path
                 p
                 for p in base.rglob("*.md")
                 if p.is_file() and not policy.ignores(p, count=False)
+                and not reserved(p.relative_to(workspace).as_posix(), policy)
             )
         )
     return files

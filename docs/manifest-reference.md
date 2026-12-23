@@ -152,6 +152,33 @@ TypeScript also indexes `src/system/types/**` and `src/global/types/**` as
 patterns (`*-router.ts`, `*-repository.ts`, `*-middleware.ts`, `*-factory.ts`,
 `config.ts`, and one-level `src/<module>/index.ts` barrels).
 
+### Optional change proposals
+
+`index.spec_driven` accepts a block list of distinct provider names
+(`spec-kit`, `kiro`, `openspec`). Omit the key to disable proposal ingestion.
+Each provider also needs paths allowed by the existing index policy. A
+provider never extends the allowlist. Add these entries to your existing
+`index` section, preserving any other include rules.
+
+```yaml
+index:
+  mode: allowlist
+  include:
+    - docs/**
+    - src/**
+    - specs/**
+    - web:.kiro/specs/**
+    - openspec/changes/**
+  spec_driven:
+    - spec-kit
+    - kiro
+    - openspec
+```
+
+The scoped pattern assumes a declared repository named `web`. Use
+`.kiro/specs/**` for workspace-level Kiro proposals. Keep these paths out
+of `docs.contracts`. See [supported layouts and extraction](spec-driven.md#enable-proposal-indexing).
+
 ## Index security model
 
 ContractMesh supports allowlist and denylist indexing policies.
@@ -192,7 +219,9 @@ Use `contractmesh index --show-policy`, `contractmesh index --explain PATH`, or
    limits and supplemental discovery. A documented reference can bring an
    otherwise ineligible source into the index.
 3. `indexed_as` reports the actual artifact in the last manifest, including
-   the distinction between `test_anchor` and `code_anchor`. `indexed_symbols`
+   the distinction between `test_anchor` and `code_anchor`. For active
+   `change_spec` files it also reports proposed requirements, criteria and
+   references from the last build. `indexed_symbols`
    lists the saved names in that file. A partial file can have fewer anchors
    than declarations. `referenced_symbols` identifies supplemental discoveries.
 

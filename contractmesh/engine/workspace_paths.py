@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import posixpath
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -103,3 +104,8 @@ def chunk_rel_path(chunk_repo: str, doc_id: str) -> str:
 
 def relative_to_workspace(workspace: Path, path: Path) -> str:
     return path.resolve().relative_to(workspace.resolve()).as_posix()
+
+
+def normalize_path(path: str) -> str:
+    """Preserve dot directories and leading absolute/parent markers for policy checks."""
+    return posixpath.normpath(path.replace("\\", "/")) if path else ""

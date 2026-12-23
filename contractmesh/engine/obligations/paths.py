@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import posixpath
+from pathlib import PureWindowsPath
 from typing import Iterable
 
 from contractmesh.engine.index_policy import IndexPolicy
@@ -19,7 +20,7 @@ def normalize_relative_path(path: str) -> str:
             message="path must be a non-empty workspace-relative path",
             path=path,
         )
-    if text.startswith("/") or text.startswith("~"):
+    if text.startswith(("/", "~")) or PureWindowsPath(text).drive:
         raise CompletionCheckError(
             code="invalid_path",
             message="path must be workspace-relative, not absolute",

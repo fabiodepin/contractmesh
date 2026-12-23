@@ -706,6 +706,8 @@ def cmd_status(args: argparse.Namespace) -> int:
                   f"{st['missing_chunks_count']} missing (run: contractmesh sync --force)")
         if used := st.get("documented_anchor_reserve_used"):
             print("Reserve:    " + ", ".join(f"{repo}={n}" for repo, n in sorted(used.items())))
+        if count := st.get("change_spec_count"):
+            print(f"Proposals:  {count} proposed files (contractmesh index --explain PATH)")
         if review := st.get("symbol_review"):
             print(f"References: {review['pending']} pending, {review['explained']} explained "
                   f"({review['pending_unique']} names need review)")

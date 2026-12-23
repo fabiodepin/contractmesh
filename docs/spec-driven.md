@@ -1,25 +1,124 @@
 # Spec-driven development and ContractMesh
 
-Spec-driven development (SDD) is highly relevant to ContractMesh — not as a
-direct competitor, but as a trend that validates the same thesis: agents need
-explicit engineering intent, not vibe coding alone.
+Use the source checkout to inspect a feature proposal alongside the contracts,
+ADRs, tests and known gaps already in your project. No external CLI or network
+connection is required to read an existing proposal. The PyPI release 0.3.0
+predates this integration.
 
-Tools such as GitHub Spec Kit, Kiro, and OpenSpec organize how a proposed change
-becomes an implementation. Spec Kit’s core flow is broader than a one-off
-feature brief:
+## Enable proposal indexing
 
-```text
-constitution → specify → plan → tasks → implement → analyze / converge
+Merge the providers you use into `contractmesh.yml`. Keep your existing
+include and exclude rules and review each additional path before indexing.
+
+```yaml
+index:
+  mode: allowlist
+  include:
+    - docs/**
+    - src/**
+    - tests/**
+    - specs/**
+    - .kiro/specs/**
+    - openspec/changes/**
+  spec_driven:
+    - spec-kit
+    - kiro
+    - openspec
 ```
 
-It can encode durable project principles (constitution), living specs,
-organizational presets, artifact consistency checks, brownfield evolution
-models, and extensions. That overlaps with parts of “what a change must not
-violate.” A shallow split — “Spec Kit only describes the feature; ContractMesh
-only stores permanent rules” — is therefore easy to contest.
+Omit `spec_driven` to disable the collectors. An enabled provider also needs
+permission from the [index policy](manifest-reference.md#index-security-model).
+Rules in `.contractmeshignore` apply. The collectors skip symlinked sources
+and directories. Run `contractmesh sync` after changing the policy.
 
-ContractMesh does **not** replace that workflow. It is an independent knowledge
-layer with typed trust and provenance over heterogeneous engineering sources.
+Discovery starts at the workspace root and each declared repository root.
+For example, allow `web:.kiro/specs/**` for a repository named `web`.
+The file path, repository and feature directory identify the proposal scope.
+
+| Provider | Directory | Artifacts |
+|---|---|---|
+| [Spec Kit](https://github.com/github/spec-kit) | `specs/<feature>/` or `docs/specs/<feature>/` | `spec.md`, `plan.md`, `tasks.md` |
+| [Kiro](https://kiro.dev/docs/specs/) | `.kiro/specs/<feature>/` | `requirements.md`, `bugfix.md`, `design.md`, `tasks.md` |
+| [OpenSpec](https://github.com/Fission-AI/OpenSpec/blob/main/docs/concepts.md) | `openspec/changes/<change>/` | `proposal.md`, `design.md`, `tasks.md`, `specs/<capability>/spec.md` |
+
+OpenSpec baseline specs and archived changes stay outside the proposal index.
+Constitutions, custom layouts and tool-specific extensions are outside this
+collector. Keep proposals out of `docs.contracts` and `docs.adrs`. Recognized
+proposal paths are reserved even when their provider is disabled, so an
+overlapping Markdown root cannot mark them as confirmed.
+
+## Inspect a proposal
+
+Suppose `specs/001-greeting/spec.md` in the [demo](../README.md#try-the-demo)
+contains this proposed behavior.
+
+```markdown
+# Guest greeting
+
+**Acceptance Scenarios**:
+1. Given a blank name, when greeting a visitor, then return "Hello, guest".
+
+## Functional Requirements
+- **FR-001**: `ExampleService.greet` in `src/example.py` must accept a blank name.
+```
+
+```bash
+contractmesh sync
+contractmesh status
+contractmesh index --explain specs/001-greeting/spec.md
+```
+
+The last command reports `indexed_as: change_spec` and `trust_level: proposed`.
+Under `change_spec`, look for the acceptance criterion on line 4, the
+requirement `FR-001` on line 7 and both references on line 7.
+Line numbers start at 1 in the original file. The output reflects the last
+index build. `change_spec_count` counts files, so a plan and a spec in one
+feature contribute two files.
+
+### Use MCP
+
+1. List files with `search_docs(kind="change_spec")` or get excerpts with
+   `fetch_hits(kind="change_spec", query="001-greeting")`. Use `repo` to
+   narrow the results or `symbol="ExampleService.greet"` to find an exact
+   citation. Hits include provider, scope, artifact and extraction counts.
+2. Call `explain_index_path(path="specs/001-greeting/spec.md")` for the
+   complete records. Inspect the original text with `get_chunk` or
+   `get_doc_chunks`.
+3. Verify the target in the intended repository. Call
+   `preflight_change(symbol="ExampleService.greet")` and `related_tests`
+   to review existing evidence. The demo test expects a blank name to
+   raise `ValueError`. A reviewer must decide whether to change that rule.
+4. After implementing an approved change, call `completion_check` with
+   the paths actually changed and run the relevant tests.
+
+Passing only the proposal path to preflight checks the file scope. The
+result cannot establish that the proposed behavior complies with contracts.
+Automatic comparison and post-merge promotion suggestions remain planned.
+
+### Extraction limits
+
+- Spec Kit uses identified requirements such as `FR-001` and `NFR-001`,
+  success criteria such as `SC-001`, and lists under acceptance headings.
+- Kiro uses numbered requirement headings and acceptance lists. Numbered
+  bugfix statements retain their section so a defect stays distinguishable
+  from the desired outcome.
+- OpenSpec delta specs retain the capability, operation, requirement and
+  scenario steps. Removed requirements stay marked as removed. The collector
+  never applies deltas to the baseline.
+- Plans, designs, proposals and task lists contribute references. The
+  extractor recognizes common relative file paths, Markdown file links,
+  compound type names, qualified members, explicit calls and document IDs.
+  A single word like `Online` stays an `identifier` because it could also be a
+  label. Treat these values as unverified citations. Extraction never follows a link,
+  reads a cited file or spends the documented anchor reserve.
+- Extraction uses line-based patterns. It skips fenced examples, HTML
+  comments and front matter. Free-form phrasing and wrapped statements
+  may need manual review. Text chunks retain the original document content.
+
+Proposal metadata cannot set an authoritative ID, owner, status, gap or
+obligation. Ordinary searches exclude proposals, and symbol review,
+crosslinks, drift and evolution are computed before proposals are added.
+Trust changes require separate human review of durable project knowledge.
 
 ## Essential difference
 
@@ -33,7 +132,7 @@ repository evidence — regardless of which tool authored the proposal.
 | Dimension | Spec Kit / SDD | ContractMesh |
 |---|---|---|
 | Primary product | Spec-driven development workflow | Knowledge and retrieval layer |
-| Input | Intention for a feature or change | Existing workspace knowledge and evidence |
+| Input | Intention for a feature or change | Proposed changes, existing knowledge and repository evidence |
 | Process | Constitution → spec → plan → tasks → implementation → converge | Ingest → classify → index → retrieve → impact / drift |
 | Canonical artifacts | Workflow-owned (constitution, spec, plan, tasks, contracts/) | Heterogeneous sources — explicit and inferred |
 | Permanent rules | Constitution, presets, living specs | Contracts, ADRs, gaps, owners, boundaries |
@@ -121,61 +220,6 @@ The durable differentiator is:
 Organizational knowledge should remain usable by any agent — not owned by
 Copilot, Cursor, Kiro, or Spec Kit alone.
 
-## Available today versus planned
-
-### Available today
-
-`preflight_change`, `impact_analysis`, `fetch_hits`, and related tools consult
-**existing** confirmed knowledge and repository evidence (contracts, ADRs, known
-gaps, owners, tests, structural signals).
-
-They do **not** treat a Spec Kit / Kiro / OpenSpec document as a first-class
-indexed artifact. Teams ground an SDD workflow today by running preflight and
-retrieval against the durable knowledge already in the workspace.
-
-### Planned (not shipped)
-
-Future work may:
-
-1. **Ingest** feature specs as knowledge with trust level `proposed` (never as
-   confirmed authority by default);
-2. Add a dedicated **`validate_change_spec`** (name TBD) that takes a change-spec
-   artifact and reports conflicts against confirmed contracts, accepted ADRs,
-   known risks, ownership boundaries, and evidence;
-3. After merge, **suggest** durable promotions (new contracts, ADRs, gaps,
-   ownership) for human review.
-
-`proposed` is the reserved trust label for ingested change specs. Do not use
-`generated` or `draft` as synonyms for that state — those labels remain for other
-artifact classes (for example bootstrap drafts under `.contractmesh/generated/`).
-
-Spec Kit’s extension system could eventually host a preflight-style gate between
-plan and tasks/implement. Do **not** promise an official Spec Kit extension or
-bundle until one exists.
-
-### Authority warning
-
-> ContractMesh does not make a proposed spec authoritative.
->
-> A spec may be indexed as proposed knowledge and checked against confirmed
-> contracts, accepted decisions, known risks, and repository evidence.
->
-> Promotion into durable engineering knowledge remains an explicit human action.
-
-Post-merge suggestions never auto-promote. Contracts, ADRs, and decisions change
-trust level only when a human promotes them.
-
-Illustrative trust mapping (not a shipped ingest matrix):
-
-| Source | Typical trust posture |
-|---|---|
-| Change `spec.md` | `proposed` |
-| Project `constitution.md` | accepted project principle (when ingested) |
-| ADR | `confirmed` / `accepted` decision |
-| Known gap | `known_risk` |
-| OpenAPI / structural graph observation | `inferred` evidence |
-| Generated bootstrap note | `generated` / draft |
-
 ## Ideal flow together
 
 ```text
@@ -184,7 +228,7 @@ Spec-driven workflow (e.g. Spec Kit)
         │
         ▼
 ContractMesh grounding
-  │  today: preflight_change / fetch_hits on existing knowledge
+  │  today: inspect proposals, run preflight on selected targets
   │  planned: validate_change_spec on the proposed spec artifact
   │
   ├── confirmed contracts
@@ -205,7 +249,7 @@ ContractMesh completion_check (available)
 ContractMesh impact / drift review
         │
         ▼
-Human reviews promotion suggestions
+Human reviews promotion suggestions (planned)
 (durable contracts / ADRs / gaps / ownership only)
 ```
 

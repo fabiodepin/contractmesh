@@ -42,7 +42,7 @@ def fingerprint(workspace: Path) -> str:
         raise ValueError("\n".join(errors))
     policy = load_index_policy(workspace, manifest)
     # Refresh older indexes once when document-link semantics change.
-    digest = hashlib.sha256(b"contractmesh-sync-v11")
+    digest = hashlib.sha256(b"contractmesh-sync-v12")
 
     def record(path: Path) -> None:
         info = path.stat()
