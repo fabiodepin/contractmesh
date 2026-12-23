@@ -685,6 +685,47 @@ def cmd_spec_validate(args: argparse.Namespace) -> int:
     return 1 if "error" in result else 0
 
 
+def cmd_spec_promotions(args: argparse.Namespace) -> int:
+    from contractmesh.engine.spec_promotions import suggest_spec_promotions
+
+    result = suggest_spec_promotions(resolve_workspace_arg(args), args.path, merge=args.merge, base=args.base)
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    elif "error" in result:
+        error = result["error"]
+        print(f"[{error['code']}] {error['message']}", file=sys.stderr)
+    else:
+        print(f"Proposal  {result['scope']} ({result['provider']}, proposed)")
+        print(f"Status    {result['status']} | preflight {result['risk'] or 'unassessed'}")
+        if git := result["git"]:
+            print(f"Git       {git['repository']}  {git['mode']}  {git['base'][:12]}..{git['commit'][:12]}")
+            for root, head in git["external_heads"].items():
+                print(f"Context   {root} at {head[:12]} (separate repository)")
+            for path in git["changed_implementation"]:
+                print(f"Code      {path}")
+            for path in git["unchanged_implementation"]:
+                print(f"Unchanged {path}")
+            for path in git["changed_tests"]:
+                print(f"Test      {path} (changed, not executed)")
+            for path in git["changed_knowledge"]:
+                print(f"Updated   {path}")
+        if result["status"] == "incomplete_review":
+            print("Review missing targets, pending references and skipped symbols with spec validate.")
+        for outcome in result["outcomes"]:
+            print(f"Proposed  {outcome['path']}:{outcome['line']}  {outcome['text']}")
+        for conflict in result["potential_conflicts"]:
+            for source in conflict["evidence"]:
+                print(f"Conflict  {source['path']}:{source['line']}  "
+                      f"{conflict['proposed']} > {conflict['limit']} ({conflict['unit']})")
+        for key, label in (("suggestions", "Suggest"), ("review_actions", "Review")):
+            for item in result[key]:
+                target = (item["target"] or {}).get("path", "")
+                print(f"{label:<10}{item['action']}  {target}")
+                print(f"          {item['reason']}")
+        print("Human review required. No knowledge or trust levels changed.")
+    return 1 if "error" in result else 0
+
+
 def cmd_index(args: argparse.Namespace) -> int:
     workspace = resolve_workspace_arg(args)
     explain_path = getattr(args, "explain", None)
@@ -1140,12 +1181,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_index.set_defaults(func=cmd_index)
 
     spec = sub.add_parser("spec", help="review indexed change proposals")
-    validate = spec.add_subparsers(dest="spec_command", required=True).add_parser(
+    spec_sub = spec.add_subparsers(dest="spec_command", required=True)
+    validate = spec_sub.add_parser(
         "validate", help="review proposal references and preflight evidence",
     )
     validate.add_argument("path", metavar="PATH", help="workspace-relative proposal artifact")
     validate.add_argument("--json", action="store_true", help="print the MCP result as JSON")
     validate.set_defaults(func=cmd_spec_validate)
+
+    promote = spec_sub.add_parser(
+        "suggest-promotions", help="suggest durable knowledge to review after a Git merge",
+    )
+    promote.add_argument("path", metavar="PATH", help="workspace-relative proposal artifact")
+    promote.add_argument("--merge", metavar="REF", help="integrated commit, e.g. a Bitbucket merge or squash SHA")
+    promote.add_argument("--base", metavar="REF", help="previous destination tip for a fast-forward or range")
+    promote.add_argument("--json", action="store_true", help="print the MCP result as JSON")
+    promote.set_defaults(func=cmd_spec_promotions)
 
     p_check = sub.add_parser(
         "check",

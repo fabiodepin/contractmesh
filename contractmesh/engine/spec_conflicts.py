@@ -5,7 +5,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
-from .spec_extraction import visible_lines
+from .spec_extraction import proposed_statements, visible_lines
 
 
 def is_authority(doc: dict) -> bool:
@@ -117,33 +117,6 @@ def _constraints(text: str):
             yield Constraint("upper_bound", m[2], int(m[1])), source
 
 
-def _statements(data: dict):
-    """Keep scenario inputs as context. Only an intended outcome can make a claim."""
-    active = {}
-    for req in data["requirements"]:
-        if data["artifact"] == "delta":
-            if req.get("id"):
-                active[req["id"]] = req.get("operation") in {"added", "modified"}
-            if req.get("operation") in {"added", "modified"}:
-                for statement in req.get("statements", []):
-                    yield statement, req["id"], []
-        elif data["artifact"] != "bugfix" or re.search(
-            r"\b(expected|desired|correct|esperado|desejado)\b", req.get("section", ""), re.I
-        ):
-            yield req, req.get("id"), []
-    for criterion in data["acceptance_criteria"]:
-        if data["artifact"] == "delta":
-            if active.get(criterion.get("requirement")):
-                context = []
-                for step in criterion.get("steps", []):
-                    if re.match(r"^then\b", step["text"], re.I):
-                        yield step, criterion["requirement"], list(context)
-                    else:
-                        context.append(step)
-        else:
-            yield criterion, criterion.get("requirement") or criterion.get("id"), []
-
-
 def _quantities(statement: dict, steps: list[dict]):
     text = _plain(statement["text"])
     parts = re.split(r"\b(?:then|então)\b", text, maxsplit=1)
@@ -191,7 +164,7 @@ def _scopes(files: list[dict], refs: list[dict], decisions: set[str]) -> dict:
 
 def _claims(files: list[dict]):
     for doc in files:
-        for statement, req, context in _statements(doc["change_spec"]):
+        for statement, req, context in proposed_statements(doc["change_spec"]):
             for quantity in _quantities(statement, context):
                 yield quantity, {
                     "path": doc["path"], "line": statement["line"], "text": statement["text"],

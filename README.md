@@ -424,6 +424,11 @@ with explicit maximums and per-item capacity rules. If a proposal requests
 Proposals keep `proposed` trust. Review the evidence before making a decision.
 After implementation, run `completion_check` on the files you changed.
 
+After a merge, use `contractmesh spec suggest-promotions PATH --merge SHA`
+to [review what belongs in durable documentation](docs/spec-driven.md#after-a-merge).
+The command checks local Git history, flags unresolved conflicts and leaves
+all edits and trust changes to a human.
+
 See [spec-driven development and ContractMesh](docs/spec-driven.md) and
 the [contract obligations model](docs/obligations-model.md).
 
@@ -487,6 +492,7 @@ Use these tools from Codex, Cursor, Claude Code, Gemini CLI, or another
 | `orient_workspace` | Explore services, routes, and top contracts |
 | `preflight_change` | Review contracts, gaps, tests, and risk before editing (`symbol` / `paths` / `contract_ids`) |
 | `validate_change_spec` | Review a feature's references, preflight risk and potential conflicts with documented limits (`path`) |
+| `suggest_spec_promotions` | Review durable outcomes after a merge (`path`, optional `merge` and `base`) |
 | `completion_check` | Verify changed paths against contract obligations before marking done |
 | `pr_impact` | Map a branch or pull-request diff to affected knowledge and tests |
 | `documentation_impact` | Identify evidence-based documentation review targets |

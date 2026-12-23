@@ -16,6 +16,7 @@ from contractmesh.engine.git_workspace_tools import (
 )
 from contractmesh.engine.preflight_change import preflight_change as compute_preflight_change
 from contractmesh.engine.spec_validation import validate_change_spec as compute_spec_validation
+from contractmesh.engine.spec_promotions import suggest_spec_promotions as compute_spec_promotions
 from contractmesh.engine.obligations.completion_service import compute_completion_check
 from contractmesh.engine.symbol_review import ReviewUnavailable, symbol_diagnostics as compute_symbol_diagnostics
 from contractmesh.engine.workspace_search import (
@@ -317,6 +318,19 @@ def validate_change_spec(path: str) -> str:
     Read-only. Does not run tests or rebuild the index.
     """
     return json.dumps(compute_spec_validation(_workspace(), path), ensure_ascii=False, indent=2)
+
+
+@mcp.tool()
+def suggest_spec_promotions(path: str, merge: str | None = None, base: str | None = None) -> str:
+    """Review durable outcomes after integrating a proposal into the checked-out branch.
+
+    Use an indexed proposal path. Defaults to a merge at HEAD. Pass merge for
+    an integrated commit SHA, and base for the old destination tip after a
+    fast-forward. Uses local Git only. Reconcile conflicts before considering
+    suggestions. Never executes tests, edits documents or changes trust.
+    """
+    result = compute_spec_promotions(_workspace(), path, merge=merge, base=base)
+    return json.dumps(result, ensure_ascii=False, indent=2)
 
 
 @mcp.tool()

@@ -11,6 +11,7 @@ from .obligations.errors import CompletionCheckError
 from .obligations.paths import normalize_relative_path, validate_paths_allowed
 from .preflight_change import parse_symbol_target, preflight_change
 from .spec_conflicts import check_conflicts, is_authority
+from .spec_extraction import proposed_statements
 from .workspace_manifest import load_workspace_manifest
 from .workspace_search import (
     IndexNotFoundError, _dedupe_doc_refs, _doc_ref, _owners_from_refs,
@@ -196,7 +197,7 @@ def _review(workspace: Path, index: dict, local: dict, selected: list[dict],
     }
 
 
-def _validate(workspace: Path, path: str) -> dict:
+def _validate(workspace: Path, path: str, include_outcomes: bool) -> dict:
     path = normalize_relative_path(path)
     config = load_workspace_manifest(workspace)
     policy = load_index_policy(workspace, config)
@@ -241,6 +242,14 @@ def _validate(workspace: Path, path: str) -> dict:
     if not _current(workspace, policy, local, selected + sources, texts):
         return _error("stale_evidence", "Referenced evidence has changed. Run contractmesh sync.")
     conflicts = check_conflicts(files, sources, texts, refs)
+    if include_outcomes:
+        review["outcomes"] = [
+            {"path": doc["path"], "line": statement["line"], "text": statement["text"],
+             "requirement_id": req, "context": context}
+            for doc in files
+            for statement, req, context in proposed_statements(doc["change_spec"])
+            if statement["text"].strip()
+        ]
     pending = sum(ref["status"] not in {"resolved", "local"} for ref in refs)
     status = "partial" if pending or review["skipped_symbols"] else "review"
     return {
@@ -252,10 +261,10 @@ def _validate(workspace: Path, path: str) -> dict:
     }
 
 
-def validate_change_spec(workspace: Path, path: str) -> dict:
+def validate_change_spec(workspace: Path, path: str, *, include_outcomes: bool = False) -> dict:
     """Return advisory evidence only. Never rebuild, approve or promote a proposal."""
     try:
-        return _validate(workspace.resolve(), path)
+        return _validate(workspace.resolve(), path, include_outcomes)
     except CompletionCheckError as exc:
         return exc.as_dict()
     except IndexNotFoundError:

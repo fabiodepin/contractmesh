@@ -177,7 +177,56 @@ and leave the preflight score, confirmation policy and exit code unchanged.
 Passing only the proposal path to preflight checks the file scope. The
 result cannot establish that the proposed behavior complies with contracts.
 Use `validate_change_spec` for the supported quantitative comparisons.
-Post-merge promotion suggestions remain planned.
+
+### After a merge
+
+Use `spec suggest-promotions` when you need to check whether a merged
+change should be reflected in a contract, ADR, gap register or ownership
+record. This optional, read-only review uses local Git history. It never
+contacts the hosting service, installs a hook, edits a file or changes trust.
+
+For a pull request merged by a teammate in Bitbucket, update your local
+checkout of the destination branch first. Use the resulting commit SHA from
+that repository. For example, with a merge commit `a1b2c3d` in local history,
+run the following commands from the workspace root.
+
+```bash
+contractmesh sync
+contractmesh spec suggest-promotions specs/001-greeting/spec.md --merge a1b2c3d
+```
+
+Add `--json` for the same report as
+`suggest_spec_promotions(path="specs/001-greeting/spec.md", merge="a1b2c3d")`.
+
+| Integration | Commit selection |
+|---|---|
+| Merge commit at HEAD | Omit both flags to compare against the first parent. |
+| Earlier merge | `--merge SHA` selects a reachable commit and compares against its first parent. |
+| Squash | `--merge SHA` selects the resulting single commit. Git alone cannot verify the PR or its approval. |
+| Fast-forward | `--base OLD_TIP --merge NEW_TIP` selects the range supplied by the reviewer. Omitting `--merge` uses HEAD as the end. |
+
+Review `git.changed_implementation`, `git.changed_tests` and
+`git.changed_knowledge` alongside the proposed outcomes and their lines.
+Only indexed paths related to this feature are considered. A file change
+alone cannot prove which behavior shipped. Tests are listed without running
+them. The proposal retains `proposed` trust.
+
+| Report status | How to use it |
+|---|---|
+| `review_required` | Inspect `suggestions`. Verify lasting behavior before editing a contract, superseding a decision, updating a cited gap or assigning an owner. |
+| `needs_reconciliation` | Resolve the cited conflicts first. `review_actions` replaces promotion suggestions. |
+| `no_matching_changes` | The integration did not change the referenced implementation files. Check the selected commit. |
+| `incomplete_review` | Review pending references, skipped symbols or implementation files absent from the change. |
+| `no_targets` / `no_suggestions` | There are no eligible outcomes or targets, or no further documentation actions were identified. |
+
+Run this while the proposal is still active and indexed, before archiving
+an OpenSpec change. Implementation targets must share a Git repository.
+For nested repositories, choose the commit from the implementation repository.
+Separate repositories containing proposal or decision sources are identified
+by their own HEAD in `git.external_heads`. They are context outside that merge.
+The indexed proposal, implementation and decision files must match their
+selected Git snapshots byte for byte. If later edits changed them, use a
+checkout at that revision and sync its index. The command has no apply mode.
 
 ### Extraction limits
 
@@ -334,7 +383,7 @@ ContractMesh completion_check (available)
 ContractMesh impact / drift review
         │
         ▼
-Human reviews promotion suggestions (planned)
+Human reviews suggest_spec_promotions after merge
 (durable contracts / ADRs / gaps / ownership only)
 ```
 

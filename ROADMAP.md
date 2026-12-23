@@ -148,10 +148,9 @@ inspect contracts, ADRs, registered gaps, owners and suggested tests.
 Quantitative checks flag potential conflicts with explicit upper bounds and
 per-item capacity constraints. General semantic comparison remains open.
 
-**After the thin slice proves value:**
-
-- post-merge **suggestions** to promote durable outcomes (contracts, ADRs, gaps,
-  ownership); trust changes only by explicit human action — never auto-promote
+After integration, `suggest_spec_promotions` and `contractmesh spec suggest-promotions`
+compare local Git revisions and suggest durable outcomes for human review.
+Unresolved conflicts call for reconciliation before promotion.
 
 A proposed spec is never authoritative until a human promotes durable knowledge.
 
