@@ -4,6 +4,10 @@ Run the same review locally and on a pull request. The report gives the
 reviewer file names, line numbers and the applicable contract checks. It
 requires Git and the CLI. It needs no MCP server, LLM or PR write token.
 
+The development checkout also supports [agent-assisted review, optional
+PR comments and learning from selected reviews](pr-reviews.md). The default
+command stays local.
+
 ## Try a committed change
 
 [Install ContractMesh 0.4.0 or later](../README.md#install). The CLI alone
@@ -137,8 +141,8 @@ python -I -m pip install --no-deps "contractmesh==0.4.0"
   and prints the report in the step log. Fork PRs do not trigger this pipeline.
 
 Protect the workflow definition and review changes to CI and policy files.
-Use unprivileged runners without deployment secrets. The command only returns
-a process status. Configure required checks or merge restrictions in the host
+Use unprivileged runners without deployment secrets. The example jobs report
+the result without writing comments. Configure required checks or merge restrictions in the host
 if the team wants to enforce it before the lead merges through the web UI.
 
 ### Pin a Git commit

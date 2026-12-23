@@ -3,22 +3,84 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from contractmesh.engine.pr_check import check_pull_request
+from contractmesh.engine.pr_history import learn_from_reviews
+from contractmesh.engine.pr_report import markdown_report
+from contractmesh.engine.workspace_paths import find_workspace
+
+from .pr_remote import PullRequests
 
 
 def register_pr(sub) -> None:
     pr = sub.add_parser("pr", help="validate a pull request against the destination branch")
-    check = pr.add_subparsers(dest="pr_command", required=True).add_parser(
-        "check", help="evaluate contracts, obligations and changed proposals in an isolated index",
+    commands = pr.add_subparsers(dest="pr_command", required=True)
+    check = commands.add_parser(
+        "check", allow_abbrev=False, help="evaluate a PR in an isolated index",
     )
     check.add_argument("--base", required=True, metavar="REF", help="destination commit or ref")
     check.add_argument("--head", default="HEAD", metavar="REF", help="PR checkout or merge preview (default HEAD)")
     check.add_argument("--repo", help="declared service with independent Git history under a trusted workspace")
     check.add_argument("--fail-on-conflict", action="store_true", help="also fail on potential quantitative conflicts")
-    check.add_argument("--json", action="store_true", help="emit the full machine-readable report")
+    output = check.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="emit the full machine-readable report")
+    output.add_argument("--markdown", action="store_true", help="preview a concise PR comment locally")
+    agent = check.add_mutually_exclusive_group()
+    agent.add_argument("--agent", action="store_true", help="include a JSON brief for your IDE agent")
+    agent.add_argument("--agent-review", metavar="FILE", help="validate advisory feedback (use - for stdin)")
+    check.add_argument("--publish", choices=("github", "bitbucket"), help="post or refresh a PR comment")
+    check.add_argument("--repository", help="remote OWNER/REPO or WORKSPACE/SLUG")
+    check.add_argument("--number", type=int, help="remote PR number")
+    check.add_argument("--author", help="posting account's GitHub login or Bitbucket UUID")
     check.set_defaults(func=cmd_pr_check)
+
+    learn = commands.add_parser("learn", help="suggest recurring rules from selected human reviews",
+                                allow_abbrev=False)
+    source = learn.add_mutually_exclusive_group(required=True)
+    source.add_argument("--from-json", metavar="FILE", help="offline JSON export (use - for stdin)")
+    source.add_argument("--provider", choices=("github", "bitbucket"), help="read reviews from this host")
+    learn.add_argument("--repository", help="remote OWNER/REPO or WORKSPACE/SLUG")
+    learn.add_argument("--number", type=int, action="append", help="PR number, repeat to select more")
+    learn.add_argument("--reviewer", required=True, action="append", help="human login or UUID, repeatable")
+    learn.add_argument("--repo", help="map service-relative paths into this workspace repository")
+    learn.set_defaults(func=cmd_pr_learn)
+
+
+def _root(args):
+    return Path(args.workspace).resolve() if args.workspace else find_workspace() or Path.cwd()
+
+
+def _input(name):
+    if name == "-":
+        text = sys.stdin.read(4_000_001)
+    else:
+        with Path(name).open(encoding="utf-8") as stream:
+            text = stream.read(4_000_001)
+    if len(text) > 4_000_000:
+        raise ValueError("JSON input too large.")
+    return json.loads(text)
+
+
+def cmd_pr_learn(args: argparse.Namespace) -> int:
+    try:
+        if args.provider:
+            remote = PullRequests(args.provider, args.repository)
+            pulls = remote.history(args.number)
+        else:
+            if args.repository or args.number:
+                raise ValueError("Use --repository and --number only with --provider.")
+            pulls = _input(args.from_json)
+        result = learn_from_reviews(_root(args), pulls, args.reviewer, args.repo)
+        if args.provider:
+            result.update(provider=args.provider, repository=args.repository)
+    except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+        message = str(exc) if isinstance(exc, ValueError) else "Cannot read review data."
+        print(json.dumps({"error": {"code": "pr_learn_failed", "message": message}}))
+        return 2
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0
 
 
 def coverage_lines(coverage: dict):
@@ -43,6 +105,10 @@ def _lines(report: dict):
     yield f"ContractMesh PR  {report['status']}  {git['base'][:12]}...{git['head'][:12]}"
     yield f"Paths  {len(report['paths'])} in scope, {report['excluded_count']} excluded"
     yield from coverage_lines(report["coverage"])
+    for finding in report.get("semantic_review", {}).get("findings", []):
+        change, doc = finding["change"], finding["decision"]
+        yield (f"Agent (advisory)  {finding['verdict']}  {change['side']} "
+               f"{change['path']}:{change['line']}  destination {doc['path']}:{doc['line']}")
     completion = report["completion"]
     yield f"Obligations  {completion['applicable_obligations']}  {completion['verification']}"
     for item in completion["obligations"]:
@@ -80,14 +146,27 @@ def _lines(report: dict):
 
 
 def cmd_pr_check(args: argparse.Namespace) -> int:
-    # Resolve the checkout independently of any configuration removed by the PR.
-    from contractmesh.engine.workspace_paths import find_workspace
-
-    root = Path(args.workspace).resolve() if args.workspace else find_workspace() or Path.cwd()
-    result = check_pull_request(root, args.base, head=args.head, repo=args.repo,
-                                fail_on_conflict=args.fail_on_conflict)
-    if args.json:
+    try:
+        if args.agent and (args.markdown or args.publish):
+            raise ValueError("The agent brief is local JSON only.")
+        if not args.publish and any(v is not None for v in (args.repository, args.number, args.author)):
+            raise ValueError("Remote comment options require --publish.")
+        feedback = _input(args.agent_review) if args.agent_review is not None else None
+        if args.agent_review is not None and not isinstance(feedback, dict):
+            raise ValueError("Expected a JSON review object.")
+        result = check_pull_request(_root(args), args.base, head=args.head, repo=args.repo,
+                                    fail_on_conflict=args.fail_on_conflict, agent=args.agent, feedback=feedback)
+        if args.publish and "error" not in result:
+            remote = PullRequests(args.publish, args.repository)
+            result["publication"] = remote.publish(args.number, args.author, result["git"], markdown_report(result))
+            print(f"ContractMesh comment {result['publication']}", file=sys.stderr)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        message = str(exc) if isinstance(exc, ValueError) else "Cannot read review or publish comment."
+        result = {"status": "error", "error": {"code": "pr_check_failed", "message": message}}
+    if args.json or args.agent:
         print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif args.markdown:
+        print(markdown_report(result), end="")
     else:
         for line in _lines(result):
             # Paths and document IDs are data, never CI runner commands.

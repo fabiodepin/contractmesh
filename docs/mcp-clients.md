@@ -128,6 +128,8 @@ to call `index_status` and compare the document count with
 | `list_drift` | List optional drift findings when `index.drift` is enabled. |
 | `evolution_trace` | Trace optional evolution links when `index.git_mining` is enabled. |
 | `pr_impact` | Map git diff/PR to contracts, ADRs, anchors, tests, gaps and documentation impact. |
+| `review_pull_request` (development) | [Review committed changes](pr-reviews.md) and check the agent's citations locally. |
+| `learn_from_pr_reviews` (development) | Suggest recurring rules from local review data. No API access or policy changes. |
 | `branch_context` | Branch + local changes + related contracts. |
 | `suggest_tests_for_diff` | Tests and commands for changed files. |
 | `documentation_impact` | Evidence-based docs review (`none` / `possible` / `confirmed`). |

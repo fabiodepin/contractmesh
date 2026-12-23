@@ -201,6 +201,25 @@ async def check_changes(client):
     assert partial["status"] == "review" and partial["coverage"]["status"] == "partial"
     assert any(g["reason"] == "unsupported_expression"
                for p in partial["coverage"]["paths"] if p["path"] == SERVICE for g in p["gaps"])
+    brief = json.loads(cli(*pr, "--agent"))
+    assert brief == await call(client, "review_pull_request", base=base)
+    packet = brief["semantic_review"]
+    change = next(c for c in packet["changes"] if "40 + 40" in c["text"])
+    decision = next(d for d in packet["decisions"]
+                    if d["id"] in change["decision_ids"] and "Maximum 40" in d["text"])
+    feedback = {"snapshot": packet["snapshot"], "findings": [{
+        "change_id": change["id"], "decision_id": decision["id"],
+        "verdict": "potential_conflict", "explanation": "The expression doubles the batch limit.",
+    }]}
+    advised = json.loads(cli(*pr, "--agent-review", "-", stdin=json.dumps(feedback)))
+    assert advised == await call(client, "review_pull_request", base=base, feedback=feedback)
+    assert advised["status"] == "review" and advised["coverage"] == partial["coverage"]
+    reviews = [{"number": number, "merged": True, "comments": [
+        {"id": number, "reviewer": "alex", "body": "Always cap the batch size.", "path": SERVICE},
+    ]} for number in (5, 6)]
+    learned = json.loads(cli("pr", "learn", "--from-json", "-", "--reviewer", "alex", stdin=json.dumps(reviews)))
+    assert learned == await call(client, "learn_from_pr_reviews", pulls=reviews, reviewers=["alex"])
+    assert learned["suggestions"][0]["pr_count"] == 2
     print("Installed package passed spec, PR and post-merge checks")
 
 

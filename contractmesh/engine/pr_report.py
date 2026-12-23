@@ -1,0 +1,68 @@
+"""Concise PR Markdown. Keep source text, reviewer prose and agent explanations local."""
+from __future__ import annotations
+
+import re
+
+MARKER = "## ContractMesh PR review\n"
+
+
+def _code(value) -> str:
+    # Keep repository-controlled names inside a single inline code span.
+    clean = re.sub(r"[^\w ./+:=-]", "_", str(value))[:180]
+    return f"`{clean}`"
+
+
+def _location(item: dict):
+    line = f":{item['line']}" if item.get("line") else ""
+    return _code(item["path"] + line)
+
+
+def _evidence(report: dict):
+    for check in report["completion"]["obligations"]:
+        if check["status"] != "passed":
+            paths = [_location(e) for e in check["evidence"] if e["type"] != "reference_found"]
+            yield f"Obligation {_code(check['id'])} **{check['status']}** " + ", ".join(paths[:3])
+    for item in report["code_limits"]:
+        if item["potential_conflict"]:
+            yield (f"Potential conflict at {_location(item)} — {_code(item['name'])} "
+                   f"{item['previous']} → {item['value']}, destination {_location(item['evidence'])}")
+    for spec in report["proposals"]:
+        for item in spec["potential_conflicts"]:
+            yield (f"Proposal {_location(item['proposal'][0])} — "
+                   f"{item['proposed']} {item['operator']} {item['limit']} {_code(item['unit'])}, "
+                   f"destination {_location(item['evidence'][0])}")
+        if spec["status"] != "review":
+            yield f"Proposal {_code(spec['scope'])} needs review ({spec['pending_references']} pending references)"
+    for finding in report.get("semantic_review", {}).get("findings", []):
+        change = finding["change"]
+        yield (f"Agent opinion (advisory) **{finding['verdict']}** on {change['side']} "
+               f"{_location(change)}, destination {_location(finding['decision'])}")
+    for path in report["decision_changes"]:
+        yield f"Decision changed in {_code(path)}"
+    for item in report["documentation_impact"]["required_reviews"]:
+        yield f"Review {_code(item['contract_id'])} section {_code(item['section'])}"
+    for row in report["coverage"]["paths"]:
+        for gap in row["gaps"]:
+            where = _location({"path": row["path"], "line": gap.get("line")})
+            source = f", destination {_location(gap['evidence'])}" if gap.get("evidence") else ""
+            yield f"Unchecked {where} — {_code(gap['reason'])}{source}"
+
+
+def markdown_report(report: dict) -> str:
+    if "error" in report:
+        return MARKER + "\n**error** — consult the local check log.\n"
+    git, coverage = report["git"], report["coverage"]
+    body = [
+        MARKER, f"**{report['status']}** · base `{git['base'][:12]}` · head `{git['head'][:12]}`", "",
+        f"Coverage **{coverage['status']}** · {coverage['checked_paths']}/{coverage['total_paths']} "
+        f"paths checked · {report['excluded_count']} excluded",
+        f"· {report['completion']['applicable_obligations']} obligations · {report['comparisons']} comparisons "
+        f"· {report['potential_conflicts']} potential conflicts", "",
+    ]
+    for i, line in enumerate(_evidence(report)):
+        if i >= 20 or len("\n".join(body)) + len(line) > 8000:
+            body.append("- Additional findings omitted. Review the local JSON report.")
+            break
+        body.append("- " + line)
+    body.extend(["", "Coverage applies to supported checks only. Review gaps and run the relevant tests.", ""])
+    return "\n".join(body)

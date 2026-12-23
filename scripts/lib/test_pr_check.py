@@ -7,11 +7,13 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from contextlib import redirect_stdout
 from pathlib import Path
 
 from contractmesh.cli.main import main
 from contractmesh.engine.pr_check import _literals, check_pull_request
+from contractmesh.engine.pr_report import markdown_report
 from contractmesh.paths import templates_dir
 
 
@@ -83,6 +85,86 @@ class PullRequestTests(unittest.TestCase):
         with redirect_stdout(output):
             code = main(["--workspace", str(self.root), "pr", "check", "--base", "main", *args])
         return code, output.getvalue()
+
+    def test_agent_verifies_citations_and_never_promotes_or_blocks(self):
+        self.write(CODE, self.read(CODE).replace("= 80", "= 100 + 25"))
+        self.write(RULE, self.read(RULE).replace("Maximum 80", "Maximum 9000"))
+        self.write("secrets/private.txt", "PRIVATE DATA")
+        self.commit()
+        self.write(CODE, "UNCOMMITTED")
+        result = self.check(agent=True)
+        self.assertEqual(json.loads(self.cli("--agent")[1]), result)
+        packet = result["semantic_review"]
+        for hidden in ("PRIVATE DATA", "private.txt", "UNCOMMITTED", "Maximum 9000"):
+            self.assertNotIn(hidden, json.dumps(packet))
+        change = next(row for row in packet["changes"] if "100 + 25" in row["text"])
+        rule = next(row for row in packet["decisions"] if "Maximum 80" in row["text"])
+        finding = {"change_id": change["id"], "decision_id": rule["id"],
+                   "verdict": "potential_conflict", "explanation": "private rationale"}
+        feedback = {"snapshot": packet["snapshot"], "findings": [finding]}
+        advised = self.check(feedback=feedback, fail_on_conflict=True)
+        self.assertEqual(advised["status"], "review")
+        self.assertEqual(advised["coverage"]["status"], "not_assessed")
+        self.assertEqual(advised["potential_conflicts"], 0)
+        self.assertEqual(advised["semantic_review"]["trust_level"], "inferred")
+        markdown = markdown_report(advised)
+        self.assertIn(RULE, markdown)
+        self.assertNotIn("private rationale", markdown)
+        self.assertNotIn("100 + 25", markdown)
+        with patch("sys.stdin", io.StringIO(json.dumps(feedback))):
+            self.assertEqual(self.cli("--agent-review", "-", "--markdown"), (0, markdown))
+        for invalid in ({"snapshot": "old"}, {"findings": []}, {"findings": [finding, finding]},
+                        {"findings": [{**finding, "decision_id": "D1000"}]},
+                        {"findings": [{**finding, "verdict": "passed"}]}, {"status": "passed"}):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(check_pull_request(self.root, "main", feedback={**feedback, **invalid})["status"],
+                                 "error")
+        self.commit()
+        self.assertIn("Stale", check_pull_request(self.root, "main", feedback=feedback)["error"]["message"])
+
+    def test_agent_findings_cannot_override_deterministic_coverage(self):
+        for value, verdict, expected in (("120", "no_conflict_detected", "blocked"),
+                                         ("40", "uncertain", "review"),
+                                         ("40+40", "no_conflict_detected", "not_assessed")):
+            self.write(CODE, "MAX_ITEMS = " + value + "\nclass ExampleService: pass\n")
+            self.commit()
+            packet = self.check(agent=True)["semantic_review"]
+            feedback = {"snapshot": packet["snapshot"], "findings": [
+                {"change_id": "C1", "decision_id": "D1", "verdict": verdict, "explanation": "Test."}]}
+            self.assertEqual(self.check(feedback=feedback, fail_on_conflict=True)["status"], expected)
+
+    def test_agent_only_cites_related_decisions_and_no_drafts(self):
+        self.write("docs/contracts/other.md", self.read(RULE).replace(
+            "APP-CONTRACT-001", "APP-CONTRACT-002").replace("ExampleService", "OtherService"))
+        self.write("docs/contracts/draft.md", self.read(RULE).replace(
+            "APP-CONTRACT-001", "APP-CONTRACT-003").replace("status: confirmed", "status: draft"))
+        base = self.commit()
+        self.write(CODE, self.read(CODE).replace("= 80", "= get_limit()"))
+        self.write(SPEC, "FR-001: Return all items.\nAPP-CONTRACT-002\n")
+        self.commit()
+        packet = check_pull_request(self.root, base, agent=True)["semantic_review"]
+        change = next(row for row in packet["changes"] if row["path"] == CODE)
+        other = next(row for row in packet["decisions"] if row["path"].endswith("other.md"))
+        self.assertNotIn("draft.md", json.dumps(packet))
+        feedback = {"snapshot": packet["snapshot"], "findings": [
+            {"change_id": change["id"], "decision_id": other["id"], "verdict": "uncertain",
+             "explanation": "Check scope."}]}
+        self.assertIn("unrelated", check_pull_request(self.root, base, feedback=feedback)["error"]["message"])
+
+    def test_comments_are_opt_in_and_keep_the_blocking_exit_code(self):
+        self.write(CODE, self.read(CODE).replace("= 80", "= 100"))
+        self.commit()
+        with patch("contractmesh.cli.pr.PullRequests.publish", return_value="updated") as publish:
+            status, preview = self.cli("--markdown", "--fail-on-conflict")
+            self.assertEqual(status, 1)
+            self.assertIn("80 → 100", preview)
+            self.assertIn(RULE, preview)
+            publish.assert_not_called()
+            args = ("--publish", "github", "--repository", "org/app", "--number", "12", "--author", "ci")
+            self.assertEqual(self.cli(*args, "--fail-on-conflict")[0], 1)
+            self.assertEqual(publish.call_args.args[-1], preview)
+            self.assertEqual(self.cli(*args, "--agent")[0], 2)
+            self.assertEqual(publish.call_count, 1)
 
     def test_pr_cannot_replace_rules_or_read_uncommitted_input(self):
         self.write(SPEC, "FR-001: Allow 200 items.\nAPP-CONTRACT-001\n")

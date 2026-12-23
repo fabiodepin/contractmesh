@@ -25,8 +25,10 @@ Plans below can change as teams use the tools.
    before expanding structural matching.
 
 [Agent workflow ideas](docs/agent-ux-candidates.md) include reviewed examples,
-tracking known gaps over time and concise PR comments. Today's PR examples
-report findings in the job log or summary.
+tracking known gaps over time and concise PR comments. The development
+checkout adds [agent-assisted review, optional PR comments and suggestions
+from previous reviews](docs/pr-reviews.md). The CI examples pinned to
+0.4.0 still report findings in the job log or summary.
 
 ## 1. Adoption and onboarding — improving (P0)
 

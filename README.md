@@ -441,6 +441,21 @@ The development checkout also reports [coverage by changed file](docs/pull-reque
 Partial coverage requests `review` even when every completed check passes.
 [See CI setup and exit codes](docs/pull-requests.md).
 
+**In the development checkout**, ask your IDE agent to review a change
+that the automatic checks could not assess. For example, the agent can
+compare `MAX_ITEMS = 100 + 25` with an approved maximum of 80 and cite
+both lines. Its opinion can request review while coverage stays unchanged.
+
+```bash
+contractmesh pr check --base origin/main --agent
+contractmesh pr check --base origin/main --agent-review review.json --markdown
+contractmesh pr learn --from-json reviews.json --reviewer alex
+```
+
+[Review with your agent, publish a comment or learn from previous PRs](docs/pr-reviews.md).
+Publishing to GitHub or Bitbucket Cloud requires an explicit `--publish`.
+Recurring suggestions from human reviews stay separate from approved rules.
+
 **After a merge**, sync the updated destination checkout. For a merged
 proposal, run `contractmesh spec suggest-promotions PATH --merge SHA` to
 [review which decisions to document](docs/spec-driven.md#after-a-merge).
@@ -764,6 +779,8 @@ Use these tools from Codex, Cursor, Claude Code, Gemini CLI, or another
 | `suggest_spec_promotions` | Review durable outcomes after a merge (`path`, optional `merge` and `base`) |
 | `completion_check` | Verify changed paths against contract obligations before marking done |
 | `pr_impact` | Map a branch or pull-request diff to affected knowledge and tests |
+| `review_pull_request` (development) | Review a committed diff and validate agent citations against destination decisions |
+| `learn_from_pr_reviews` (development) | Find recurring requests in selected human reviews from a local export |
 | `documentation_impact` | Identify evidence-based documentation review targets |
 
 ## Command reference

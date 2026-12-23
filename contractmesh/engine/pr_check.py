@@ -18,7 +18,8 @@ from .obligations import CompletionCheckError, WorkspaceState, completion_check,
 from .obligations.registry_loader import load_obligation_registry
 from .pr_snapshot import Snapshot, build_snapshot
 from .referenced_anchors import mask_source
-from .spec_conflicts import constraints, is_authority, violates_bound
+from .pr_semantic import review_packet, validate_feedback
+from .spec_conflicts import constraints, decision_scopes, is_authority, violates_bound
 from .spec_validation import validate_change_spec
 from .workspace_manifest import load_workspace_manifest, repo_specs
 from .workspace_search import load_index
@@ -97,7 +98,7 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
     return comparisons
 
 
-def _specs(workspace: Path, documents: list[dict], changed: set[str]) -> list[dict]:
+def _specs(workspace: Path, documents: list[dict], changed: set[str], links: dict | None) -> list[dict]:
     """Validate each affected proposal once, even if a PR edits multiple artifacts."""
     scopes = {}
     for doc in documents:
@@ -108,6 +109,11 @@ def _specs(workspace: Path, documents: list[dict], changed: set[str]) -> list[di
         review = validate_change_spec(workspace, scopes[scope])
         if "error" in review:
             raise ValueError("Could not validate an indexed proposal.")
+        if links is not None:
+            files = [d for d in documents if d["kind"] == "change_spec"
+                     and d["change_spec"]["scope"] == scope]
+            decisions = {s["doc_id"] for s in review["contracts"] + review["adrs"] if s.get("doc_id")}
+            links.update(decision_scopes(files, review["references"], decisions))
         results.append({k: review[k] for k in (
             "provider", "scope", "status", "risk", "pending_references", "skipped_symbols",
             "conflict_check", "potential_conflicts", "coverage",
@@ -115,7 +121,8 @@ def _specs(workspace: Path, documents: list[dict], changed: set[str]) -> list[di
     return results
 
 
-def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool) -> dict:
+def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool,
+              agent_root: Path | None = None, feedback: dict | None = None) -> dict:
     config = load_workspace_manifest(workspace)
     policy = load_index_policy(workspace, config)
     registry = load_obligation_registry(workspace / snapshot.prefix, config)
@@ -140,7 +147,8 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool) -> di
     )
     index, _ = load_index(workspace)
     docs = index["documents"]
-    specs = _specs(workspace, docs, set(snapshot.changed))
+    links = {} if agent_root else None
+    specs = _specs(workspace, docs, set(snapshot.changed), links)
     indexed = {d["path"] for d in docs if d["kind"] == "change_spec"}
     skipped = [p for p in snapshot.changed if p not in indexed and identify(p, policy)]
     coverage = CheckCoverage(snapshot.changed)
@@ -166,7 +174,7 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool) -> di
         status = "not_assessed"
     else:
         status = "passed"
-    return {
+    report = {
         "status": status, "git": snapshot.revisions, "paths": snapshot.changed,
         "excluded_count": snapshot.excluded, "decision_changes": snapshot.decision_changes,
         "completion": completion, "documentation_impact": impact, "proposals": specs,
@@ -174,16 +182,24 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool) -> di
         "code_limits": limits, "comparisons": comparisons, "potential_conflicts": conflicts,
         "coverage": assessed, "fail_on_conflict": fail_on_conflict,
     }
+    if agent_root:
+        packet = review_packet(agent_root, workspace, snapshot, docs, links, report)
+        review = packet if feedback is None else validate_feedback(packet, feedback)
+        report["semantic_review"] = review
+        if review["status"] == "review" and status != "blocked":
+            report["status"] = "review"
+    return report
 
 
 def check_pull_request(workspace: Path, base: str, *, head: str = "HEAD", repo: str | None = None,
-                       fail_on_conflict: bool = False) -> dict:
+                       fail_on_conflict: bool = False, agent: bool = False, feedback: dict | None = None) -> dict:
     """Read committed Git objects, without modifying the checkout or its normal index."""
     try:
         with tempfile.TemporaryDirectory(prefix="contractmesh-pr-") as tmp:
             dest = Path(tmp).resolve()
             snapshot = build_snapshot(workspace.resolve(), dest, base, head, repo)
-            return _evaluate(dest, snapshot, fail_on_conflict)
+            agent_root = workspace.resolve() if agent or feedback is not None else None
+            return _evaluate(dest, snapshot, fail_on_conflict, agent_root, feedback)
     except GitCommandError:
         message = "Cannot resolve the PR range. Check both commit IDs and fetch the full history."
     except (CompletionCheckError, ChangeBindingsError) as exc:

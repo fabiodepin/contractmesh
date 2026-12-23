@@ -161,7 +161,7 @@ def _closest(evidence: list[dict], proposal: list[dict]) -> list[dict]:
     return [e for e, score in zip(evidence, scores) if score == best]
 
 
-def _scopes(files: list[dict], refs: list[dict], decisions: set[str]) -> dict:
+def decision_scopes(files: list[dict], refs: list[dict], decisions: set[str]) -> dict:
     """Use local citations first. A sibling delta's decisions are not shared defaults."""
     cited = defaultdict(set)
     for ref in refs:
@@ -189,7 +189,7 @@ def _claims(files: list[dict]):
 def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str], refs: list[dict]) -> dict:
     """Return advisory findings. No comparison can establish compliance."""
     decisions = {d["id"] for d in sources if d["kind"] in {"contract", "adr"}}
-    scopes = _scopes(files, refs, decisions)
+    scopes = decision_scopes(files, refs, decisions)
     by_unit = defaultdict(list)
     for doc in sources:
         if not is_authority(doc):
