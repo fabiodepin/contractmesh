@@ -4,6 +4,10 @@ updates:
     directories:
       - "/"
       - "/scripts"
+    # Keep FastMCP on SDK v1 until the server migrates to MCPServer.
+    ignore:
+      - dependency-name: "mcp"
+        versions: [">=2"]
     schedule:
       interval: "weekly"
       day: "monday"
