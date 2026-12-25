@@ -1,4 +1,4 @@
-"""Run the versioned, offline ContractMesh regression benchmark from a source checkout."""
+"""Run the offline regression or generalization benchmark from a source checkout."""
 from __future__ import annotations
 
 import argparse
@@ -15,6 +15,8 @@ from contractmesh.engine.pr_check import check_pull_request
 from contractmesh.engine.sync import sync_index
 from contractmesh.engine.workspace_search import load_index
 from contractmesh.paths import templates_dir
+from scripts import benchmark_generalization as challenge
+from scripts.benchmark_generalization import ADVISORIES, ALERTS, ASSESSED
 
 CASES = Path(__file__).resolve().parents[1] / "benchmarks" / "cases-v3.json"
 SERVICE = """public class BatchService {
@@ -33,9 +35,6 @@ SPECS = {
     "openspec": ("openspec/changes/batch/specs/batch/spec.md",
                  "## ADDED Requirements\n### Requirement: Batch\nThe service MUST allow {} items."),
 }
-ALERTS = {"contradicted", "blocked", "contradiction"}
-ADVISORIES = {"citation_conflict", "rename_conflict"}
-ASSESSED = ALERTS | {"supported", "passed", "linked"}
 
 
 def _write(root, path, text):
@@ -48,17 +47,22 @@ def _setup(root):
     shutil.copytree(templates_dir() / "basic", root)
 
 
-def _drafts(root, cases):
+def _drafts(root, cases, fixture=None):
     _setup(root)
-    path = "src/main/java/BatchService.java"
-    _write(root, path, SERVICE)
+    path = fixture["path"] if fixture else "src/main/java/BatchService.java"
+    _write(root, path, fixture["text"] if fixture else SERVICE)
     sync_index(root, quiet=True)
     manifest, local = load_index(root)
     report = suggest_bootstrap(root, manifest, local=local)
-    group = next(g["id"] for g in report["review_groups"] if g["path"] == path)
+    group = next((g["id"] for g in report["review_groups"] if g["path"] == path), None)
+    if group is None:
+        raise ValueError(f"Missing bootstrap group for {path}")
     context = bootstrap_draft(root, group)
+    if not any(s["path"] == path and s["id"] == "S1" for s in context["sources_consulted"]):
+        raise ValueError(f"Unexpected citation source for {path}")
+    title = "Contract check" if fixture else "Batch size"
     for case in cases:
-        proposal = {**context["proposal_template"], "title": "Batch size", "rules": [
+        proposal = {**context["proposal_template"], "title": title, "rules": [
             {"text": case["claim"], "citations": [f"S1:{n}" for n in case["lines"]]},
         ]}
         result = bootstrap_draft(root, group, proposal=proposal)
@@ -75,28 +79,43 @@ def _drafts(root, cases):
                 raise ValueError(f"Unreproducible citation suggestion for {case['id']}")
             if outcome == "contradicted":
                 advisory = "citation_conflict"
-        yield check["status"], advisory
+        yield check["status"], advisory, {k: v for k, v in check.items() if k not in ("status", "rule")}
 
 
-def _symbols(root, cases):
+def _symbols(root, cases, fixture=None):
     _setup(root)
-    _write(root, "src/SessionContext.java", "public class SessionContext {}\n")
+    symbol = fixture["class"] if fixture else "SessionContext"
+    path = fixture["path"] if fixture else "src/SessionContext.java"
+    _write(root, path, fixture["text"] if fixture else "public class SessionContext {}\n")
     doc = "docs/contracts/example-contract.md"
+    if fixture:
+        # A claim of absence may legitimately suppress an inferred code anchor.
+        # Confirm the declaration separately with a neutral reference first.
+        _write(root, doc, f"`{symbol}`\n")
+        sync_index(root, force=True, quiet=True)
+        manifest, _ = load_index(root)
+        if not any(d["kind"] == "code_anchor" and d.get("symbol") == symbol and d["path"] == path
+                   for d in manifest["documents"]):
+            raise ValueError(f"Missing declaration for {symbol} in {path}")
     for case in cases:
         _write(root, doc, case["sentence"] + "\n")
         sync_index(root, force=True, quiet=True)
         manifest, _ = load_index(root)
         docs = {d["id"]: d for d in manifest["documents"]}
         entry = next(d for d in docs.values() if d["path"] == doc)
-        if any(i.get("possible_contradiction") for i in entry["symbol_diagnostics"]):
-            yield "contradiction", None
-        elif any(docs[key].get("symbol") == "SessionContext" for key in entry["code_anchors"]):
-            yield "linked", None
+        anchors = {key for key, d in docs.items() if d["kind"] == "code_anchor"
+                   and d.get("symbol") == symbol and d["path"] == path}
+        issues = [i for i in entry["symbol_diagnostics"] if i["symbol"] == symbol]
+        if any(i.get("possible_contradiction") for i in issues):
+            status = "contradiction"
+        elif anchors.intersection(entry["code_anchors"]):
+            status = "linked"
         else:
-            yield "unresolved", None
+            status = "unresolved"
+        yield status, None, {"symbol": symbol, "reasons": [i["reason"] for i in issues]}
 
 
-def _pull_requests(root, cases):
+def _pull_requests(root, cases, fixture=None):
     _setup(root)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
@@ -109,7 +128,7 @@ def _pull_requests(root, cases):
         ).strip()
 
     def commit(label):
-        git("add", "-f", ".")
+        git("add", "-f", "--", ".", ":!.contractmesh")
         git("commit", "-qm", label)
         return git("rev-parse", "HEAD")
 
@@ -119,15 +138,33 @@ def _pull_requests(root, cases):
         "  include:\n    - specs/**\n    - .kiro/specs/**\n    - openspec/**"))
     rule = "docs/contracts/example-contract.md"
     contract = (root / rule).read_text(encoding="utf-8").replace("status: draft", "status: confirmed")
-    contract += "\n## Batches\n| `items` | Maximum 80 (`MAX_ITEMS`) |\n"
+    if fixture:
+        symbol = fixture["class"]
+        header, marker, _ = contract.partition("# Example application contract")
+        if not marker or "ExampleService" not in header:
+            raise ValueError("Missing example contract header or anchor")
+        contract = header.replace("ExampleService", symbol) + f"# Contract for `{symbol}`\n\n"
+        contract += "\n".join(fixture["contract"]) + "\n"
+        code, template = fixture["path"], fixture["text"]
+    else:
+        contract += "\n## Batches\n| `items` | Maximum 80 (`MAX_ITEMS`) |\n"
+        code = "src/example.py"
+        template = "MAX_ITEMS = 80\n\nclass ExampleService:\n    def limit(self):\n        return MAX_ITEMS\n"
     _write(root, rule, contract)
-    code = "src/example.py"
-    template = "MAX_ITEMS = 80\n\nclass ExampleService:\n    def limit(self):\n        return MAX_ITEMS\n"
     _write(root, code, template)
     git("init", "-q", "--template=", "-b", "main")
     base = commit("Destination")
+    if fixture:
+        sync_index(root, quiet=True)
+        manifest, _ = load_index(root)
+        decision = next(d for d in manifest["documents"] if d["path"] == rule)
+        if not any(d["path"] == code and d.get("symbol") == symbol
+                   and decision["id"] in d.get("related_doc_ids", []) for d in manifest["documents"]):
+            raise ValueError(f"Unlinked destination contract for {code}")
     for case in cases:
         git("checkout", "-q", "--detach", base)
+        for path, text in case.get("files", {}).items():
+            _write(root, path, text)
         if "value" in case:
             change = template.replace("= 80", "= " + case["value"])
             _write(root, code, change.replace("MAX_ITEMS", "BATCH_LIMIT") if case.get("rename") else change)
@@ -141,10 +178,18 @@ def _pull_requests(root, cases):
         if "error" in report:
             raise ValueError(report["error"]["message"])
         risk = any(item["potential_conflict"] for item in report["inferred_renames"])
-        yield report["status"], "rename_conflict" if risk else None
+        coverage = report["coverage"]
+        yield report["status"], "rename_conflict" if risk else None, {
+            "coverage": coverage["status"], "comparisons": report["comparisons"],
+            "conflicts": report["potential_conflicts"],
+            "gaps": sorted({g["reason"] for row in coverage["paths"] for g in row["gaps"]}),
+        }
 
 
-def metrics(rows):
+SUITES = {"drafts": _drafts, "pull_requests": _pull_requests, "symbols": _symbols}
+
+
+def metrics(rows, *, paired=False):
     """Abstentions on known risks count as misses. No fabricated scores for empty denominators."""
     def ratio(n, d):
         return round(n / d, 4) if d else None
@@ -160,7 +205,7 @@ def metrics(rows):
     additional = sum(advisory_only(r) for r in positives)
     additional_fp = sum(advisory_only(r) for r in negatives)
     assessed = sum(r["actual"] in ASSESSED for r in rows)
-    return {
+    scores = {
         "cases": len(rows), "assessed": assessed, "coverage": ratio(assessed, len(rows)),
         "labeled_risks": len(positives), "flagged_risks": tp, "missed_risks": len(positives) - tp,
         "false_positives": fp, "false_positive_rate": ratio(fp, len(negatives)),
@@ -169,37 +214,70 @@ def metrics(rows):
             "additional_risks": additional, "flagged_risks": tp + additional,
             "false_positives": fp + additional_fp, "recall": ratio(tp + additional, len(positives)),
         },
-        "unexpected": [r["id"] for r in rows if r["actual"] != r["expected"]
-                       or r.get("advisory") != r.get("expected_advisory")],
     }
+    if paired:
+        scores["paired"] = challenge.paired_metrics(rows)
+        scores["with_advisories"].update(
+            precision=ratio(tp + additional, tp + additional + fp + additional_fp),
+            false_positive_rate=ratio(fp + additional_fp, len(negatives)),
+        )
+    else:
+        scores["unexpected"] = [r["id"] for r in rows if r["actual"] != r["expected"]
+                                or r.get("advisory") != r.get("expected_advisory")]
+    return scores
 
 
 def run():
     dataset = json.loads(CASES.read_text(encoding="utf-8"))
     results = {}
     with tempfile.TemporaryDirectory(prefix="contractmesh-benchmark-") as folder:
-        for name, suite in (("drafts", _drafts), ("pull_requests", _pull_requests), ("symbols", _symbols)):
+        for name, suite in SUITES.items():
             cases = dataset[name]
             if not cases or len({c["id"] for c in cases}) != len(cases):
                 raise ValueError(f"Missing or duplicate case IDs in {name}")
             outputs = suite(Path(folder).resolve() / name, cases)
             rows = [{"id": c["id"], "risk": c["risk"], "expected": c["expected"], "actual": value,
                      "expected_advisory": c.get("expected_advisory"), "advisory": advisory}
-                    for c, (value, advisory) in zip(cases, outputs, strict=True)]
+                    for c, (value, advisory, _) in zip(cases, outputs, strict=True)]
             results[name] = {"metrics": metrics(rows), "results": rows}
     overall = metrics([row for suite in results.values() for row in suite["results"]])
     return {"version": dataset["version"], "suites": results, "overall": overall}
 
 
+def measure_generalization():
+    groups, digest = challenge.load_groups()
+    results = {}
+    with tempfile.TemporaryDirectory(prefix="contractmesh-generalization-") as folder:
+        for name, suite in SUITES.items():
+            rows = []
+            for i, (fixture, cases) in enumerate(groups[name]):
+                inputs = [{"id": c["pair"], **c["input"]} for c in cases]
+                outputs = suite(Path(folder).resolve() / f"{name}-{i}", inputs, fixture)
+                for case, (actual, advisory, diagnostic) in zip(cases, outputs, strict=True):
+                    rows.append({
+                        "id": case["id"], "pair": case["pair"], "risk": case["risk"],
+                        "basis": case["basis"], "source": fixture["path"],
+                        "actual": actual, "advisory": advisory, "diagnostic": diagnostic,
+                    })
+            results[name] = {"metrics": metrics(rows, paired=True), "results": rows}
+    all_rows = [row for suite in results.values() for row in suite["results"]]
+    overall = metrics(all_rows, paired=True)
+    return {"dataset": "generalization", "version": 1, "dataset_sha256": digest,
+            "suites": results, "overall": overall, "comparison": challenge.compare(all_rows, digest)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dataset", choices=("regression", "generalization"), default="regression")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    report = run()
+    paired = args.dataset == "generalization"
+    report = measure_generalization() if paired else run()
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
-        print("Suite           Assessed   Strict   With advisories   FP strict/all   Unexpected")
+        last = "Pairs strict/all/total" if paired else "Unexpected"
+        print(f"Suite           Assessed   Strict   With advisories   FP strict/all   {last}")
         scores = {name: suite["metrics"] for name, suite in report["suites"].items()}
         scores["total"] = report["overall"]
         for name, s in scores.items():
@@ -208,7 +286,23 @@ def main():
             combined = s["with_advisories"]
             all_risks = f"{combined['flagged_risks']}/{s['labeled_risks']}"
             fp = f"{s['false_positives']}/{combined['false_positives']}"
-            print(f"{name:15} {coverage:10} {risks:8} {all_risks:17} {fp:15} {', '.join(s['unexpected']) or '-'}")
+            if paired:
+                p = s["paired"]
+                detail = f"{p['separated']}/{p['separated_with_advisories']}/{p['pairs']}"
+            else:
+                detail = ", ".join(s["unexpected"]) or "-"
+            print(f"{name:15} {coverage:10} {risks:8} {all_risks:17} {fp:15} {detail}")
+        if paired:
+            pairs = report["overall"]["paired"]
+            for key in ("missed_with_advisories", "missed_despite_assessment", "false_alarms",
+                        "inconclusive_controls"):
+                print(f"{key} ({len(pairs[key])})  {', '.join(pairs[key]) or '-'}")
+            changes = report["comparison"]
+            print(f"Compared to {changes['revision']}")
+            for key in ("regressions", "improvements", "other_changes"):
+                print(f"{key}  {', '.join(changes[key]) or '-'}")
+    if paired:
+        return int(bool(report["comparison"]["regressions"]))
     return int(bool(report["overall"]["unexpected"]))
 
 

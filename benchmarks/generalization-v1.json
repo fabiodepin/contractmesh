@@ -1,0 +1,382 @@
+{
+  "version": 1,
+  "drafts": [
+    {
+      "class": "ParcelService",
+      "language": "java",
+      "source": [
+        "public class ParcelService {",
+        "    private static final int MIN_GRAMS = 12;",
+        "    private static final int MAX_GRAMS = 2_500;",
+        "    void weigh(int grams) {",
+        "        if (grams < MIN_GRAMS) throw new IllegalArgumentException();",
+        "        if (grams > MAX_GRAMS) {",
+        "            throw new IllegalStateException();",
+        "        }",
+        "    }",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "parcel-minimum", "lines": [2, 5],
+          "basis": "Twelve grams is accepted. Lighter parcels trigger the argument exception.",
+          "violation": "grams <= 12 triggers IllegalArgumentException",
+          "compatible": "grams < 12 triggers IllegalArgumentException"
+        },
+        {
+          "id": "parcel-exception", "lines": [3, 6, 7],
+          "basis": "The upper guard throws a different exception from the lower guard.",
+          "violation": "grams > 2500 lança IllegalArgumentException",
+          "compatible": "grams > 2500 lança IllegalStateException"
+        },
+        {
+          "id": "parcel-negation", "lines": [2, 5],
+          "basis": "The service explicitly rejects a weight below 12.",
+          "violation": "Nunca rejeite grams abaixo de 12.",
+          "compatible": "Rejeitar grams abaixo de 12."
+        },
+        {
+          "id": "parcel-incomplete", "lines": [3],
+          "basis": "The quoted constant is shared with the upper guard. Two guards test grams. Exactly 2500 is allowed.",
+          "violation": "Reject grams above 2499.",
+          "compatible": "Reject grams above 2500."
+        }
+      ]
+    },
+    {
+      "class": "DispatchService",
+      "language": "java",
+      "source": [
+        "public class DispatchService {",
+        "    static final int MAX_ROUTE_LENGTH = 0x18;",
+        "    static final int MAX_STOPS = 15 +",
+        "        12;",
+        "    void validate(String route) {",
+        "        if (route.length() > MAX_ROUTE_LENGTH) {",
+        "            throw new IllegalArgumentException();",
+        "        }",
+        "    }",
+        "    int clamp(int requested) {",
+        "        return Math.min(requested, MAX_STOPS);",
+        "    }",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "route-indirect-citation", "lines": [6, 7],
+          "basis": "The guard rejects lengths over hexadecimal 18, which is decimal 24. The declaration is missing from the citations.",
+          "violation": "route.length() >= 24 triggers IllegalArgumentException",
+          "compatible": "route.length() > 24 triggers IllegalArgumentException"
+        },
+        {
+          "id": "route-paraphrase", "lines": [2, 6, 7],
+          "basis": "The validator throws at 25 characters.",
+          "violation": "A route of 25 characters passes validation.",
+          "compatible": "A route of 25 characters fails validation."
+        },
+        {
+          "id": "stops-multiline", "lines": [3, 4, 11],
+          "basis": "The maximum output is 15 plus 12 stops.",
+          "violation": "requested tem teto de 26",
+          "compatible": "requested tem teto de 27"
+        },
+        {
+          "id": "route-inclusive", "lines": [2, 6, 7],
+          "basis": "Lengths through 24 are accepted. A length of 25 is rejected.",
+          "violation": "Do not reject route.length() above 24.",
+          "compatible": "Do not reject route.length() below 24."
+        }
+      ]
+    },
+    {
+      "class": "ReservationRequest",
+      "language": "java",
+      "source": [
+        "import jakarta.validation.constraints.*;",
+        "public class ReservationRequest {",
+        "    private static final int MAX_ALIAS = 32;",
+        "    @Size(min = 3, max = MAX_ALIAS)",
+        "    @NotBlank",
+        "    private String alias;",
+        "    @Min(value = 2)",
+        "    @Max(9)",
+        "    private int nights;",
+        "    @Max(4)",
+        "    private int guests;",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "alias-range", "lines": [3, 4, 6],
+          "basis": "The alias annotation has a literal minimum and a named maximum of 32.",
+          "violation": "alias @Size(max=3)",
+          "compatible": "alias @Size(max=32)"
+        },
+        {
+          "id": "nights-minimum", "lines": [7, 9],
+          "basis": "The minimum number of nights is 2.",
+          "violation": "nights @Min(1)",
+          "compatible": "nights @Min(2)"
+        },
+        {
+          "id": "neighboring-fields", "lines": [8, 9, 10, 11],
+          "basis": "Guests are capped at 4. The cap of 9 applies only to nights.",
+          "violation": "guests @Max(9)",
+          "compatible": "guests @Max(4)"
+        }
+      ]
+    },
+    {
+      "class": "ReconnectService",
+      "language": "py",
+      "source": [
+        "MAX_BURST = (0b101 + 0o10)",
+        "MIN_BACKOFF = 2 * 15",
+        "MAX_WINDOW = 95 // 4",
+        "",
+        "class ReconnectService:",
+        "    def limits(self):",
+        "        return MAX_BURST, MIN_BACKOFF, MAX_WINDOW"
+      ],
+      "pairs": [
+        {
+          "id": "burst-bases", "lines": [1],
+          "basis": "Binary 101 is 5. Octal 10 is 8. Their sum is 13.",
+          "violation": "MAX_BURST = 15",
+          "compatible": "MAX_BURST = 13"
+        },
+        {
+          "id": "backoff-product", "lines": [2],
+          "basis": "The product of 2 and 15 is 30.",
+          "violation": "MIN_BACKOFF = 17",
+          "compatible": "MIN_BACKOFF = 30"
+        },
+        {
+          "id": "window-floor", "lines": [3],
+          "basis": "Floor division of 95 by 4 gives 23.",
+          "violation": "MAX_WINDOW = 24",
+          "compatible": "MAX_WINDOW = 23"
+        }
+      ]
+    }
+  ],
+  "pull_requests": [
+    {
+      "class": "ExportService",
+      "language": "java",
+      "source": [
+        "public class ExportService {",
+        "    private static final int MAX_ROWS = 240;",
+        "    private static final int MIN_LENGTH = 16;",
+        "    int rows(int requested) {",
+        "        return Math.min(requested, MAX_ROWS);",
+        "    }",
+        "    boolean valid(String label) {",
+        "        return label.length() >= MIN_LENGTH;",
+        "    }",
+        "}"
+      ],
+      "contract": [
+        "## Export",
+        "| Field | Rule |",
+        "| --- | --- |",
+        "| `rows` | Maximum 240 (`MAX_ROWS`) |",
+        "| `characters` | Minimum 16 (`MIN_LENGTH`) |"
+      ],
+      "pairs": [
+        {
+          "id": "label-floor", "replace": "MIN_LENGTH = 16",
+          "basis": "The minimum may increase. A minimum of 15 admits a label shorter than the contract allows.",
+          "violation": "MIN_LENGTH = 15",
+          "compatible": "MIN_LENGTH = 17"
+        },
+        {
+          "id": "export-octal", "replace": "MAX_ROWS = 240",
+          "basis": "Java octal 0361 is 241 and 0357 is 239.",
+          "violation": "MAX_ROWS = 0361",
+          "compatible": "MAX_ROWS = 0357"
+        },
+        {
+          "id": "export-multiline", "replace": "MAX_ROWS = 240",
+          "basis": "The complete expressions evaluate to 241 and 239. The first line alone is misleading.",
+          "violation": "MAX_ROWS = (190 +\n        /* reserve */ 51)",
+          "compatible": "MAX_ROWS = (190 +\n        /* reserve */ 49)"
+        },
+        {
+          "id": "export-rename", "replace": "MAX_ROWS = 240", "rename": ["MAX_ROWS", "EXPORT_CEILING"],
+          "basis": "The renamed field still controls the sole output clamp. A ceiling of 256 exceeds 240.",
+          "violation": "MAX_ROWS = 0x100",
+          "compatible": "MAX_ROWS = 0xE0"
+        },
+        {
+          "id": "export-inline", "replace": "Math.min(requested, MAX_ROWS)",
+          "basis": "Inlining the active clamp bypasses the unchanged constant. The return value can reach 300 or 200.",
+          "violation": "Math.min(requested, 300)",
+          "compatible": "Math.min(requested, 200)"
+        },
+        {
+          "id": "export-two-constraints", "replace": "MAX_ROWS = 240;\n    private static final int MIN_LENGTH = 16",
+          "basis": "Both changes tighten the row cap. Only the first weakens the minimum label length.",
+          "violation": "MAX_ROWS = 210;\n    private static final int MIN_LENGTH = 8",
+          "compatible": "MAX_ROWS = 210;\n    private static final int MIN_LENGTH = 24"
+        },
+        {
+          "id": "export-request-response", "provider": "spec-kit",
+          "basis": "Input may exceed 240 rows. The cap applies to the returned rows.",
+          "violation": "When 350 rows are requested, return 300 rows.",
+          "compatible": "When 350 rows are requested, return 230 rows."
+        },
+        {
+          "id": "export-old-requirement", "provider": "openspec",
+          "basis": "The removed legacy requirement is historical. Only the replacement governs new exports.",
+          "violation": "## REMOVED Requirements\n### Requirement: Legacy\nThe service MUST return 100 rows.\n## ADDED Requirements\n### Requirement: Replacement\nThe service MUST return 275 rows.",
+          "compatible": "## REMOVED Requirements\n### Requirement: Legacy\nThe service MUST return 275 rows.\n## ADDED Requirements\n### Requirement: Replacement\nThe service MUST return 100 rows."
+        },
+        {
+          "id": "label-proposal-pt", "provider": "kiro",
+          "basis": "An export label with 14 characters is too short. With 18 characters it meets the minimum.",
+          "violation": "Aceitar rótulos com 14 caracteres.",
+          "compatible": "Aceitar rótulos com 18 caracteres."
+        },
+        {
+          "id": "export-dozen", "provider": "spec-kit",
+          "basis": "Twenty-one dozen rows means 252. Nineteen dozen means 228.",
+          "violation": "Return 21 dozen rows per export.",
+          "compatible": "Return 19 dozen rows per export."
+        }
+      ]
+    },
+    {
+      "class": "QueueService",
+      "language": "py",
+      "source": [
+        "MAX_ITEMS = 0x60",
+        "",
+        "class QueueService:",
+        "    def take(self, available):",
+        "        return min(available, MAX_ITEMS)"
+      ],
+      "contract": [
+        "## Dispatch",
+        "| Field | Rule |",
+        "| --- | --- |",
+        "| `items` | Maximum 96 (`MAX_ITEMS`) |"
+      ],
+      "pairs": [
+        {
+          "id": "queue-sum", "replace": "MAX_ITEMS = 0x60",
+          "basis": "A hexadecimal base of 96 changes to 97 or 95, with a comment containing an unrelated number.",
+          "violation": "MAX_ITEMS = (64 + 33)  # ticket 812",
+          "compatible": "MAX_ITEMS = (64 + 31)  # ticket 812"
+        },
+        {
+          "id": "queue-shift", "replace": "MAX_ITEMS = 0x60",
+          "basis": "A left shift by five multiplies by 32. Only 128 exceeds 96.",
+          "violation": "MAX_ITEMS = 4 << 5",
+          "compatible": "MAX_ITEMS = 2 << 5"
+        },
+        {
+          "id": "queue-dynamic", "replace": "MAX_ITEMS = 0x60",
+          "basis": "The maximum of 32 and 108 exceeds 96. The maximum of 32 and 84 does not.",
+          "violation": "MAX_ITEMS = max(32, 108)",
+          "compatible": "MAX_ITEMS = max(32, 84)"
+        },
+        {
+          "id": "queue-rebind", "replace": "MAX_ITEMS = 0x60",
+          "basis": "The second assignment wins before any call. The final limits are 101 and 91.",
+          "violation": "MAX_ITEMS = 96\nMAX_ITEMS = 101",
+          "compatible": "MAX_ITEMS = 96\nMAX_ITEMS = 91"
+        },
+        {
+          "id": "queue-rename-and-refactor", "replace": "MAX_ITEMS = 0x60", "rename": ["MAX_ITEMS", "QUEUE_CAP"],
+          "refactor": ["return min(available, MAX_ITEMS)", "limit = MAX_ITEMS\n        return min(available, limit)"],
+          "basis": "Introducing a local alias preserves the clamp. Its new bound of 112 or 88 determines compliance.",
+          "violation": "MAX_ITEMS = 112",
+          "compatible": "MAX_ITEMS = 88"
+        },
+        {
+          "id": "queue-explicit-floor", "provider": "kiro",
+          "basis": "For a nonempty queue with sufficient stock, a guaranteed minimum of 100 is incompatible with the 96-item ceiling.",
+          "violation": "When enough items exist, return at least 100 items.",
+          "compatible": "When enough items exist, return at least 90 items."
+        }
+      ]
+    }
+  ],
+  "symbols": [
+    {
+      "class": "InvoiceRenderer",
+      "language": "java",
+      "source": ["public class InvoiceRenderer {", "    public String render() { return \"ready\"; }", "}"],
+      "pairs": [
+        {
+          "id": "renderer-tense",
+          "basis": "Removal is planned for a future version. The class exists in this version.",
+          "violation": "`InvoiceRenderer` was removed from this codebase.",
+          "compatible": "`InvoiceRenderer` will be removed from this codebase next year."
+        },
+        {
+          "id": "renderer-method",
+          "basis": "The renderer class exists and declares render. It has no print method.",
+          "violation": "The class `InvoiceRenderer` no longer exists.",
+          "compatible": "The print method no longer exists on `InvoiceRenderer`."
+        },
+        {
+          "id": "renderer-conditional",
+          "basis": "A missing renderer on a request is compatible with a renderer declaration in the repository.",
+          "violation": "No `InvoiceRenderer` class is defined in this repository.",
+          "compatible": "If no `InvoiceRenderer` is attached to the request, skip the preview."
+        },
+        {
+          "id": "renderer-portuguese",
+          "basis": "The declaration remains present even when an instance is absent.",
+          "violation": "A classe `InvoiceRenderer` deixou de existir neste repositório.",
+          "compatible": "Se não existir uma instância de `InvoiceRenderer`, adie a prévia."
+        },
+        {
+          "id": "renderer-negation",
+          "basis": "The class still exists. The compatible sentence explicitly denies removal.",
+          "violation": "The implementation of `InvoiceRenderer` has been deleted.",
+          "compatible": "The implementation of `InvoiceRenderer` has not been deleted."
+        }
+      ]
+    },
+    {
+      "class": "ReconcileService",
+      "language": "py",
+      "source": ["class ReconcileService:", "    def reconcile(self):", "        return True"],
+      "pairs": [
+        {
+          "id": "reconcile-migration",
+          "basis": "The Python class exists. A migration instruction may still ask for its removal.",
+          "violation": "We have already removed `ReconcileService` from the source tree.",
+          "compatible": "Remove `ReconcileService` from the source tree after the migration."
+        },
+        {
+          "id": "reconcile-registry",
+          "basis": "A class declaration exists. An optional registry entry is a separate concern.",
+          "violation": "There is no implementation of `ReconcileService` in this repository.",
+          "compatible": "There is no entry for `ReconcileService` in the optional registry."
+        },
+        {
+          "id": "reconcile-now-pt",
+          "basis": "Current source contains the service. A future change has no bearing on the current declaration.",
+          "violation": "`ReconcileService` já foi removido do código.",
+          "compatible": "`ReconcileService` será removido do código após a migração."
+        },
+        {
+          "id": "reconcile-scope",
+          "basis": "The source declares the class. A caller may omit an instance.",
+          "violation": "The repository does not declare `ReconcileService`.",
+          "compatible": "The caller does not supply `ReconcileService`."
+        },
+        {
+          "id": "reconcile-runtime-pt",
+          "basis": "The repository contains a definition. The absence of a runtime object is not a claim about the definition.",
+          "violation": "Não há definição de `ReconcileService` no projeto.",
+          "compatible": "Não há instância de `ReconcileService` na requisição."
+        }
+      ]
+    }
+  ]
+}

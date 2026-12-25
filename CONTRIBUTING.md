@@ -17,7 +17,8 @@ pip install -e ".[mcp]"
 ```bash
 contractmesh self check
 contractmesh check --release   # source checkout / CI only
-python -m scripts.benchmark    # offline, fictional examples
+python -m scripts.benchmark    # offline regression cases
+python -m scripts.benchmark --dataset generalization
 ```
 
 The [benchmark guide](benchmarks/README.md) explains the labels, results

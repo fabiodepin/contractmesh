@@ -1,9 +1,9 @@
-# ContractMesh regression benchmark
+# ContractMesh offline benchmarks
 
-This offline benchmark exercises three public workflows on fictional data.
-It checks whether each result matches the documented behavior and separately
-measures how often ContractMesh flags a known risk. An expected abstention
-can still be a missed risk.
+Two datasets exercise the same three workflows on fictional inputs. The
+regression cases guided development. The [generalization cases](#generalization-v1)
+were written after the engine was frozen at `6394750`. Report the two
+scores separately. An expected abstention can still be a missed risk.
 
 ## Reproduce the results
 
@@ -17,12 +17,15 @@ python3 -m venv .venv
 python -m pip install -e .
 python -m scripts.benchmark
 python -m scripts.benchmark --json
+python -m scripts.benchmark --dataset generalization
+python -m scripts.benchmark --dataset generalization --json
 ```
 
-The benchmark itself uses no network, model, API token or project data.
-It creates temporary workspaces and a local Git repository. It never runs
-the example application's code. The GitHub Actions checks job runs the
-same command. The process exits with 1 if any outcome differs from
+Both runs use temporary workspaces and local Git repositories. Neither
+requires a network, model, API token or project data. The runner never
+executes the example application. GitHub Actions runs both datasets.
+
+The default regression command exits with 1 if any outcome differs from
 [cases-v3.json](cases-v3.json), including unexpected or missing advisories.
 The JSON includes every case ID, expected and actual outcomes, labels,
 suite scores and an `overall` score across all cases.
@@ -75,6 +78,68 @@ proposal itself is compatible. `valid-sum` passes with `20 + 20`.
 The v1 engine assessed 24/33 cases, flagged 12/17 risks and raised
 zero false positives. These cases guided the improvements, so the comparison
 measures progress on known examples.
+
+## Generalization v1
+
+The [new inputs](generalization-v1.json) contain 40 pairs across eight
+Java and Python fixtures, including English and Portuguese claims. Each
+pair gives a violation, a compatible alternative and a `basis` explaining
+the label. Inputs and labels were fixed before the first measurement.
+Both sides use the same source snapshot or Git base. The runner supplies
+only the claim and citations, changed files or document text to the check.
+
+| Workflow | Assessed | Strict detections | Including advisories | False alarms incl. advisories | Inconclusive controls | Pairs separated incl. advisories |
+|---|---:|---:|---:|---:|---:|---:|
+| Drafts | 17/28 | 9/14 | 10/14 | 0/14 | 6/14 | 8/14 |
+| Pull requests | 14/32 | 7/16 | 8/16 | 0/16 | 9/16 | 7/16 |
+| Symbols | 20/20 | 3/10 | 3/10 | 0/10 | 0/10 | 3/10 |
+| Total | 51/80 | 19/40 | 21/40 | 0/40 | 15/40 | 18/40 |
+
+At `6394750`, strict recall was **47.5%** and recall including advisories
+was **52.5%**. A separated pair requires a risk signal on the violation
+and a decisive, alarm-free answer (`supported`, `passed` or `linked`) on
+the control. Both measures separated **18/40** pairs. The two extra
+advisories and one strict alert had inconclusive controls.
+
+### Where the engine missed risks
+
+Of the 19 risks without a signal, 12 received an inconclusive answer.
+Seven received a link to the declaration even though the document claimed
+it was absent. A link confirms a reference, but cannot establish the
+truth of the whole sentence.
+
+| Workflow | Misses including advisories | Examples to inspect |
+|---|---:|---|
+| Drafts | 4 | A citation with two possible guards, a paraphrase, multiplication and floor division |
+| Pull requests | 8 | An inlined clamp, quantities in specs, shifts, `max`, reassignment and a rename with a local alias |
+| Symbols | 7 | Removal and absence phrased in English or Portuguese, paired with method, runtime, migration or registry statements |
+
+For example, `renderer-method` contrasts “The class `InvoiceRenderer` no
+longer exists” with “The print method no longer exists on `InvoiceRenderer`”.
+The class exists and has no print method. The engine linked both statements.
+The JSON lists these misses in `overall.paired.missed_despite_assessment`.
+Each row in `suites` includes the label rationale and a diagnostic from
+the workflow. Use the pair ID to look up the exact input.
+
+### Comparing future changes
+
+The [baseline](generalization-v1-baseline.json) stores the first observed
+status and advisory per case separately from the labels. The SHA-256
+digest covers the UTF-8 input file with LF line endings. The runner
+rejects a changed digest or mismatched case IDs. Version new inputs
+separately and retain the original observations.
+
+The command exits with 1 if any case scores worse than that baseline.
+An improvement on a different case cannot cancel the loss. For a violation
+the order from best to worst is a strict alert, a specific advisory, an
+abstention or bare link, then explicit acceptance (`passed` or `supported`).
+For a control the order is a decisive answer without an alarm, abstention,
+a false advisory, then a false strict alert. Other status changes at the
+same level are reported separately.
+
+The first run measures transfer to new, deliberately challenging cases.
+After these examples guide development, reruns track regression and progress
+on known inputs. Use a fresh set to assess generalization again.
 
 ## How to read the scores
 
