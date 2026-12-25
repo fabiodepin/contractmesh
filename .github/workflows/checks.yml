@@ -24,8 +24,10 @@ jobs:
           contractmesh check --release
       - name: Offline regression benchmark
         run: python -m scripts.benchmark
-      - name: Offline generalization benchmark
+      - name: Offline generalization benchmark v1
         run: python -m scripts.benchmark --dataset generalization
+      - name: Offline generalization benchmark v2
+        run: python -m scripts.benchmark --dataset generalization-v2
       - name: CLI and MCP smoke tests
         run: |
           python -m unittest -v scripts.lib.test_cli

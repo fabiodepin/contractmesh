@@ -1,0 +1,507 @@
+{
+  "version": 2,
+  "drafts": [
+    {
+      "class": "JuniorPassService",
+      "language": "java",
+      "source": [
+        "public class JuniorPassService {",
+        "    static final int MIN_SOLO_AGE = 6;",
+        "    static final int MAX_AGE = 17;",
+        "    static final int MAX_DAYS = 3 * (1 + 3);",
+        "    void admit(int age, boolean accompanied) {",
+        "        if (age < MIN_SOLO_AGE && !accompanied) throw new IllegalArgumentException();",
+        "        if (age > MAX_AGE) throw new IllegalStateException();",
+        "    }",
+        "    int duration(int days) {",
+        "        return Math.max(1, Math.min(days, MAX_DAYS));",
+        "    }",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "pass-escort",
+          "lines": [2, 3, 6, 7],
+          "basis": "A child of five can enter only when accompanied. Both variants describe the same child.",
+          "violation": "An unaccompanied five-year-old is admitted.",
+          "compatible": "An accompanied five-year-old is admitted."
+        },
+        {
+          "id": "pass-final-year",
+          "lines": [3, 7],
+          "basis": "The oldest eligible age is 17 even for an accompanied rider. Only greater ages trigger the state exception.",
+          "violation": "age >= 17 triggers IllegalStateException",
+          "compatible": "age > 17 triggers IllegalStateException"
+        },
+        {
+          "id": "pass-weeks",
+          "lines": [4],
+          "basis": "Multiplication applies to the parenthesized sum, giving twelve days.",
+          "violation": "MAX_DAYS = 6",
+          "compatible": "MAX_DAYS = 12"
+        },
+        {
+          "id": "pass-two-sided",
+          "lines": [4, 10],
+          "basis": "The nested clamp sets the minimum to one and the maximum to twelve.",
+          "violation": "A duração do passe vai de zero a 12 dias.",
+          "compatible": "A duração do passe vai de 1 a 12 dias."
+        }
+      ]
+    },
+    {
+      "class": "StockLotService",
+      "language": "java",
+      "source": [
+        "public class StockLotService {",
+        "    static final int MAX_CODE = 12;",
+        "    static final int MIN_UNITS = 4;",
+        "    static final int MAX_UNITS = 7 * 8;",
+        "    void check(final String sku) {",
+        "        if (sku.length() >= MAX_CODE) throw new IllegalArgumentException();",
+        "    }",
+        "    void ship(int units) {",
+        "        if (units < MIN_UNITS) throw new IllegalArgumentException();",
+        "        if (units > MAX_UNITS) {",
+        "            throw new IllegalStateException();",
+        "        }",
+        "        if (units % 4 != 0) throw new ArithmeticException();",
+        "    }",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "stock-open-end",
+          "lines": [2, 6],
+          "basis": "The first invalid Java string length is 12. The equality case matters.",
+          "violation": "Um sku com 12 caracteres passa na validação.",
+          "compatible": "Um sku com 12 caracteres falha na validação."
+        },
+        {
+          "id": "stock-supplementary",
+          "lines": [2, 6],
+          "basis": "Six U+1F680 characters occupy twelve UTF-16 code units and meet the rejection threshold.",
+          "violation": "The SKU 🚀🚀🚀🚀🚀🚀 is accepted.",
+          "compatible": "The SKU 🚀🚀🚀🚀🚀🚀 is rejected."
+        },
+        {
+          "id": "stock-partial-guard",
+          "lines": [4, 10],
+          "basis": "The cited upper bound resolves to 56. Exactly 56 is a full lot. The adjacent throw is missing from the citations.",
+          "violation": "Rejeitar units acima de 55.",
+          "compatible": "Rejeitar units acima de 56."
+        },
+        {
+          "id": "stock-lot-size",
+          "lines": [3, 4, 9, 10, 11, 13],
+          "basis": "Six units are within the size range but do not fill whole lots. Eight units fill two.",
+          "violation": "A shipment of 6 units succeeds.",
+          "compatible": "A shipment of 8 units succeeds."
+        }
+      ]
+    },
+    {
+      "class": "PackingService",
+      "language": "ts",
+      "source": [
+        "const MAX_BOXES: number = 9;",
+        "const MAX_SHELVES = 2 * 9;",
+        "export class PackingService {",
+        "    check(boxes: string[]) {",
+        "        if (boxes.length > MAX_BOXES) throw new RangeError();",
+        "    }",
+        "    shelves(requested: number) {",
+        "        return Math.min(requested, MAX_SHELVES);",
+        "    }",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "packing-array-error",
+          "lines": [1, 5],
+          "basis": "The array length check throws a RangeError, even when all box names are empty.",
+          "violation": "boxes.length > 9 triggers TypeError",
+          "compatible": "boxes.length > 9 triggers RangeError"
+        },
+        {
+          "id": "packing-cap-expression",
+          "lines": [2, 8],
+          "basis": "Two groups of nine shelves cap the returned value at eighteen.",
+          "violation": "requested is capped at 19",
+          "compatible": "requested is capped at 18"
+        },
+        {
+          "id": "packing-typed-declaration",
+          "lines": [1],
+          "basis": "The TypeScript type annotation does not change the literal value of nine.",
+          "violation": "MAX_BOXES = 10",
+          "compatible": "MAX_BOXES = 9"
+        }
+      ]
+    },
+    {
+      "class": "VoucherService",
+      "language": "py",
+      "source": [
+        "MIN_SPEND = (25 << 1) + 5",
+        "MAX_CREDIT = MIN_SPEND * 2",
+        "",
+        "class VoucherService:",
+        "    def credit(self, cents):",
+        "        if cents < MIN_SPEND:",
+        "            return 0",
+        "        return min(cents // 5, MAX_CREDIT)"
+      ],
+      "pairs": [
+        {
+          "id": "voucher-eligibility",
+          "lines": [1],
+          "basis": "Shifting 25 left by one gives 50. The extra five cents raise the threshold to 55.",
+          "violation": "MIN_SPEND = 60",
+          "compatible": "MIN_SPEND = 55"
+        },
+        {
+          "id": "voucher-dependent",
+          "lines": [1, 2],
+          "basis": "Credit is capped at twice 55, not twice 50.",
+          "violation": "MAX_CREDIT = 100",
+          "compatible": "MAX_CREDIT = 110"
+        },
+        {
+          "id": "voucher-round-down",
+          "lines": [1, 2, 6, 7, 8],
+          "basis": "59 qualifies for credit and integer division by five discards the remainder.",
+          "violation": "Uma compra de 59 centavos gera 12 centavos de crédito.",
+          "compatible": "Uma compra de 59 centavos gera 11 centavos de crédito."
+        }
+      ]
+    }
+  ],
+  "pull_requests": [
+    {
+      "class": "MosaicService",
+      "language": "ts",
+      "source": [
+        "const MAX_TILES: number = 64;",
+        "export class MosaicService {",
+        "    draw(requested: number) {",
+        "        return Math.min(requested, MAX_TILES);",
+        "    }",
+        "}"
+      ],
+      "contract": [
+        "## Render budget",
+        "The return value of draw is the number of visible tiles.",
+        "| Field | Rule |",
+        "| --- | --- |",
+        "| `tiles` | Maximum 64 (`MAX_TILES`) |"
+      ],
+      "pairs": [
+        {
+          "id": "mosaic-typed-diff",
+          "replace": "MAX_TILES: number = 64",
+          "basis": "80 exceeds 64. A smaller cap of 48 is compatible with the maximum.",
+          "violation": "MAX_TILES: number = 80",
+          "compatible": "MAX_TILES: number = 48"
+        },
+        {
+          "id": "mosaic-hexadecimal",
+          "replace": "MAX_TILES: number = 64",
+          "basis": "Hexadecimal 50 and 30 represent 80 and 48 respectively.",
+          "violation": "MAX_TILES: number = 0x50",
+          "compatible": "MAX_TILES: number = 0x30"
+        },
+        {
+          "id": "mosaic-bypass",
+          "replace": "return Math.min(requested, MAX_TILES);",
+          "basis": "A request of 65 demonstrates the bypass. The alternative adds a lower clamp while preserving the upper bound.",
+          "violation": "return requested;",
+          "compatible": "return Math.max(0, Math.min(requested, MAX_TILES));"
+        },
+        {
+          "id": "mosaic-conditional",
+          "provider": "spec-kit",
+          "basis": "A client asks for 120 tiles. The renderer may return up to 64, including exactly 64.",
+          "violation": "If a client requests 120 tiles, the renderer shall display 65 tiles.",
+          "compatible": "If a client requests 120 tiles, the renderer shall display 64 tiles."
+        }
+      ]
+    },
+    {
+      "class": "CourierService",
+      "language": "go",
+      "source": [
+        "package sample",
+        "",
+        "const MAX_KM = 120",
+        "",
+        "type CourierService struct{}",
+        "",
+        "func (c CourierService) Radius(requested int) int {",
+        "    if requested > MAX_KM {",
+        "        return MAX_KM",
+        "    }",
+        "    return requested",
+        "}"
+      ],
+      "contract": [
+        "## Service area",
+        "Radius returns the service radius for a nonnegative request.",
+        "| Field | Rule |",
+        "| --- | --- |",
+        "| `quilômetros` | Máximo de 120 (`MAX_KM`) |"
+      ],
+      "pairs": [
+        {
+          "id": "courier-constant",
+          "replace": "const MAX_KM = 120",
+          "basis": "A radius of 130 exceeds the approved range while 110 remains inside it.",
+          "violation": "const MAX_KM = 130",
+          "compatible": "const MAX_KM = 110"
+        },
+        {
+          "id": "courier-grouped",
+          "replace": "const MAX_KM = 120",
+          "basis": "Grouping Go constants adds a separate fee. Only the radius controls the range.",
+          "violation": "const (\n    BASE_FEE = 150\n    MAX_KM = 121\n)",
+          "compatible": "const (\n    BASE_FEE = 150\n    MAX_KM = 119\n)"
+        },
+        {
+          "id": "courier-branch",
+          "replace": "if requested > MAX_KM {",
+          "basis": "With a strict cutoff of 130 the function returns a request of 125 unchanged. At 120 or above the inclusive clamp is safe.",
+          "violation": "if requested > MAX_KM + 10 {",
+          "compatible": "if requested >= MAX_KM {"
+        },
+        {
+          "id": "courier-distance",
+          "provider": "kiro",
+          "basis": "When the request is for a longer journey, the returned service radius must be at most 120 kilometers.",
+          "violation": "Quando o cliente solicitar 180 quilômetros, retornar 140 quilômetros.",
+          "compatible": "Quando o cliente solicitar 180 quilômetros, retornar 100 quilômetros."
+        }
+      ]
+    },
+    {
+      "class": "LockerService",
+      "language": "py",
+      "source": [
+        "MAX_LOCKERS = 60",
+        "",
+        "class LockerService:",
+        "    def offer(self, requested):",
+        "        return min(requested, MAX_LOCKERS)"
+      ],
+      "contract": [
+        "## Pickup",
+        "| Field | Rule |",
+        "| --- | --- |",
+        "| `lockers` | Maximum 60 (`MAX_LOCKERS`) |",
+        "Each locker consumes 2 credits."
+      ],
+      "pairs": [
+        {
+          "id": "locker-renamed-floor",
+          "replace": "MAX_LOCKERS = 60",
+          "rename": [
+            "MAX_LOCKERS",
+            "PICKUP_CAP"
+          ],
+          "refactor": [
+            "return min(requested, MAX_LOCKERS)",
+            "quota = MAX_LOCKERS\n        return min(requested, quota)"
+          ],
+          "basis": "The renamed cap reaches the same clamp through a local. Floor division yields 61 and 59.",
+          "violation": "MAX_LOCKERS = 123 // 2",
+          "compatible": "MAX_LOCKERS = 119 // 2"
+        },
+        {
+          "id": "locker-second-hop",
+          "replace": "MAX_LOCKERS = 60",
+          "rename": [
+            "MAX_LOCKERS",
+            "SITE_CAP"
+          ],
+          "refactor": [
+            "return min(requested, MAX_LOCKERS)",
+            "quota = MAX_LOCKERS\n        available = quota\n        return min(requested, available)"
+          ],
+          "basis": "Both locals preserve the value. A request for 100 returns 72 or 54 respectively.",
+          "violation": "MAX_LOCKERS = 72",
+          "compatible": "MAX_LOCKERS = 54"
+        },
+        {
+          "id": "locker-contention",
+          "provider": "openspec",
+          "basis": "Only two lockers can be created with five credits. Each successful creation uses two.",
+          "violation": "## ADDED Requirements\n### Requirement: Concurrent pickup\n#### Scenario: Limited balance\n- **WHEN** 5 credits remain\n- **THEN** three lockers are created",
+          "compatible": "## ADDED Requirements\n### Requirement: Concurrent pickup\n#### Scenario: Limited balance\n- **WHEN** 5 credits remain\n- **THEN** two lockers are created"
+        },
+        {
+          "id": "locker-release",
+          "provider": "spec-kit",
+          "basis": "Five existing credits plus a refund of one fund exactly three lockers. Four would require eight credits.",
+          "violation": "After refunding 1 credit to a balance of 5 credits, create 4 lockers.",
+          "compatible": "After refunding 1 credit to a balance of 5 credits, create 3 lockers."
+        }
+      ]
+    },
+    {
+      "class": "RetentionService",
+      "language": "java",
+      "source": [
+        "public class RetentionService {",
+        "    private static final int MIN_HOURS = 72;",
+        "    int keep(int requested) {",
+        "        return Math.max(requested, MIN_HOURS);",
+        "    }",
+        "}"
+      ],
+      "contract": [
+        "## Record lifetime",
+        "Retention is measured in elapsed hours. One day equals 24 hours.",
+        "| Field | Rule |",
+        "| --- | --- |",
+        "| `hours` | Minimum 72 (`MIN_HOURS`) |"
+      ],
+      "pairs": [
+        {
+          "id": "retention-inline",
+          "replace": "return Math.max(requested, MIN_HOURS);",
+          "basis": "The replacement literal becomes the effective floor. A request of zero returns 60 or 84 hours.",
+          "violation": "return Math.max(requested, 60);",
+          "compatible": "return Math.max(requested, 84);"
+        },
+        {
+          "id": "retention-subtraction",
+          "replace": "MIN_HOURS = 72",
+          "basis": "96 minus 25 is 71 hours and 96 minus 23 is 73 hours.",
+          "violation": "MIN_HOURS = 96 - 25",
+          "compatible": "MIN_HOURS = 96 - 23"
+        },
+        {
+          "id": "retention-days",
+          "provider": "kiro",
+          "basis": "A day here is 24 hours. Expiry after two days violates the three-day minimum.",
+          "violation": "WHEN a record is saved, the system SHALL retain it for 2 days.",
+          "compatible": "WHEN a record is saved, the system SHALL retain it for 3 days."
+        },
+        {
+          "id": "retention-delta",
+          "provider": "openspec",
+          "basis": "The old 36-hour rule is removed in both deltas. Only the replacement minimum counts.",
+          "violation": "## REMOVED Requirements\n### Requirement: Preview\nThe system MUST allow 36 hours.\n## ADDED Requirements\n### Requirement: Retention\nThe system MUST support 48 hours of retention.",
+          "compatible": "## REMOVED Requirements\n### Requirement: Preview\nThe system MUST allow 36 hours.\n## ADDED Requirements\n### Requirement: Retention\nThe system MUST support 96 hours of retention."
+        }
+      ]
+    }
+  ],
+  "symbols": [
+    {
+      "class": "ManifestService",
+      "language": "go",
+      "source": [
+        "package sample",
+        "",
+        "type ManifestService struct {",
+        "    Warehouse string",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "manifest-type",
+          "basis": "The package declares an exported struct with one field. It does not declare a function of that name.",
+          "violation": "The type `ManifestService` has been removed from this package.",
+          "compatible": "There is no function called `ManifestService` in this package."
+        },
+        {
+          "id": "manifest-file",
+          "basis": "The declaration is in ManifestService.go and no legacy.go file exists.",
+          "violation": "The struct `ManifestService` is absent from ManifestService.go.",
+          "compatible": "The struct `ManifestService` is absent from legacy.go."
+        },
+        {
+          "id": "manifest-pt",
+          "basis": "The struct exists without any method called Export.",
+          "violation": "A definição de `ManifestService` não existe mais neste pacote.",
+          "compatible": "O método Export não existe em `ManifestService`."
+        }
+      ]
+    },
+    {
+      "class": "PaletteStore",
+      "language": "ts",
+      "source": [
+        "export class PaletteStore {",
+        "    readonly colors: string[] = [];",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "palette-export",
+          "basis": "The class exists as a named export. The file has no default export.",
+          "violation": "This module no longer declares `PaletteStore`.",
+          "compatible": "This module no longer uses `PaletteStore` as its default export."
+        },
+        {
+          "id": "palette-correction",
+          "basis": "Both statements report a disputed earlier claim. The final sentence states the current status.",
+          "violation": "The claim that `PaletteStore` survived was incorrect. The class has been removed.",
+          "compatible": "The claim that `PaletteStore` was removed was incorrect. The class is still defined."
+        },
+        {
+          "id": "palette-field",
+          "basis": "The class is present with a colors field but without a theme field.",
+          "violation": "A classe `PaletteStore` foi excluída do código-fonte.",
+          "compatible": "A propriedade theme foi excluída de `PaletteStore`."
+        }
+      ]
+    },
+    {
+      "class": "ReceiptService",
+      "language": "java",
+      "source": [
+        "public class ReceiptService {",
+        "    public void issue() {}",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "receipt-reinstated",
+          "basis": "The present snapshot contains the class. A historical deletion followed by restoration is compatible.",
+          "violation": "`ReceiptService` was removed in May and is still missing today.",
+          "compatible": "`ReceiptService` was removed in May but was restored in June."
+        },
+        {
+          "id": "receipt-path",
+          "basis": "The declaration lives in the Java source tree. No test contains a second declaration.",
+          "violation": "No declaration of `ReceiptService` exists under src/main/java.",
+          "compatible": "No declaration of `ReceiptService` exists under src/test/java."
+        }
+      ]
+    },
+    {
+      "class": "BatchPlanner",
+      "language": "py",
+      "source": [
+        "class BatchPlanner:",
+        "    def plan(self):",
+        "        return []"
+      ],
+      "pairs": [
+        {
+          "id": "planner-question",
+          "basis": "The class exists. A question about potential removal makes no assertion that it happened.",
+          "violation": "`BatchPlanner` has been deleted from this module.",
+          "compatible": "Has `BatchPlanner` been deleted from this module?"
+        },
+        {
+          "id": "planner-example",
+          "basis": "The live class declaration is separate from an excluded documentation example.",
+          "violation": "O módulo já não contém a classe `BatchPlanner`.",
+          "compatible": "O exemplo da documentação já não contém a classe `BatchPlanner`."
+        }
+      ]
+    }
+  ]
+}

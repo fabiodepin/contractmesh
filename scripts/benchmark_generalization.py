@@ -8,6 +8,9 @@ from pathlib import Path
 
 DATA = Path(__file__).resolve().parents[1] / "benchmarks" / "generalization-v1.json"
 BASELINE = DATA.with_name("generalization-v1-baseline.json")
+DATA_V2 = DATA.with_name("generalization-v2.json")
+BASELINE_V2 = DATA.with_name("generalization-v2-baseline.json")
+LANGUAGES = {"java": "Java", "py": "Python", "ts": "TypeScript", "go": "Go"}
 SUITES = ("drafts", "pull_requests", "symbols")
 ALERTS = {"contradicted", "blocked", "contradiction"}
 ADVISORIES = {"citation_conflict", "rename_conflict"}
@@ -18,6 +21,11 @@ PROVIDERS = {
     "kiro": (".kiro/specs/dispatch/requirements.md", "### Requirement 4: {}"),
     "openspec": ("openspec/changes/export/specs/archive/spec.md", "{}"),
 }
+PROVIDERS_V2 = {
+    "spec-kit": ("specs/027-{feature}/spec.md", "FR-027: {}"),
+    "kiro": (".kiro/specs/{feature}/requirements.md", "### Requirement 1: Capacity\n#### Acceptance Criteria\n1. {}"),
+    "openspec": ("openspec/changes/revise-{feature}/specs/{feature}/spec.md", "{}"),
+}
 
 
 def _replace_once(source, old, new):
@@ -26,7 +34,7 @@ def _replace_once(source, old, new):
     return source.replace(old, new)
 
 
-def _input(suite, fixture, pair, variant):
+def _input(suite, fixture, pair, variant, version):
     """Build the same input for either side of a pair, without passing labels to the engine."""
     value = pair[variant]
     if not isinstance(value, str) or not value.strip():
@@ -41,8 +49,12 @@ def _input(suite, fixture, pair, variant):
             raise ValueError(f"Missing target symbol in {pair['id']}")
         return {"sentence": value}
     if "provider" in pair:
-        path, statement = PROVIDERS[pair["provider"]]
-        return {"files": {path: statement.format(value) + "\nAPP-CONTRACT-001\n"}}
+        providers = PROVIDERS if version == 1 else PROVIDERS_V2
+        if pair["provider"] not in providers or {"replace", "rename", "refactor"} & pair.keys():
+            raise ValueError(f"Invalid proposal in {pair['id']}")
+        path, statement = providers[pair["provider"]]
+        feature = fixture["class"].removesuffix("Service").lower()
+        return {"files": {path.format(feature=feature): statement.format(value) + "\nAPP-CONTRACT-001\n"}}
     original = fixture["text"]
     changed = _replace_once(original, pair["replace"], value)
     if "refactor" in pair:
@@ -57,19 +69,28 @@ def _input(suite, fixture, pair, variant):
     return {"files": {fixture["path"]: changed}}
 
 
-def load_groups():
-    text = DATA.read_text(encoding="utf-8")
+def _paths(version):
+    if version == 1:
+        return DATA, BASELINE
+    if version == 2:
+        return DATA_V2, BASELINE_V2
+    raise ValueError("Unknown generalization version")
+
+
+def load_groups(version=1):
+    path, _ = _paths(version)
+    text = path.read_text(encoding="utf-8")
     data = json.loads(text)
-    if data.pop("version") != 1 or set(data) != set(SUITES):
+    if data.pop("version") != version or set(data) != set(SUITES):
         raise ValueError("Invalid generalization dataset")
     groups = {name: [] for name in SUITES}
     seen = set()
     for suite in SUITES:
         for group in data[suite]:
             symbol, lang = group["class"], group["language"]
-            if not re.fullmatch(r"[A-Z][A-Za-z0-9]+", symbol) or lang not in ("java", "py"):
+            if not re.fullmatch(r"[A-Z][A-Za-z0-9]+", symbol) or lang not in LANGUAGES:
                 raise ValueError("Invalid fixture name or language")
-            prefix = "src/main/java" if lang == "java" else "src"
+            prefix = {"java": "src/main/java", "go": "internal/sample"}.get(lang, "src")
             fixture = {**group, "path": f"{prefix}/{symbol}.{lang}", "text": "\n".join(group["source"]) + "\n"}
             cases = []
             for pair in fixture.pop("pairs"):
@@ -78,7 +99,7 @@ def load_groups():
                     raise ValueError(f"Invalid or duplicate pair: {key}")
                 seen.add(key)
                 for variant in ("violation", "compatible"):
-                    inputs = _input(suite, fixture, pair, variant)
+                    inputs = _input(suite, fixture, pair, variant, version)
                     cases.append({"id": f"{key}/{variant}", "pair": key, "risk": variant == "violation",
                                   "basis": pair["basis"], "input": inputs})
                 if cases[-1]["input"] == cases[-2]["input"]:
@@ -132,8 +153,9 @@ def paired_metrics(rows):
     }
 
 
-def compare(rows, digest):
-    baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
+def compare(rows, digest, version=1):
+    _, path = _paths(version)
+    baseline = json.loads(path.read_text(encoding="utf-8"))
     if (baseline["dataset_sha256"] != digest or len(baseline["outcomes"]) != len(rows)
             or set(baseline["outcomes"]) != {r["id"] for r in rows}):
         raise ValueError("Generalization cases differ from the frozen baseline. Version new inputs separately.")

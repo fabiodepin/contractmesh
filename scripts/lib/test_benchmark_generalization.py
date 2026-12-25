@@ -1,6 +1,7 @@
 """The generalization suite keeps independent labels, observations and paired scoring."""
 from __future__ import annotations
 
+import hashlib
 import json
 import unittest
 from unittest.mock import patch
@@ -15,6 +16,68 @@ def row(pair, risk, actual, advisory=None):
 
 
 class GeneralizationTests(unittest.TestCase):
+    def test_v2_freezes_fresh_pairs_and_the_files_supplied_to_the_engine(self):
+        groups, digest = challenge.load_groups(2)
+        baseline = json.loads(challenge.BASELINE_V2.read_text(encoding="utf-8"))
+        self.assertEqual((digest, baseline["revision"]), (baseline["dataset_sha256"], "e7f9915"))
+        # Include the rendered proposals, refactors and paths, which depend on the runner too.
+        rendered = json.dumps(groups, sort_keys=True).encode()
+        self.assertEqual(hashlib.sha256(rendered).hexdigest(),
+                         "0991df098261653276faa75b1f2bc7c3b567e60349baef34642a60fc850f9fda")
+        v1, _ = challenge.load_groups()
+        old_pairs = {c["pair"] for fixtures in v1.values() for _, cases in fixtures for c in cases}
+        old_sources = {f["path"] for fixtures in v1.values() for f, _ in fixtures}
+        historical = json.loads(benchmark.CASES.read_text(encoding="utf-8"))
+        rows = []
+        for suite, count in (("drafts", 14), ("pull_requests", 16), ("symbols", 10)):
+            pairs = set()
+            for fixture, cases in groups[suite]:
+                self.assertNotIn(fixture["path"], old_sources)
+                for case in cases:
+                    pairs.add(case["pair"])
+                    self.assertFalse({"risk", "basis", "actual", "advisory", "expected"} & case["input"].keys())
+                    rows.append(row(case["pair"], case["risk"], *baseline["outcomes"][case["id"]]))
+            self.assertEqual(len(pairs), count)
+            self.assertTrue(pairs.isdisjoint(old_pairs))
+            self.assertTrue(pairs.isdisjoint(case["id"] for case in historical[suite]))
+        self.assertEqual(challenge.compare(rows, digest, 2)["regressions"], [])
+        with self.assertRaisesRegex(ValueError, "baseline"):
+            challenge.compare(rows, digest, 1)
+        with self.assertRaisesRegex(ValueError, "baseline"):
+            challenge.compare(rows, "modified", 2)
+        with self.assertRaisesRegex(ValueError, "version"):
+            challenge.load_groups(3)
+        scores = benchmark.metrics(rows, paired=True)
+        self.assertEqual((scores["assessed"], scores["flagged_risks"]), (48, 15))
+        self.assertEqual(scores["with_advisories"]["flagged_risks"], 17)
+        self.assertEqual(scores["paired"]["separated_with_advisories"], 15)
+        self.assertEqual(len(scores["paired"]["missed_despite_assessment"]), 9)
+        self.assertEqual(len(scores["paired"]["inconclusive_controls"]), 16)
+        self.assertEqual(scores["paired"]["false_alarms"], [])
+
+    def test_v2_counts_proposals_separately_without_exposing_labels(self):
+        def abstain(root, inputs, fixture):
+            for case in inputs:
+                self.assertFalse({"basis", "risk", "expected", "advisory"} & case.keys())
+                self.assertNotIn("/", case["id"])
+                yield "not_assessed", None, {}
+
+        with patch.dict(benchmark.SUITES, dict.fromkeys(challenge.SUITES, abstain)):
+            report = benchmark.measure_generalization(2)
+        self.assertEqual(report["version"], 2)
+        self.assertEqual(report["overall"]["cases"], 80)
+        self.assertEqual({k: v["labeled_risks"] for k, v in report["by_input"].items()},
+                         {"Java": 12, "TypeScript": 9, "Python": 7, "Go": 6, "Specifications": 6})
+        prs = report["suites"]["pull_requests"]["results"]
+        paths = [r["source"] for r in prs if r["input_kind"] == "Specifications"]
+        for prefix in ("specs/", ".kiro/", "openspec/"):
+            self.assertEqual(sum(p.startswith(prefix) for p in paths), 4)
+        self.assertTrue(report["comparison"]["regressions"])
+        with patch.object(benchmark, "measure_generalization", return_value=report) as run, \
+                patch("sys.argv", ["benchmark", "--dataset", "generalization-v2"]), patch("builtins.print"):
+            self.assertEqual(benchmark.main(), 1)
+            run.assert_called_once_with(2)
+
     def test_frozen_inputs_and_independent_baseline(self):
         groups, digest = challenge.load_groups()
         historical = json.loads(benchmark.CASES.read_text(encoding="utf-8"))

@@ -365,8 +365,14 @@ flagged **21 of 40 risks** including advisories. On those same cases the
 development checkout now flags **36 of 40 directly** and **40 of 40
 including advisories**. Two citation suggestions and two inferred renames
 require review. There were no false alarms on the 40 compatible examples,
-though five were inconclusive. Run
-`python -m scripts.benchmark --dataset generalization` to inspect the results.
+though five were inconclusive.
+
+On [40 fresh pairs](benchmarks/README.md#generalization-v2) the same engine
+flagged **15 risks directly and 17 including advisories**. Nine missed
+contradictions received a link to the declaration. The other 14 misses
+were inconclusive. No compatible example raised an alarm, but 16 remained
+inconclusive. Run `python -m scripts.benchmark --dataset generalization-v2`
+to see the breakdown by workflow and input.
 
 ## Spec-driven development
 

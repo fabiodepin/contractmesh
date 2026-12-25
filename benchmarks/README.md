@@ -1,9 +1,11 @@
 # ContractMesh offline benchmarks
 
-Two datasets exercise the same three workflows on fictional inputs. The
-regression cases guided development. The [generalization cases](#generalization-v1)
-were written after the engine was frozen at `6394750`. Report the two
-scores separately. An expected abstention can still be a missed risk.
+Three datasets exercise the same workflows on fictional inputs. The
+regression cases guided development. The [first challenge](#generalization-v1)
+was written against `6394750`. The [second challenge](#generalization-v2)
+was written after the first 40 pairs had guided engine changes through
+`e7f9915`. Keep the scores separate. An expected abstention can still
+be a missed risk.
 
 ## Reproduce the results
 
@@ -19,11 +21,13 @@ python -m scripts.benchmark
 python -m scripts.benchmark --json
 python -m scripts.benchmark --dataset generalization
 python -m scripts.benchmark --dataset generalization --json
+python -m scripts.benchmark --dataset generalization-v2
+python -m scripts.benchmark --dataset generalization-v2 --json
 ```
 
-Both runs use temporary workspaces and local Git repositories. Neither
-requires a network, model, API token or project data. The runner never
-executes the example application. GitHub Actions runs both datasets.
+All three runs use temporary workspaces and local Git repositories. They
+work offline without a model, API token or project data. The runner never
+executes the example application. GitHub Actions checks each dataset.
 
 The default regression command exits with 1 if any outcome differs from
 [cases-v3.json](cases-v3.json), including unexpected or missing advisories.
@@ -174,13 +178,67 @@ All 40 risks have a signal. Five controls remain inconclusive, including
 the controls for both citation suggestions and both inferred renames.
 The fifth, `route-inclusive`, lacks proof that shorter routes always pass.
 
-### Comparing future changes
+## Generalization v2
 
-The [baseline](generalization-v1-baseline.json) stores the first observed
-status and advisory per case separately from the labels. The SHA-256
+The [second dataset](generalization-v2.json) has 40 new pairs across 12
+fictional projects. It keeps the workflow mix and scoring from v1. Each
+pair has one violation, one compatible control and a rationale fixed
+before measuring the engine. The [first observations](generalization-v2-baseline.json)
+come from `e7f9915`. The runner sends only the relevant artifacts to the
+engine. The two variants share a source snapshot or destination commit.
+
+| Workflow | Assessed | Strict detections | Including advisories | False alarms incl. advisories | Inconclusive controls | Pairs separated incl. advisories |
+|---|---:|---:|---:|---:|---:|---:|
+| Drafts | 12/28 | 6/14 | 7/14 | 0/14 | 8/14 | 6/14 |
+| Pull requests | 16/32 | 8/16 | 9/16 | 0/16 | 8/16 | 8/16 |
+| Symbols | 20/20 | 1/10 | 1/10 | 0/10 | 0/10 | 1/10 |
+| Total | 48/80 | 15/40 | 17/40 | 0/40 | 16/40 | 15/40 |
+
+The same engine flagged 40/40 risks including advisories on the familiar
+v1 inputs. On v2, strict recall was **37.5%** and recall including
+advisories was **42.5%**. The change in score reflects a different set of
+questions. Both advisory controls remained inconclusive, so only 15 pairs
+had a signal on the violation and a decisive answer on the control.
+
+### What the second round tests
+
+- **Drafts.** `pass-escort` changes whether a five-year-old travels with
+  an adult. `stock-supplementary` tests a Java length limit with six emoji.
+  `stock-partial-guard` earned a citation advisory when replaying the missing
+  throw exposed an incorrect upper bound. Seven violations were unassessed.
+- **Pull requests.** `locker-renamed-floor` earned a rename advisory after
+  a change to a calculated cap. `locker-second-hop` uses two local variables.
+  `mosaic-bypass` and `courier-branch` change enforcement without touching
+  the named constant. Seven violations were unassessed.
+- **Symbols.** Nine contradictions received an ordinary link. For example,
+  `receipt-path` contrasts a claim about the main source tree with a claim
+  about the test tree. Both linked to the same Java class. The first claim
+  contradicts its actual location. A link alone counts as assessed, even
+  when the detector misses a contradiction.
+
+The CLI and JSON `by_input` section regroup the **same** 80 cases. Language
+totals combine draft sources, changed code and symbol targets. Six PR pairs
+change only a specification, two each for Spec Kit, Kiro and OpenSpec.
+They have their own group. The language groups contain different tasks
+and sample sizes, so their scores cannot rank language support.
+
+| Input | Assessed | Strict | Including advisories | Inconclusive controls |
+|---|---:|---:|---:|---:|
+| Java | 12/24 | 4/12 | 5/12 | 6/12 |
+| Python | 6/14 | 1/7 | 2/7 | 4/7 |
+| TypeScript | 12/18 | 4/9 | 4/9 | 3/9 |
+| Go | 10/12 | 2/6 | 2/6 | 1/6 |
+| Specifications | 8/12 | 4/6 | 4/6 | 2/6 |
+
+## Comparing future changes
+
+Each baseline ([v1](generalization-v1-baseline.json), [v2](generalization-v2-baseline.json))
+stores the first observed status and advisory per case separately from the labels. The SHA-256
 digest covers the UTF-8 input file with LF line endings. The runner
 rejects a changed digest or mismatched case IDs. Version new inputs
-separately and retain the original observations.
+separately and retain the original observations. For v2, a regression test
+also checks the rendered inputs, including the final paths, code edits
+and specification templates.
 
 The command exits with 1 if any case scores worse than that baseline.
 An improvement on a different case cannot cancel the loss. For a violation

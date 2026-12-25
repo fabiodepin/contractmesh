@@ -43,12 +43,16 @@ def _write(root, path, text):
     target.write_text(text, encoding="utf-8")
 
 
-def _setup(root):
+def _setup(root, fixture=None):
     shutil.copytree(templates_dir() / "basic", root)
+    if fixture and fixture["language"] == "go":
+        policy = "contractmesh.yml"
+        config = (root / policy).read_text(encoding="utf-8")
+        _write(root, policy, config.replace("  include:", "  include:\n    - internal/sample/**"))
 
 
 def _drafts(root, cases, fixture=None):
-    _setup(root)
+    _setup(root, fixture)
     path = fixture["path"] if fixture else "src/main/java/BatchService.java"
     _write(root, path, fixture["text"] if fixture else SERVICE)
     sync_index(root, quiet=True)
@@ -83,7 +87,7 @@ def _drafts(root, cases, fixture=None):
 
 
 def _symbols(root, cases, fixture=None):
-    _setup(root)
+    _setup(root, fixture)
     symbol = fixture["class"] if fixture else "SessionContext"
     path = fixture["path"] if fixture else "src/SessionContext.java"
     _write(root, path, fixture["text"] if fixture else "public class SessionContext {}\n")
@@ -116,7 +120,7 @@ def _symbols(root, cases, fixture=None):
 
 
 def _pull_requests(root, cases, fixture=None):
-    _setup(root)
+    _setup(root, fixture)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
                GIT_AUTHOR_DATE="2001-01-01T00:00:00Z", GIT_COMMITTER_DATE="2001-01-01T00:00:00Z")
@@ -244,9 +248,10 @@ def run():
     return {"version": dataset["version"], "suites": results, "overall": overall}
 
 
-def measure_generalization():
-    groups, digest = challenge.load_groups()
+def measure_generalization(version=1):
+    groups, digest = challenge.load_groups(version)
     results = {}
+    by_input = {}
     with tempfile.TemporaryDirectory(prefix="contractmesh-generalization-") as folder:
         for name, suite in SUITES.items():
             rows = []
@@ -254,25 +259,53 @@ def measure_generalization():
                 inputs = [{"id": c["pair"], **c["input"]} for c in cases]
                 outputs = suite(Path(folder).resolve() / f"{name}-{i}", inputs, fixture)
                 for case, (actual, advisory, diagnostic) in zip(cases, outputs, strict=True):
-                    rows.append({
+                    row = {
                         "id": case["id"], "pair": case["pair"], "risk": case["risk"],
                         "basis": case["basis"], "source": fixture["path"],
                         "actual": actual, "advisory": advisory, "diagnostic": diagnostic,
-                    })
+                    }
+                    if version == 2:
+                        kind = challenge.LANGUAGES[fixture["language"]]
+                        if name == "pull_requests" and fixture["path"] not in case["input"]["files"]:
+                            kind = "Specifications"
+                            row["source"], = case["input"]["files"]
+                        row["input_kind"] = kind
+                        by_input.setdefault(kind, []).append(row)
+                    rows.append(row)
             results[name] = {"metrics": metrics(rows, paired=True), "results": rows}
     all_rows = [row for suite in results.values() for row in suite["results"]]
     overall = metrics(all_rows, paired=True)
-    return {"dataset": "generalization", "version": 1, "dataset_sha256": digest,
-            "suites": results, "overall": overall, "comparison": challenge.compare(all_rows, digest)}
+    report = {"dataset": "generalization", "version": version, "dataset_sha256": digest,
+              "suites": results, "overall": overall, "comparison": challenge.compare(all_rows, digest, version)}
+    if by_input:
+        report["by_input"] = {key: metrics(rows, paired=True) for key, rows in by_input.items()}
+    return report
+
+
+def _print_scores(scores, paired):
+    for name, score in scores.items():
+        coverage = f"{score['assessed']}/{score['cases']}"
+        risks = f"{score['flagged_risks']}/{score['labeled_risks']}"
+        combined = score["with_advisories"]
+        all_risks = f"{combined['flagged_risks']}/{score['labeled_risks']}"
+        fp = f"{score['false_positives']}/{combined['false_positives']}"
+        if paired:
+            p = score["paired"]
+            detail = f"{p['separated']}/{p['separated_with_advisories']}/{p['pairs']}"
+        else:
+            detail = ", ".join(score["unexpected"]) or "-"
+        print(f"{name:15} {coverage:10} {risks:8} {all_risks:17} {fp:15} {detail}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", choices=("regression", "generalization"), default="regression")
+    parser.add_argument("--dataset", choices=("regression", "generalization", "generalization-v2"),
+                        default="regression")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    paired = args.dataset == "generalization"
-    report = measure_generalization() if paired else run()
+    paired = args.dataset != "regression"
+    version = 2 if args.dataset == "generalization-v2" else 1
+    report = measure_generalization(version) if paired else run()
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
@@ -280,18 +313,10 @@ def main():
         print(f"Suite           Assessed   Strict   With advisories   FP strict/all   {last}")
         scores = {name: suite["metrics"] for name, suite in report["suites"].items()}
         scores["total"] = report["overall"]
-        for name, s in scores.items():
-            coverage = f"{s['assessed']}/{s['cases']}"
-            risks = f"{s['flagged_risks']}/{s['labeled_risks']}"
-            combined = s["with_advisories"]
-            all_risks = f"{combined['flagged_risks']}/{s['labeled_risks']}"
-            fp = f"{s['false_positives']}/{combined['false_positives']}"
-            if paired:
-                p = s["paired"]
-                detail = f"{p['separated']}/{p['separated_with_advisories']}/{p['pairs']}"
-            else:
-                detail = ", ".join(s["unexpected"]) or "-"
-            print(f"{name:15} {coverage:10} {risks:8} {all_risks:17} {fp:15} {detail}")
+        _print_scores(scores, paired)
+        if "by_input" in report:
+            print("By input (same cases)")
+            _print_scores(report["by_input"], paired)
         if paired:
             pairs = report["overall"]["paired"]
             for key in ("missed_with_advisories", "missed_despite_assessment", "false_alarms",
