@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -71,7 +72,49 @@ DiffHead = Annotated[str, Field(description="Local Git ref or commit to compare 
 TestLimit = Annotated[int, Field(description="Maximum number of candidate test anchors to return. Use a positive integer.")]
 
 
-mcp = FastMCP("workspace-knowledge", log_level="WARNING")
+# Client-facing labels can evolve independently of the stable tools/call names.
+_TOOL_TITLES = {
+    "fetch_hits": "Read matching passages",
+    "search_docs": "Find document IDs",
+    "get_chunk": "Read one passage",
+    "get_doc_chunks": "Read document sections",
+    "list_gaps": "List known exceptions",
+    "impact_analysis": "Map dependencies of a business rule",
+    "validate_change_spec": "Check a proposed specification",
+    "suggest_spec_promotions": "Review decisions after a merge",
+    "preflight_change": "Assess risk before editing",
+    "related_tests": "Find tests for a behavior",
+    "bootstrap_review": "Find evidence for a new contract",
+    "bootstrap_draft": "Preview a contract draft",
+    "orient_workspace": "Map workspace structure",
+    "list_drift": "List indexed mismatches",
+    "evolution_trace": "Trace contract history",
+    "symbol_diagnostics": "Diagnose symbol references",
+    "index_status": "Check index health",
+    "explain_index_path": "Explain indexing for one path",
+    "pr_impact": "Review a pull request diff",
+    "branch_context": "Summarize the current branch",
+    "suggest_tests_for_diff": "Select tests for changed files",
+    "documentation_impact": "Find documents to review",
+    "completion_check": "Verify obligations after editing",
+    "docs_drift_check": "Read legacy documentation alerts (deprecated)",
+}
+
+
+class ContractMeshServer(FastMCP):
+    async def list_tools(self):
+        tools = await super().list_tools()
+        # Filter discovery only. Existing callers still use the registered handler.
+        if os.environ.get("CONTRACTMESH_HIDE_DEPRECATED") == "1":
+            tools = [tool for tool in tools if tool.name != "docs_drift_check"]
+        for tool in tools:
+            # Older MCP SDKs do not expose display titles.
+            if hasattr(tool, "title") and tool.name in _TOOL_TITLES:
+                tool.title = _TOOL_TITLES[tool.name]
+        return tools
+
+
+mcp = ContractMeshServer("workspace-knowledge", log_level="WARNING")
 
 
 def _workspace() -> Path:
@@ -104,7 +147,7 @@ def fetch_hits(
     max_total_chars: int = FETCH_HITS_DEFAULT_MAX_TOTAL_CHARS,
     rebuild_if_missing: Rebuild = False,
 ) -> str:
-    """Primary retrieval: search + chunk text in one call (replaces search_docs + many get_chunk).
+    """Read matching passages and linked evidence to answer a question in one call.
 
     Examples:
     - Cross-repo contract lookup: query="example greeting", kind=["contract"],
@@ -319,13 +362,13 @@ def impact_analysis(
     limit: int = 5,
     rebuild_if_missing: Rebuild = False,
 ) -> str:
-    """Build a deterministic Change Impact Graph for a rule or behavior.
+    """Map the owners and dependencies of a business rule before choosing files.
 
-    Use for questions like: "What do I need to change to modify this rule?"
-    Returns contracts, ADRs, owners, services, code anchors, test anchors,
-    known gaps and provenance. Exact symbols and contract IDs can also
-    return inferred local_usages for separate review. These suggestions
-    never add contracts or implementation links.
+    Supply behavior keywords, a known gap ID or a symbol. For example,
+    impact_analysis(gap="APP-KG-001") returns JSON linking contracts, ADRs,
+    services, code anchors, tests, known gaps and provenance. Inspect inferred
+    local_usages separately. This reads the index without comparing Git refs.
+    Once you know the edit target, use preflight_change for a risk decision.
     """
     try:
         manifest, local_by_id = _load_or_error(rebuild_if_missing)
@@ -387,7 +430,10 @@ def preflight_change(
     limit: int = 8,
     rebuild_if_missing: Rebuild = False,
 ) -> str:
-    """Preflight before editing — compact card + details JSON.
+    """Assess risk for specific edit targets before modifying any files.
+
+    Use when you already know the paths, symbols or contract IDs. No Git
+    diff is needed. For an open-ended rule question, use impact_analysis.
 
     Provide at least one of: symbol, symbols, paths, contract_ids.
     Examples:
@@ -441,7 +487,8 @@ def related_tests(
 ) -> str:
     """Find candidate regression tests for a behavior or symbol before editing.
 
-    Use related_tests(query="APP-CONTRACT-001") or related_tests(symbol="ExampleService").
+    Try related_tests(symbol="ExampleService") or query="example greeting".
+    If an ID yields no hits, use the implementation symbol from fetch_hits.
     For files already changed in Git, use suggest_tests_for_diff. Returns JSON with
     related_tests, count, seed_sources, symbols_considered, owners and services.
     A match suggests relevance only. No tests run. If new tests are missing,
@@ -563,7 +610,10 @@ def orient_workspace(
 
 @mcp.tool()
 def list_drift(rebuild_if_missing: Rebuild = False) -> str:
-    """Review possible mismatches recorded during the last index build.
+    """List workspace-wide mismatches stored by the last index build.
+
+    Use for an audit of existing drift across contracts, anchors and API
+    definitions, independent of Git changes.
 
     Enable index.drift in contractmesh.yml and run contractmesh sync --force first.
     Call list_drift() for JSON with count, findings and trust_note across the workspace.
@@ -639,7 +689,7 @@ def symbol_diagnostics(
 
 @mcp.tool()
 def index_status(deep: bool = False) -> str:
-    """Call first: index health before fetch_hits.
+    """Check index health before searching with fetch_hits.
 
     Check recommend_rebuild, generated_at_age_hours, gaps_by_prefix,
     openapi_spec_count (0 with openapi on → collect/discover specs), missing_chunks_count.
@@ -704,7 +754,10 @@ def pr_impact(
     include_worktree: Worktree = False,
     rebuild_if_missing: Rebuild = False,
 ) -> str:
-    """Identify what a pull request may affect before requesting review.
+    """Review a pull request by comparing two Git refs for affected rules and tests.
+
+    Use for the complete review report. For a test list alone, use
+    suggest_tests_for_diff. For obligations on explicit paths, use completion_check.
 
     Example: pr_impact(base="origin/main", head="HEAD") compares local Git refs
     from their merge base. Worktree mode replaces that comparison. For both sets
@@ -729,7 +782,10 @@ def branch_context(
     )] = True,
     rebuild_if_missing: Rebuild = False,
 ) -> str:
-    """Summarize the current branch and local edits before a commit or handoff.
+    """Summarize what is committed and what is still local on the current branch.
+
+    Use for a handoff or to collect paths for completion_check. This inventory
+    separates local edits from the branch diff without assigning a risk level.
 
     Example: branch_context(base="origin/main", include_uncommitted=False).
     Returns JSON with branch, compare_base, uncommitted_files, committed_diff_files,
@@ -802,11 +858,13 @@ def documentation_impact(
     include_worktree: Worktree = True,
     rebuild_if_missing: Rebuild = False,
 ) -> str:
-    """Evidence-based documentation review targets for a git diff or worktree.
+    """Find documentation that needs review because of a specific code change.
 
-    States: none (empty documents), possible (advisory), confirmed (soft-block candidate).
-    Never marks confirmed solely because code changed and a linked doc did not.
-    Prefer this over docs_drift_check (deprecated; replacement=documentation_impact).
+    Call documentation_impact() for local edits or pass include_worktree=False
+    and base="origin/main" for a committed diff. Returns JSON with documents,
+    supporting evidence and state: none, possible (advisory) or confirmed.
+    A linked file changing alone cannot confirm stale documentation. For stored
+    mismatches across the whole index, use list_drift. No documents are edited.
     """
     try:
         manifest, _ = _load_or_error(rebuild_if_missing)
@@ -830,15 +888,14 @@ def documentation_impact(
 
 @mcp.tool()
 def completion_check(paths_changed: list[str] | None = None) -> str:
-    """Verify an implemented change against contract obligations before marking done.
+    """Verify contract obligations for an explicit set of files after implementation.
 
-    Input: ``paths_changed`` — workspace-relative paths touched by the change.
-    Returns ``CompletionResult`` JSON on success, or ``{"error": {...}}`` with no
-    traceback. Does not accept agent checklist input; ``agent_policy`` is derived.
-
-    Example: completion_check(paths_changed=["src/pages/UserPage.tsx"])
-
-    The server never infers session end or auto-runs this tool.
+    Pass workspace-relative paths, e.g. completion_check(paths_changed=["src/example.py"]).
+    Supply the actual changed files: omitting paths checks no obligations.
+    The server derives agent_policy and returns the completion status and applicable
+    obligations as JSON, or an error object for invalid input. It neither discovers
+    the Git diff nor accepts a self-reported checklist. For a planned edit, use
+    preflight_change instead.
     """
     paths = paths_changed if paths_changed is not None else []
     result = compute_completion_check(_workspace(), paths)
@@ -852,13 +909,12 @@ def docs_drift_check(
     include_worktree: Worktree = True,
     rebuild_if_missing: Rebuild = False,
 ) -> str:
-    """Deprecated alias of documentation_impact.
+    """Read legacy documentation alerts for clients that require the old response.
 
-    Response always includes:
-      deprecated: true
-      replacement: documentation_impact
-      replacement_cli: contractmesh docs impact
-    Prefer documentation_impact.
+    Use documentation_impact for new integrations. This compatibility adapter
+    accepts the same Git scope and wraps successful results with alerts,
+    alert_count, deprecated=true and replacement="documentation_impact".
+    It does not perform a second independent check.
     """
     try:
         manifest, _ = _load_or_error(rebuild_if_missing)

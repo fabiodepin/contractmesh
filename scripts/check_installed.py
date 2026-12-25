@@ -124,6 +124,7 @@ async def check_basic(client):
     diagnostics = await call(client, "symbol_diagnostics")
     assert diagnostics["symbol_review"]["pending"] == 0
     print("Installed MCP server passed preflight and symbol diagnostics")
+    return tools
 
 
 async def check_draft(client):
@@ -208,15 +209,36 @@ async def check_changes(client):
     print("Installed package passed spec, PR and post-merge checks")
 
 
+async def check_discovery(params, default_tools):
+    legacy = "docs_drift_check"
+    assert legacy in default_tools and "documentation_impact" in default_tools
+    compact = StdioServerParameters(
+        command=params.command, args=params.args,
+        env={**(params.env or {}), "CONTRACTMESH_HIDE_DEPRECATED": "1"},
+    )
+    async with stdio_client(compact) as streams, ClientSession(*streams) as client:
+        await client.initialize()
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        assert set(tools) == set(default_tools) - {legacy}
+        for name, tool in tools.items():
+            assert tool.inputSchema == default_tools[name].inputSchema, name
+            assert tool.outputSchema == default_tools[name].outputSchema, name
+        # A client with a cached tool name must still receive the original wrapper.
+        old = await call(client, legacy)
+        assert old["deprecated"] and old["replacement"] == "documentation_impact"
+        assert old["documentation_impact"] == await call(client, "documentation_impact")
+
+
 async def smoke():
     if sys.argv[1] == "upgrade":
         check_upgrade()
     params = check_clients()
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         await client.initialize()
-        await check_basic(client)
+        tools = await check_basic(client)
         if sys.argv[1] == "wheel":
             await check_changes(client)
+    await check_discovery(params, tools)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,28 @@ ContractMesh runs a local server over stdio. It lets a coding agent inspect
 contracts, source locations, test suggestions, and change impact. Run one
 instance per workspace.
 
+## Choose a tool by task
+
+Display titles describe actions. Client configurations and calls still use
+the original tool names.
+
+| Question | Tool | Input |
+|---|---|---|
+| Who owns this rule and where is it implemented? | `impact_analysis` | Behavior, gap ID or symbol |
+| Is this edit risky? | `preflight_change` | Planned symbols, files or contract IDs |
+| What is committed and what is still local? | `branch_context` | Current branch and optional base |
+| Which rules and tests does this PR touch? | `pr_impact` | Base and head Git refs |
+| Which documents need review for this change? | `documentation_impact` | Worktree or committed diff |
+| Did these files meet their obligations? | `completion_check` | Explicit changed paths |
+| What mismatches already exist across the workspace? | `list_drift` | Last index built with drift detection |
+
+The default tool list retains the legacy `docs_drift_check` adapter. Set
+`CONTRACTMESH_HIDE_DEPRECATED=1` in the server environment to omit it from
+`tools/list`, as in the Glama demo. Direct calls still return the legacy
+response. Clients that require discovery of the old name should leave this
+variable unset or migrate to `documentation_impact`. Restart the server
+after changing the setting.
+
 ## Prepare the workspace
 
 Install Python 3.10+ and [pipx](https://pipx.pypa.io/). From your project
