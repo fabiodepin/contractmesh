@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from contractmesh.cli.main import main
-from contractmesh.engine.bootstrap_draft import bootstrap_draft, save_draft
+from contractmesh.engine.bootstrap_draft import bootstrap_draft, bootstrap_verify, save_draft
 from contractmesh.engine.bootstrap_suggest import suggest_bootstrap
 from contractmesh.engine.build_search_index import parse_front_matter
 from contractmesh.engine.sync import sync_index
@@ -75,6 +75,86 @@ class AssistedDraftTests(unittest.TestCase):
         self.assertNotIn("other/", json.dumps(self.context))
         self.assertFalse(self.folder.exists())
         self.assertEqual(self.context, bootstrap_draft(self.root, self.group))
+
+    def test_verification_checks_each_claim_independently_of_valid_line_numbers(self):
+        refs = ["S1:2", "S1:4", "S1:5"]
+        rows = [
+            ("Reject size above 40.", refs, "supported"),
+            ("size > 41 triggers BusinessException", refs, "contradicted"),
+            ("size >= 40 triggers BusinessException", refs, "contradicted"),
+            ("size > 40 triggers AnotherException", refs, "contradicted"),
+            ("Rejeitar size acima de 40.", refs, "supported"),
+            ("Reject rows above 40.", refs, "insufficient_evidence"),
+            ("Reject size above 40.", ["S1:2", "S1:5", "S2:7"], "insufficient_evidence"),
+            ("Reject size above 40.", ["S1:4", "S1:5", "S2:7"], "insufficient_evidence"),
+            ("Reject size above 40 except for owners.", refs, "insufficient_evidence"),
+            ("Never reject size above 40.", refs, "insufficient_evidence"),
+        ]
+        preview = self.preview(rules=[{"text": text, "citations": citations} for text, citations, _ in rows])
+        report = preview["verification"]
+        self.assertEqual(report["status"], "contradicted")
+        self.assertEqual([row["status"] for row in report["rules"]], [expected for _, _, expected in rows])
+        self.assertEqual(report["rules"][0]["evidence"], refs)
+        self.assertEqual(report["rules"][7]["reason"], "missing_definition")
+        self.assertIn("contradicted", preview["markdown"])
+        self.assertEqual(preview["trust_level"], "draft")
+        self.assertNotIn("private message", json.dumps(report))
+
+    def test_declaration_alone_cannot_verify_behavior(self):
+        result = self.preview(rules=[
+            {"text": text, "citations": ["S1:2"]} for text in
+            ("MAX_SIZE = 40", "MAX_SIZE = 41", "Reject size above 40.", "MAX_ROWS = 40")
+        ])
+        self.assertEqual([item["status"] for item in result["verification"]["rules"]],
+                         ["supported", "contradicted", "insufficient_evidence", "insufficient_evidence"])
+
+    def test_annotation_requires_the_exact_field_annotation_and_constant(self):
+        path = "api/src/main/java/BulkRequest.java"
+        self.put(path, REQUEST)
+        group = self.index()[path]
+        proposal = {**bootstrap_draft(self.root, group)["proposal_template"], "title": "Items", "rules": [
+            {"text": text, "citations": ["S1:2", "S1:4", "S1:5"]} for text in (
+                "items @Size(max=80)", "items @Size(max=81)", "items @Size(min=80)", "other @Size(max=80)")
+        ]}
+        preview = bootstrap_draft(self.root, group, proposal=proposal)
+        self.assertEqual([item["status"] for item in preview["verification"]["rules"]],
+                         ["supported", "contradicted", "insufficient_evidence", "insufficient_evidence"])
+        proposal["rules"] = [{"text": "items @NotEmpty", "citations": ["S1:3", "S1:5"]}]
+        check = bootstrap_draft(self.root, group, proposal=proposal)["verification"]["rules"][0]
+        self.assertEqual(check["status"], "supported")
+
+    def test_independent_review_is_blind_bound_to_rules_and_never_promotes(self):
+        proposal = {**self.proposal, "rules": [
+            {"text": "Reject size above 45.", "citations": ["S1:2", "S1:4", "S1:5", "S2:7"]},
+            {"text": "MAX_SIZE = 40", "citations": ["S1:2"]},
+        ]}
+        self.put("proposal.json", json.dumps(proposal))
+        args = ("--proposal", str(self.root / "proposal.json"), "--verify")
+        brief = self.cli(*args)
+        self.assertEqual(brief, bootstrap_verify(self.root, self.group, proposal))
+        for hidden in ("verification", "observations", "private message", "Maximum batch size", "Try 40 and 41"):
+            self.assertNotIn(hidden, json.dumps(brief))
+        first = {"rule": 1, "verdict": "supported", "citations": ["S1:4"], "explanation": "Looks correct."}
+        second = {**first, "rule": 2, "citations": ["S1:2"]}
+        review = {"snapshot": brief["snapshot"], "findings": [second, first]}
+        result = self.cli(*args, "--review", "-", stdin=json.dumps(review))
+        self.assertTrue(result["requires_human_review"])
+        self.assertEqual(result["trust_level"], "draft")
+        self.assertEqual(result["verification"]["status"], "contradicted")
+        self.assertEqual(result["verification"]["rules"][0]["unchecked_citations"], ["S2:7"])
+        self.assertEqual([f["disagreement"] for f in result["reviewer_findings"]], [True, False])
+        self.assertFalse(self.folder.exists())
+        proposal["rules"][0]["text"] = "Reject size above 40."
+        with self.assertRaisesRegex(ValueError, "snapshot"):
+            bootstrap_verify(self.root, self.group, proposal, review=review)
+        for invalid in ([first], [first, first], [first, {**second, "citations": ["S1:4"]}],
+                        [{**first, "citations": ["S2:7"]}, second], [first, {**second, "verdict": "confirmed"}],
+                        [{**first, "rule": True}, second], [first, {**second, "status": "passed"}]):
+            with self.subTest(invalid=invalid):
+                self.cli(*args, "--review", "-", stdin=json.dumps({**review, "findings": invalid}), code=1)
+        self.cli(*args, "--save", code=1)
+        self.cli("--proposal", "-", "--verify", "--review", "-", code=1)
+        self.assertFalse(self.folder.exists())
 
     def test_markdown_has_draft_authority_evidence_and_no_automatic_promotion(self):
         preview = self.preview()
@@ -153,6 +233,7 @@ class AssistedDraftTests(unittest.TestCase):
                     "rules": [{"text": "Espera recusa", "citations": ["S1:7"]}]}
         result = bootstrap_draft(self.root, group, proposal=proposal)
         self.assertIn("Apenas expectativas de testes", result["markdown"])
+        self.assertEqual(result["verification"]["rules"][0]["reason"], "test_only")
         self.assertNotIn("related_anchors:", result["markdown"])
 
     def test_save_is_explicit_and_never_overwrites_or_indexes_output(self):
@@ -186,6 +267,10 @@ class AssistedDraftTests(unittest.TestCase):
         from contractmesh.mcp import server
         with patch.object(server, "_workspace", return_value=self.root):
             self.assertEqual(json.loads(server.bootstrap_draft(self.group)), self.context)
+            self.assertEqual(json.loads(server.bootstrap_verify(self.group, self.proposal)),
+                             bootstrap_verify(self.root, self.group, self.proposal))
+            self.assertEqual(json.loads(server.bootstrap_verify(self.group, self.proposal, review={}))["error"],
+                             "invalid_draft_review")
             self.assertEqual(json.loads(server.bootstrap_draft(self.group, proposal=self.proposal)), self.preview())
             self.assertEqual(json.loads(server.bootstrap_draft(self.group, proposal={}))["error"], "invalid_draft")
             self.assertFalse(self.folder.exists())

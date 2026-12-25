@@ -22,6 +22,8 @@ jobs:
         run: |
           contractmesh self check
           contractmesh check --release
+      - name: Offline regression benchmark
+        run: python -m scripts.benchmark
       - name: CLI and MCP smoke tests
         run: |
           python -m unittest -v scripts.lib.test_cli

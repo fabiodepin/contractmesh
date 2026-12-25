@@ -145,6 +145,20 @@ async def check_draft(client):
     assert preview == await call(client, "bootstrap_draft", **options, proposal=proposal)
     assert "status: draft" in preview["markdown"] and "S2:3" in preview["markdown"]
     assert not preview["rules_without_test_citations"]
+    assert preview["verification"]["status"] == "insufficient_evidence"
+    proposal["rules"] = [{"text": "Reject size above 41.", "citations": ["S1:2", "S1:4", "S1:5"]}]
+    brief = json.loads(cli(*args, "--proposal", "-", "--verify", stdin=json.dumps(proposal)))
+    assert brief == await call(client, "bootstrap_verify", **options, proposal=proposal)
+    review = {"snapshot": brief["snapshot"], "findings": [
+        {"rule": 1, "verdict": "contradicted", "citations": ["S1:2", "S1:4", "S1:5"],
+         "explanation": "The guard uses 40 as its boundary."},
+    ]}
+    Path("proposal.json").write_text(json.dumps(proposal), encoding="utf-8")
+    checked = json.loads(cli(*args, "--proposal", str(Path("proposal.json").resolve()),
+                             "--verify", "--review", "-", stdin=json.dumps(review)))
+    assert checked == await call(client, "bootstrap_verify", **options, proposal=proposal, review=review)
+    assert checked["verification"]["status"] == "contradicted" and checked["trust_level"] == "draft"
+    assert not checked["reviewer_findings"][0]["disagreement"]
     assert not list((WORKSPACE / ".contractmesh/generated/bootstrap-drafts").glob("*.md"))
     print("Installed CLI and MCP agree on ranked evidence and the cited draft")
 

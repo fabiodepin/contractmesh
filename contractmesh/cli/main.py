@@ -1052,27 +1052,41 @@ def cmd_docs_impact(args: argparse.Namespace) -> int:
     return 0
 
 
+def _draft_input(path: str, label: str) -> dict:
+    if path == "-":
+        raw = sys.stdin.read(65537)
+    else:
+        with Path(path).open(encoding="utf-8") as stream:
+            raw = stream.read(65537)
+    if len(raw) > 65536:
+        raise ValueError(f"{label} exceeds 65536 characters")
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected a JSON {label.lower()} object")
+    return data
+
+
 def _bootstrap_draft(args: argparse.Namespace, workspace: Path) -> int:
-    from contractmesh.engine.bootstrap_draft import bootstrap_draft, save_draft
+    from contractmesh.engine.bootstrap_draft import bootstrap_draft, bootstrap_verify, save_draft
 
     if args.agent or args.suggest or args.index or args.focus is not None or args.top is not None:
         raise ValueError("--draft takes a single group from the current index. Run the review separately.")
     if args.save and (args.dry_run or args.proposal is None):
         raise ValueError("--save requires a proposal and cannot be combined with --dry-run")
-    proposal = None
-    if args.proposal is not None:
-        if args.proposal == "-":
-            raw = sys.stdin.read(65537)
-        else:
-            with Path(args.proposal).open(encoding="utf-8") as stream:
-                raw = stream.read(65537)
-        if len(raw) > 65536:
-            raise ValueError("Proposal exceeds 65536 characters")
-        proposal = json.loads(raw)
-        if not isinstance(proposal, dict):
-            raise ValueError("Expected a JSON proposal object")
-    result = bootstrap_draft(workspace, args.draft, repo=args.repo, history_limit=args.git_history,
-                             proposal=proposal)
+    if args.verify and (not args.proposal or args.save):
+        raise ValueError("--verify requires --proposal and cannot save a draft")
+    if args.review is not None and not args.verify:
+        raise ValueError("--review requires --verify")
+    if args.proposal == args.review == "-":
+        raise ValueError("Only one input can use stdin.")
+    proposal = _draft_input(args.proposal, "Proposal") if args.proposal is not None else None
+    if args.verify:
+        review = _draft_input(args.review, "Review") if args.review is not None else None
+        result = bootstrap_verify(workspace, args.draft, proposal, repo=args.repo,
+                                  history_limit=args.git_history, review=review)
+    else:
+        result = bootstrap_draft(workspace, args.draft, repo=args.repo, history_limit=args.git_history,
+                                 proposal=proposal)
     if args.save:
         result["saved_to"] = save_draft(workspace, result).relative_to(workspace).as_posix()
     print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -1090,8 +1104,8 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
     try:
         validate_review_options(limit, args.focus)
         validate_history_limit(args.git_history)
-        if args.draft is None and (args.proposal is not None or args.save):
-            raise ValueError("--proposal and --save require --draft GROUP_ID")
+        if args.draft is None and (args.proposal is not None or args.save or args.verify or args.review is not None):
+            raise ValueError("--proposal, --verify, --review and --save require --draft GROUP_ID")
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
@@ -1366,6 +1380,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_bootstrap.add_argument("--agent", action="store_true", help="print compact JSON for your agent without saving")
     p_bootstrap.add_argument("--draft", metavar="GROUP_ID", help="prepare a draft task or preview a cited proposal")
     p_bootstrap.add_argument("--proposal", metavar="FILE", help="agent proposal JSON (use - for stdin)")
+    p_bootstrap.add_argument("--verify", action="store_true", help="prepare an independent review of a proposal")
+    p_bootstrap.add_argument("--review", metavar="FILE", help="check an independent review (use - for stdin)")
     p_bootstrap.add_argument("--save", action="store_true", help="save a new Markdown draft under .contractmesh/generated")
     p_bootstrap.add_argument("--top", type=int, help="shortlist 1-20 groups (default 10, or 5 for --agent)")
     p_bootstrap.add_argument("--focus", help="restrict the shortlist to a path or symbol fragment")

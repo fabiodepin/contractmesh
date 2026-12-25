@@ -345,6 +345,17 @@ a file with `status: draft` in `.contractmesh/generated/bootstrap-drafts/`.
 Adopting the contract in `docs/contracts/` is a separate team decision.
 [See the proposal format and checks](docs/bootstrap-with-ai.md#draft-one-contract).
 
+**In the development checkout**, each rule also gets a citation check.
+For example, `size > 41 triggers BatchException` contradicts a cited guard
+that throws at `size > 40`. A citation to the constant alone leaves the
+behavior unverified. Use [independent review](docs/bootstrap-with-ai.md#independent-review)
+to get a second opinion without sharing the author's notes or the first verdict.
+
+The [offline regression benchmark](benchmarks/README.md) covers 33 fictional
+cases. It includes five known risks the automatic checks leave for review.
+Run `python -m scripts.benchmark` from an installed source checkout to
+reproduce the results.
+
 ## Spec-driven development
 
 A spec asks for **1,000 rows** per page. The contract allows **500**.
@@ -778,6 +789,7 @@ Use these tools from Codex, Cursor, Claude Code, Gemini CLI, or another
 | `orient_workspace` | Explore services, routes, and top contracts |
 | `bootstrap_review` | Review ranked drafts without writing files. Optional `repo`, `focus`, `limit` and `history_limit` |
 | `bootstrap_draft` | Prepare a group for the agent or preview its cited Markdown proposal |
+| `bootstrap_verify` (development) | Prepare a blind review and compare a reviewer's findings with source checks |
 | `preflight_change` | Review contracts, gaps, tests, and risk before editing (`symbol` / `paths` / `contract_ids`) |
 | `validate_change_spec` | Review a feature's references, preflight risk and potential conflicts with documented limits (`path`) |
 | `suggest_spec_promotions` | Review durable outcomes after a merge (`path`, optional `merge` and `base`) |

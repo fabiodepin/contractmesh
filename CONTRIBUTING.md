@@ -17,9 +17,11 @@ pip install -e ".[mcp]"
 ```bash
 contractmesh self check
 contractmesh check --release   # source checkout / CI only
+python -m scripts.benchmark    # offline, fictional examples
 ```
 
-For debugging individual checks:
+The [benchmark guide](benchmarks/README.md) explains the labels, results
+and known misses. To debug individual checks, run these commands.
 
 ```bash
 python3 -m unittest scripts.lib.test_fetch_hits

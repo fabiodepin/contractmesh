@@ -3,7 +3,7 @@
 The recommended way to adopt ContractMesh is to install the CLI and configure
 your **existing project** with your AI coding agent.
 
-ContractMesh does not ship an autonomous agent and does not call external APIs.
+Bootstrap uses the agent in your IDE and makes no external API calls.
 Official prompts help Cursor, Claude Code, Gemini CLI, Cline, Roo, and other
 agents propose an initial ContractMesh structure.
 
@@ -275,7 +275,7 @@ contractmesh bootstrap --draft GROUP_ID --proposal proposal.json --save
 - Rules need a single line of plain text and one to ten citations. Supply
   up to ten rules, ten open questions and ten suggested checks. Headings
   support `en` and `pt-BR`. Keep private data out of proposals.
-- The tool checks locations only. A human must verify the meaning, decide
+- Version 0.4.0 checks locations only. A human must verify the meaning, decide
   whether a test exercises the rule and run the relevant tests. Inspect
   `rules_without_test_citations`. A group consisting entirely of tests
   yields a draft labeled as test expectations.
@@ -285,6 +285,78 @@ contractmesh bootstrap --draft GROUP_ID --proposal proposal.json --save
   fails without overwriting edits. No file goes into the contract roots
   automatically. Review ownership, scope, anchors and the final ID before
   separately adopting a contract and running `contractmesh sync`.
+
+## Independent review
+
+The development checkout adds two checks. Each draft preview compares its
+rules to cited code. Separately, a person or another IDE session can review
+the same rules without seeing the original assessment.
+
+### Check each rule against the source
+
+`bootstrap_draft` and the CLI preview now include `verification.rules`. The
+checker reads the masked source snapshot again without relying on generated
+titles, suggested observations or the author's conclusions. Each result
+includes a reason, the primary lines used and `unchecked_citations`.
+
+| Example claim | Required citations |
+| --- | --- |
+| `MAX_SIZE = 40` | Unique, literal constant declaration |
+| `size > 40 triggers BatchException` | Matching guard, adjacent throw and any named limit declaration |
+| `Reject size above 40.` or `Rejeitar size acima de 40.` | Matching operand, comparison, throw and any named limit declaration |
+| `size is capped at 40` | Direct `return Math.min(size, …)` and any named limit declaration |
+| `items @Size(max=80)`, `count @Min(1)` or `name @NotBlank` | Annotation, corresponding Java field and any named limit declaration |
+
+`supported` means the checker found the specific pattern. `contradicted`
+means a value, operator or exception differs. `insufficient_evidence`
+covers missing citations, ambiguous definitions, unrelated fields,
+test-only sources and unsupported wording. A contradiction takes precedence
+in the overall result. Otherwise the weakest result determines the summary.
+
+Only simple, complete statements with matching source identifiers qualify.
+Keep exceptions and business context in the draft even when they need
+manual review. These checks cannot establish runtime behavior, test coverage
+or business intent. The generated Markdown records the result next to the
+draft. Tests are never executed. Saving remains optional.
+
+### Get a separate assessment
+
+Use the original group ID, proposal and any `--repo` and `--git-history`
+options used to draft it. The first command prints a brief with rule text,
+source locations and a new review snapshot. Share only that brief and
+access to the relevant source files with an independent reviewer.
+
+```bash
+contractmesh bootstrap --draft GROUP_ID --proposal proposal.json --verify
+contractmesh bootstrap --draft GROUP_ID --proposal proposal.json --verify --review review.json
+```
+
+In MCP, call `bootstrap_verify(group_id=..., proposal=...)`, then call it
+again with `review`. Supply one finding for every rule. For example, a
+reviewer checking a claim of 41 against a guard at 40 could return this
+object for a one-rule draft.
+
+```json
+{
+  "snapshot": "<copy the review snapshot>",
+  "findings": [
+    {
+      "rule": 1,
+      "citations": ["S1:2", "S1:4", "S1:5"],
+      "verdict": "contradicted",
+      "explanation": "The guard uses MAX_SIZE, which is 40. The draft says 41."
+    }
+  ]
+}
+```
+
+Use only citations belonging to each rule, including a primary line.
+The second call validates the snapshot and citations, then shows each
+`disagreement` alongside the original source checks. Changed rules or
+source files require a new brief. The tool cannot authenticate the reviewer
+or guarantee that they worked independently. It never starts another agent,
+saves reviewer opinions, runs tests or promotes a draft. Read the original
+sources and resolve disagreements before adopting any rule.
 
 ## Quick prompt
 

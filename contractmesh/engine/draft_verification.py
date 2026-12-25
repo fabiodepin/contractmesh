@@ -1,0 +1,129 @@
+"""Check narrow factual claims against cited implementation lines, independently of draft generation."""
+from __future__ import annotations
+
+import re
+
+_NAME = r"[A-Za-z_]\w{0,79}"
+_ACCESS = rf"{_NAME}(?:\(\))?(?:\.{_NAME}(?:\(\))?){{0,4}}"
+_CONSTANT = r"(?:MAX|MIN)_[A-Z][A-Z0-9_]{0,79}"
+_NUMBER = r"(?:0|[1-9][0-9]{0,8})"
+_VALUE = rf"(?:{_NUMBER}|{_CONSTANT})"
+_OPERATOR = r"(?:>=|<=|>|<|==|!=)"
+_DECL = re.compile(
+    rf"\s*(?:(?:private|public|protected|internal|export|static|final|const|int|long|val)\s+)*"
+    rf"({_CONSTANT})\s*(?::\s*(?:int|number))?\s*=\s*({_NUMBER})[Ll]?\s*;?\s*"
+)
+_IF = re.compile(
+    rf"\s*if\s*\(\s*({_ACCESS})\s*({_OPERATOR})\s*({_VALUE})\s*\)\s*\{{?\s*(throw\b.*)?"
+)
+_THROW = re.compile(rf"\s*throw\s+new\s+({_NAME})\s*\(")
+_DIRECTIONS = {"above": ">", "below": "<", "acima de": ">", "abaixo de": "<"}
+_UNKNOWN = "insufficient_evidence"
+
+
+def _claim(text: str):
+    """Match the whole sentence. Never discard conditions or exceptions in prose."""
+    text = text.strip().removesuffix(".")
+    if m := re.fullmatch(rf"({_CONSTANT})\s*=\s*({_NUMBER})", text):
+        return "constant", m[1], "=", int(m[2]), None
+    if m := re.fullmatch(rf"({_ACCESS})\s*({_OPERATOR})\s*({_NUMBER}) (?:triggers|lança) ({_NAME})", text):
+        return "guard", m[1], m[2], int(m[3]), m[4]
+    if m := re.fullmatch(
+            rf"(?:[Rr]eject|[Rr]ejeitar) ({_ACCESS}) (above|below|acima de|abaixo de) ({_NUMBER})", text):
+        return "guard", m[1], _DIRECTIONS[m[2]], int(m[3]), None
+    if m := re.fullmatch(rf"({_NAME}) @Size\(\s*(max|min)\s*=\s*({_NUMBER})\s*\)", text):
+        return "size", m[1], m[2], int(m[3]), None
+    if m := re.fullmatch(rf"({_NAME}) @(Max|Min)\(({_NUMBER})\)", text):
+        return "validation", m[1], m[2], int(m[3]), None
+    if m := re.fullmatch(rf"({_NAME}) @(NotEmpty|NotBlank|Positive|PositiveOrZero)", text):
+        return "annotation", m[1], m[2], None, None
+    if m := re.fullmatch(rf"({_ACCESS}) (?:is capped at|tem teto de) ({_NUMBER})", text):
+        return "clamp", m[1], "min", int(m[2]), None
+    return None
+
+
+def _matches(kind, subject, op, lines, cited):
+    """Yield the expression and lines needed to support this specific subject."""
+    for n in sorted(cited):
+        line = lines[n - 1]
+        if kind == "guard":
+            match = _IF.fullmatch(line)
+            if not match or match[1] != subject:
+                continue
+            throw_at = n if match[4] else n + 1
+            if throw_at not in cited:
+                continue
+            exc = _THROW.match(match[4] or lines[n])
+            if exc:
+                yield match[2], match[3], exc[1], {n, throw_at}
+        elif kind == "clamp":
+            match = re.fullmatch(rf"\s*return\s+Math\.min\(\s*{re.escape(subject)}\s*,\s*({_VALUE})\s*\)\s*;?\s*", line)
+            if match:
+                yield op, match[1], None, {n}
+        elif kind in ("size", "validation", "annotation"):
+            # A constraint on a neighbouring field is not evidence for this one.
+            annotation = re.fullmatch(r"\s*@(\w+)(?:\(([^()]*)\))?\s*", line)
+            if not annotation or annotation[1] != ("Size" if kind == "size" else op):
+                continue
+            field = n + 1
+            while field <= len(lines) and re.fullmatch(r"\s*@\w+(?:\([^()]*\))?\s*", lines[field - 1]):
+                field += 1
+            if field not in cited or not re.fullmatch(
+                    rf"\s*(?:public|private|protected)\s+(?:final\s+)?[\w.<>?\[\]]+\s+{re.escape(subject)}\s*;\s*",
+                    lines[field - 1]):
+                continue
+            if kind == "annotation":
+                yield op, None, None, {n, field}
+                continue
+            param = rf"{op}\s*=\s*" if kind == "size" else r"(?:value\s*=\s*)?"
+            for value in re.findall(rf"(?:^|,)\s*{param}({_VALUE})[Ll]?\s*(?=,|$)", annotation[2] or ""):
+                yield op, value, None, {n, field}
+
+
+def _check(claim, lines, cited, definitions):
+    if not claim:
+        return _UNKNOWN, "unsupported_claim", []
+    kind, subject, op, expected, exception = claim
+    if kind == "constant":
+        matches = [("=", subject, None, set())]
+    else:
+        matches = list(_matches(kind, subject, op, lines, cited))
+    if len(matches) != 1:
+        return _UNKNOWN, "ambiguous_evidence" if matches else "missing_cited_behavior", []
+    actual_op, value, thrown, used = matches[0]
+    if value is not None and not value.isdecimal():
+        candidates = definitions.get(value, [])
+        if len(candidates) > 1:
+            return _UNKNOWN, "ambiguous_definition", []
+        if not candidates or candidates[0][0] not in cited:
+            return _UNKNOWN, "missing_definition", []
+        n, value = candidates[0]
+        used.add(n)
+    refs = [f"S1:{n}" for n in sorted(used)]
+    if op != actual_op:
+        return "contradicted", "operator_mismatch", refs
+    if value is not None and int(value) != expected:
+        return "contradicted", "value_mismatch", refs
+    if exception and exception != thrown:
+        return "contradicted", "exception_mismatch", refs
+    return "supported", kind + "_match", refs
+
+
+def verify_rules(rules: list[dict], primary: dict, lines: list[str]) -> dict:
+    """Only called after the snapshot, source identities and citations have been validated."""
+    definitions = {}
+    for n, line in enumerate(lines, 1):
+        if m := _DECL.fullmatch(line):
+            if primary["path"].endswith(".py") or re.search(r"\b(final|const|val)\b", line):
+                definitions.setdefault(m[1], []).append((n, m[2]))
+    results = []
+    for number, rule in enumerate(rules, 1):
+        cited = {int(r[3:]) for r in rule["citations"] if r.startswith("S1:")}
+        if primary["kind"] == "test":
+            status, reason, evidence = _UNKNOWN, "test_only", []
+        else:
+            status, reason, evidence = _check(_claim(rule["text"]), lines, cited, definitions)
+        results.append({"rule": number, "status": status, "reason": reason, "evidence": evidence,
+                        "unchecked_citations": sorted(set(rule["citations"]) - set(evidence))})
+    summary = next(v for v in ("contradicted", _UNKNOWN, "supported") if any(r["status"] == v for r in results))
+    return {"status": summary, "rules": results, "requires_human_review": True, "tests_executed": False}

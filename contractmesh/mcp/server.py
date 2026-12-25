@@ -548,7 +548,8 @@ def bootstrap_draft(group_id: str, repo: str | None = None, history_limit: int =
     Start with a group from bootstrap_review and the same repo and history_limit.
     Read the returned source locations, then supply a filled proposal_template
     as proposal. Each rule needs a primary citation such as S1:24. Return the
-    Markdown for human review. The CLI has an explicit --save option.
+    Markdown and per-rule verification for human review. Use bootstrap_verify
+    for a separate review. The CLI has an explicit --save option.
     """
     from contractmesh.engine.bootstrap_draft import bootstrap_draft as prepare
 
@@ -558,6 +559,28 @@ def bootstrap_draft(group_id: str, repo: str | None = None, history_limit: int =
         result = {"error": "index_not_found", "message": str(exc), "hint": exc.hint}
     except ValueError as exc:
         result = {"error": "invalid_draft", "message": str(exc)}
+    except OSError:
+        result = {"error": "bootstrap_unavailable", "message": "Unable to read the local evidence."}
+    return json.dumps(result, ensure_ascii=False)
+
+
+@mcp.tool()
+def bootstrap_verify(group_id: str, proposal: dict, repo: str | None = None,
+                     history_limit: int = 0, review: dict | None = None) -> str:
+    """Prepare an independent review or compare reviewer findings with source checks.
+
+    Use the same group and proposal as bootstrap_draft. Give only the returned
+    brief to a separate reviewer. Supply their snapshot and findings as review.
+    Read-only. Never executes tests, confirms decisions or initiates another agent.
+    """
+    from contractmesh.engine.bootstrap_draft import bootstrap_verify as verify
+
+    try:
+        result = verify(_workspace(), group_id, proposal, repo=repo, history_limit=history_limit, review=review)
+    except IndexNotFoundError as exc:
+        result = {"error": "index_not_found", "message": str(exc), "hint": exc.hint}
+    except ValueError as exc:
+        result = {"error": "invalid_draft_review", "message": str(exc)}
     except OSError:
         result = {"error": "bootstrap_unavailable", "message": "Unable to read the local evidence."}
     return json.dumps(result, ensure_ascii=False)
