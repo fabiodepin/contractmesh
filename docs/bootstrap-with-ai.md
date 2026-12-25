@@ -314,6 +314,11 @@ test-only sources and unsupported wording. A contradiction takes precedence
 in the overall result. Otherwise the weakest result determines the summary.
 
 Only simple, complete statements with matching source identifiers qualify.
+For a Java declaration split after `=`, cite both the line naming the
+constant and the line with its value. For example, `MAX_SIZE =` followed
+by `1_000;` can support `MAX_SIZE = 1000`. The verifier reads the source
+again. A calculation such as Python `120 // 2` or Java `120 - 60` leaves
+the value unknown, even when the first number matches a proposed rule.
 Keep exceptions and business context in the draft even when they need
 manual review. These checks cannot establish runtime behavior, test coverage
 or business intent. The generated Markdown records the result next to the

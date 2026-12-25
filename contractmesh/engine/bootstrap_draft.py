@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .bootstrap_suggest import suggest_bootstrap
 from .draft_verification import verify_rules
-from .referenced_anchors import mask_source
+from .referenced_anchors import masked_lines
 from .workspace_paths import workspace_layout
 from .workspace_search import load_index
 
@@ -131,7 +131,7 @@ def _render(packet: dict, proposal: dict, sources: dict[str, bytes], anchor: str
             key, line = match[1], int(match[2])
             path = files[key]["path"]
             if key not in masked:
-                masked[key] = mask_source(path, sources[path].decode("utf-8", errors="replace")).splitlines()
+                masked[key] = masked_lines(path, sources[path].decode("utf-8", errors="replace"))
             if line > len(masked[key]) or not re.search(r"\w", masked[key][line - 1]):
                 raise ValueError(f"{ref} must point to a line of code in the current snapshot")
             if ref not in refs:

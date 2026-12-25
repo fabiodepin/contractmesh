@@ -34,7 +34,12 @@ _GO_NON_CODE = re.compile(
     re.DOTALL,
 )
 _TS_NON_CODE = re.compile(_NON_CODE.pattern + r"|'(?:\\.|[^'\\\n])*'", re.DOTALL)
-_PY_NON_CODE = re.compile(r"'''(?s:.*?)'''|#[^\n]*|" + _TS_NON_CODE.pattern, re.DOTALL)
+# In Python // is floor division. Only # starts a comment outside strings.
+_PY_NON_CODE = re.compile(
+    r"""#[^\n]*|(?P<triple>"{3}|'{3})(?:\\.|(?!(?P=triple))[^\\])*(?:(?P=triple)|\Z)|"""
+    r'''(?:'(?:\\.|[^'\n\\])*'|"(?:\\.|[^"\n\\])*")''',
+    re.DOTALL,
+)
 _GO_METHODS = {"go_method", "go_interface_method"}
 
 # Named React declarations, including local route guards and exported prop types.
@@ -54,6 +59,12 @@ def mask_source(path: str, raw: str, mask: Callable[[re.Match], str] | None = No
     if path.endswith(".py"):
         pattern = _PY_NON_CODE
     return pattern.sub(mask or (lambda m: re.sub(r"[^\n]", " ", m[0])), raw)
+
+
+def masked_lines(path: str, raw: str) -> list[str]:
+    """Use physical source lines. splitlines() also splits expressions at form feeds."""
+    normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
+    return mask_source(path, normalized).split("\n")
 
 
 def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):

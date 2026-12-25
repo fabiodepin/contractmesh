@@ -108,6 +108,24 @@ class AssistedDraftTests(unittest.TestCase):
         self.assertEqual([item["status"] for item in result["verification"]["rules"]],
                          ["supported", "contradicted", "insufficient_evidence", "insufficient_evidence"])
 
+    def test_multiline_limits_require_all_citations_and_a_complete_literal(self):
+        for rhs, expected in (("40\n + 10", ["insufficient_evidence"] * 3),
+                              ("\n 050", ["supported", "contradicted", "insufficient_evidence"])):
+            with self.subTest(rhs=rhs):
+                self.put(CODE, SERVICE.replace("MAX_SIZE = 40", "MAX_SIZE = " + rhs))
+                self.group = self.index()[CODE]
+                template = self.cli()["proposal_template"]
+                refs = ["S1:2", "S1:3", "S1:5", "S1:6"]
+                proposal = {**template, "title": "Batch size", "rules": [
+                    {"text": "Reject size above 40.", "citations": refs},
+                    {"text": "Reject size above 50.", "citations": refs},
+                    {"text": "Reject size above 40.", "citations": ["S1:2", "S1:5", "S1:6"]},
+                ]}
+                report = self.cli("--proposal", "-", stdin=json.dumps(proposal))["verification"]
+                self.assertEqual([rule["status"] for rule in report["rules"]], expected)
+                self.assertEqual(report["rules"][2]["reason"], "missing_definition")
+                self.assertEqual(report["rules"][0]["evidence"], refs if rhs.startswith("\n") else [])
+
     def test_annotation_requires_the_exact_field_annotation_and_constant(self):
         path = "api/src/main/java/BulkRequest.java"
         self.put(path, REQUEST)

@@ -225,6 +225,59 @@ class PullRequestTests(unittest.TestCase):
         value = _literals("src/ex.java", "// comment\nstatic final int MAX_ITEMS = 900; // rows\n")
         self.assertEqual(value["MAX_ITEMS"], (900, 2))
 
+    def test_complete_assignments_in_both_revisions_and_modes(self):
+        java = "src/main/java/ExampleService.java"
+        for path, template, values in (
+            (CODE, "MAX_ITEMS = {}\nclass ExampleService: pass\n", ("60 // 2 + 95", "120 // 2")),
+            (java, "public class ExampleService {{\n static final int MAX_ITEMS = {};\n}}\n",
+             ("75\n + 50", "120\n - 60", "0100", "80\n + 20", "0x60")),
+        ):
+            if path == java:
+                (self.root / CODE).unlink()
+            self.write(path, template.format("0120" if path == java else "80"))
+            base = self.commit()
+            for expr in values:
+                self.write(path, template.format(expr))
+                revision = self.commit()
+                for strict in (False, True):
+                    with self.subTest(expr=expr, strict=strict):
+                        report = check_pull_request(self.root, base, fail_on_conflict=strict)
+                        if expr in ("0100", "0x60"):
+                            comparison, = report["code_limits"]
+                            self.assertEqual(comparison["previous"], 80)
+                            self.assertEqual(comparison["value"], 64 if expr == "0100" else 96)
+                            self.assertEqual(report["status"], "passed" if expr == "0100" else
+                                             ("blocked" if strict else "review"))
+                        else:
+                            self.assertEqual(report["status"], "not_assessed")
+                            self.assertEqual(report["comparisons"], 0)
+                            gap, = report["coverage"]["paths"][0]["gaps"]
+                            self.assertEqual(gap["reason"], "unsupported_expression")
+                self.write(path, template.format("100"))
+                self.commit()
+                for strict in (False, True):
+                    with self.subTest(base=expr, strict=strict):
+                        report = check_pull_request(self.root, revision, fail_on_conflict=strict)
+                        self.assertEqual(report["status"], "not_assessed")
+                        gap, = report["coverage"]["paths"][0]["gaps"]
+                        self.assertEqual(gap["reason"], "baseline_mismatch" if expr in ("0100", "0x60")
+                                         else "unsupported_baseline")
+
+    def test_unsupported_baseline_only_leaves_a_gap_for_a_changed_assignment(self):
+        self.write(RULE, self.read(RULE) + "| `pages` | Maximum 10 (`MAX_PAGES`) |\n")
+        self.write(CODE, "MAX_PAGES = 10\nMAX_ITEMS = (\n    80 // 2\n)\nclass ExampleService: pass\n")
+        base = self.commit()
+        self.write(CODE, self.read(CODE).replace("= 10", "= 7"))
+        self.commit()
+        self.assertEqual(check_pull_request(self.root, base)["status"], "passed")
+        self.write(CODE, self.read(CODE).replace("80 // 2", "80 // 3"))
+        self.commit()
+        result = check_pull_request(self.root, base, fail_on_conflict=True)
+        self.assertEqual((result["status"], result["coverage"]["status"]), ("review", "partial"))
+        gap, = result["coverage"]["paths"][0]["gaps"]
+        self.assertEqual((gap["name"], gap["reason"], gap["baseline_line"]),
+                         ("MAX_ITEMS", "unsupported_baseline", 2))
+
     def test_unassessed_limit_is_visible_even_when_another_check_passes(self):
         self.write(CODE, self.read(CODE).replace("MAX_ITEMS = 80", "MAX_ITEMS = 100 + 25"))
         self.commit()

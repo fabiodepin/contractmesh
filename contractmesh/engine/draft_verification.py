@@ -3,16 +3,14 @@ from __future__ import annotations
 
 import re
 
+from .integer_literals import assignments
+
 _NAME = r"[A-Za-z_]\w{0,79}"
 _ACCESS = rf"{_NAME}(?:\(\))?(?:\.{_NAME}(?:\(\))?){{0,4}}"
 _CONSTANT = r"(?:MAX|MIN)_[A-Z][A-Z0-9_]{0,79}"
 _NUMBER = r"(?:0|[1-9][0-9]{0,8})"
 _VALUE = rf"(?:{_NUMBER}|{_CONSTANT})"
 _OPERATOR = r"(?:>=|<=|>|<|==|!=)"
-_DECL = re.compile(
-    rf"\s*(?:(?:private|public|protected|internal|export|static|final|const|int|long|val)\s+)*"
-    rf"({_CONSTANT})\s*(?::\s*(?:int|number))?\s*=\s*({_NUMBER})[Ll]?\s*;?\s*"
-)
 _IF = re.compile(
     rf"\s*if\s*\(\s*({_ACCESS})\s*({_OPERATOR})\s*({_VALUE})\s*\)\s*\{{?\s*(throw\b.*)?"
 )
@@ -95,10 +93,13 @@ def _check(claim, lines, cited, definitions):
         candidates = definitions.get(value, [])
         if len(candidates) > 1:
             return _UNKNOWN, "ambiguous_definition", []
-        if not candidates or candidates[0][0] not in cited:
+        if not candidates or not cited.issuperset(candidates[0].lines):
             return _UNKNOWN, "missing_definition", []
-        n, value = candidates[0]
-        used.add(n)
+        definition = candidates[0]
+        if not definition.constant or definition.value is None:
+            return _UNKNOWN, "unsupported_definition", []
+        value = definition.value
+        used.update(definition.lines)
     refs = [f"S1:{n}" for n in sorted(used)]
     if op != actual_op:
         return "contradicted", "operator_mismatch", refs
@@ -112,10 +113,9 @@ def _check(claim, lines, cited, definitions):
 def verify_rules(rules: list[dict], primary: dict, lines: list[str]) -> dict:
     """Only called after the snapshot, source identities and citations have been validated."""
     definitions = {}
-    for n, line in enumerate(lines, 1):
-        if m := _DECL.fullmatch(line):
-            if primary["path"].endswith(".py") or re.search(r"\b(final|const|val)\b", line):
-                definitions.setdefault(m[1], []).append((n, m[2]))
+    for entry in assignments(primary["path"], lines):
+        if re.fullmatch(_CONSTANT, entry.name):
+            definitions.setdefault(entry.name, []).append(entry)
     results = []
     for number, rule in enumerate(rules, 1):
         cited = {int(r[3:]) for r in rule["citations"] if r.startswith("S1:")}

@@ -66,6 +66,17 @@ contract, implementation and tests together.
    Expressions, renamed constants, arbitrary behavior and unindexed files
    need separate review. Keep running the application's tests.
 
+In the development checkout, both revisions must supply a complete integer
+literal. Python `60 // 2` and a Java `75` followed by `+ 50;` on the next
+line produce `unsupported_expression`. If the base assignment itself cannot
+be read, a changed limit gets `unsupported_baseline` with `baseline_reason`
+and `baseline_line`. Neither case contributes a comparison or blocks a PR
+by itself. Unchanged expressions do not create gaps on unrelated edits.
+
+Java `0100` and Python `0o100` both mean 64. Java `1_000L` means 1000.
+The check accepts nonnegative values up to 999,999,999. Unsupported syntax,
+ambiguous numeric formats and incomplete statements require review.
+
 ## Decide what blocks a merge
 
 | Exit | Report status | Meaning |

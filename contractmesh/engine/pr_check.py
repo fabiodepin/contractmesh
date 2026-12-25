@@ -7,6 +7,7 @@ import sys
 import tempfile
 from collections import defaultdict
 from pathlib import Path
+from typing import NamedTuple
 
 from .change_bindings import ChangeBindingsError, load_binding_registry, resolve_change_bindings
 from .change_specs import identify
@@ -14,38 +15,37 @@ from .check_coverage import CheckCoverage
 from .documentation_impact import compute_documentation_impact
 from .git_workspace_tools import GitCommandError
 from .index_policy import load_index_policy
+from .integer_literals import assignments
 from .obligations import CompletionCheckError, WorkspaceState, completion_check, load_workspace_state
 from .obligations.registry_loader import load_obligation_registry
 from .pr_snapshot import Snapshot, build_snapshot
-from .referenced_anchors import mask_source
 from .pr_semantic import review_packet, validate_feedback
+from .referenced_anchors import masked_lines
 from .spec_conflicts import constraints, decision_scopes, is_authority, violates_bound
 from .spec_validation import validate_change_spec
 from .workspace_manifest import load_workspace_manifest, repo_specs
 from .workspace_search import load_index
 
 
-_ASSIGNMENT = re.compile(
-    r"^\s*(?:(?:public|private|protected|static|final|const|export|internal|int|long|var|val)\s+)*"
-    r"([A-Z][A-Z0-9_]{2,})\s*(?::\s*(?:int|number))?\s*=(?!=|>)\s*(.*)$"
-)
-_INTEGER = re.compile(r"(\d{1,9})[Ll]?\s*;?\s*")
+class _Skipped(NamedTuple):
+    reason: str
+    line: int
+    expressions: tuple[str, ...]
 
 
-def _literals(path: str, text: str, *, skipped: dict | None = None) -> dict:
+def _literals(path: str, text: str, *, skipped: dict[str, _Skipped] | None = None) -> dict:
     """Recognize unique literals. Record unsupported assignments without evaluating them."""
     values = defaultdict(list)
-    for line, raw in enumerate(mask_source(path, text).splitlines(), 1):
-        if match := _ASSIGNMENT.fullmatch(raw):
-            values[match[1]].append((match[2], line))
+    for entry in assignments(path, masked_lines(path, text)):
+        values[entry.name].append(entry)
     literals = {}
     for name, entries in values.items():
-        value, line = entries[0]
-        if len(entries) == 1 and (literal := _INTEGER.fullmatch(value)):
-            literals[name] = (int(literal[1]), line)
+        value, line = entries[0].value, entries[0].lines[0]
+        if len(entries) == 1 and value is not None:
+            literals[name] = (value, line)
         elif skipped is not None:
             reason = "multiple_assignments" if len(entries) > 1 else "unsupported_expression"
-            skipped[name] = (reason, line)
+            skipped[name] = _Skipped(reason, line, tuple(e.expression for e in entries))
     return literals
 
 
@@ -59,11 +59,14 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
             links[doc["path"]].update(doc.get("related_doc_ids", []))
     comparisons = []
     for path in sorted(links):
-        old = _literals(path, previous[path])
+        baseline_gaps = {}
+        old = _literals(path, previous[path], skipped=baseline_gaps)
         skipped = {}
         text = (workspace / path).read_text(encoding="utf-8", errors="replace")
         new = _literals(path, text, skipped=skipped)
         changed = {k for k in old if k not in new or old[k][0] != new[k][0]}
+        changed.update(k for k, gap in baseline_gaps.items()
+                       if k not in skipped or gap.expressions != skipped[k].expressions)
         if not changed:
             continue
         for doc_id in sorted(links[path]):
@@ -80,12 +83,18 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                 name = names[0]
                 evidence = {"path": doc["path"], "line": source["line"],
                             "doc_id": doc_id, "trust_level": doc["trust_level"]}
+                if name in baseline_gaps:
+                    gap = baseline_gaps[name]
+                    coverage.skipped(path, "unsupported_baseline", name=name, baseline_reason=gap.reason,
+                                     baseline_line=gap.line, evidence=evidence)
+                    continue
                 if old[name][0] != rule.value:
                     coverage.skipped(path, "baseline_mismatch", name=name, evidence=evidence)
                     continue
                 if name not in new:
-                    reason, line = skipped.get(name, ("removed_or_renamed", None))
-                    coverage.skipped(path, reason, name=name, line=line, evidence=evidence)
+                    gap = skipped.get(name)
+                    coverage.skipped(path, gap.reason if gap else "removed_or_renamed", name=name,
+                                     line=gap.line if gap else None, evidence=evidence)
                     continue
                 value, line = new[name]
                 coverage.checked(path, "code_limit")

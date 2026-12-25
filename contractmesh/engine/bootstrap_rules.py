@@ -5,7 +5,8 @@ import re
 from typing import NamedTuple
 
 from .build_structural_graph import FIELD_SERVICE
-from .referenced_anchors import mask_source
+from .integer_literals import Assignment, assignments
+from .referenced_anchors import masked_lines
 
 
 class Evidence(NamedTuple):
@@ -23,13 +24,10 @@ class Candidate(NamedTuple):
 # Restrict rendered expressions to identifiers, simple accessors and literal bounds.
 _NAME = r"[A-Za-z_]\w{0,79}"
 _ACCESS = rf"{_NAME}(?:\(\))?(?:\.{_NAME}(?:\(\))?){{0,4}}"
-_VALUE = r"(?:-?\d{1,9}|true|false|True|False|null|None)"
+_NUMBER = r"(?:0|[1-9][0-9]{0,8})"
+_VALUE = rf"(?:-?{_NUMBER}|true|false|True|False|null|None)"
 _BOUND = r"(?:MIN|MAX)_[A-Z][A-Z0-9_]{0,79}"
 _TEST_BOUND = re.compile(rf"(?<![\w.])[A-Z]\w{{0,79}}\.{_BOUND}\b")
-_LIMIT = re.compile(
-    rf"^\s*(?:(?:public|private|protected|static|final|const|export|internal|int|long|val)\s+)*"
-    rf"({_BOUND})\s*(?::\s*(?:int|number))?\s*=\s*(\d{{1,9}})[Ll]?\s*;?\s*$"
-)
 _CLAMP = re.compile(
     rf"\bMath\.(?P<op>min|max)\(\s*(?P<inner>Math\.(?:min|max)\(\s*)?(?P<operand>{_ACCESS})"
     rf"(?(inner)\s*,\s*-?\d+\s*\))\s*,\s*(?P<bound>{_BOUND})\s*\)"
@@ -51,7 +49,7 @@ _RAISES = re.compile(r"\b(?:assertThrows|assertRaises|pytest\.raises)\(\s*(\w+)(
 _PY_EQUALS = re.compile(rf"\bassertEqual\(\s*({_ACCESS})\s*,\s*({_VALUE})\s*\)")
 _PY_ASSERT = re.compile(rf"^\s*assert\s+({_ACCESS})\s*==\s*({_VALUE})\s*$")
 _EXPECT = re.compile(rf"\bexpect\(\s*({_ACCESS})\s*\)\.toBe\(\s*({_VALUE})\s*\)")
-_GO_FAIL = re.compile(rf"^\s*if\s+({_ACCESS})\s*(!=|==)\s*(nil|-?\d{{1,9}}|true|false)\s*\{{\s*$")
+_GO_FAIL = re.compile(rf"^\s*if\s+({_ACCESS})\s*(!=|==)\s*(nil|-?{_NUMBER}|true|false)\s*\{{\s*$")
 
 
 def _assertion(line: str) -> str | None:
@@ -133,6 +131,10 @@ def _tests(path: str, lines: list[str]):
             yield Candidate("test", f"{name} checks " + ", ".join(checks), tuple(refs))
 
 
+def _constant_refs(limit: Assignment):
+    return tuple(Evidence("constant", limit.name, n) for n in limit.lines)
+
+
 def _annotations(lines: list[str], limits: dict):
     """Only bind adjacent annotations to the following Java field."""
     pending = []
@@ -142,17 +144,16 @@ def _annotations(lines: list[str], limits: dict):
             name, args = m.groups()
             args = args or ""
             if name in ("Min", "Max"):
-                if v := re.match(r"\s*(?:value\s*=\s*)?(\d{1,9})[Ll]?\s*(?:,|$)", args):
+                if v := re.match(rf"\s*(?:value\s*=\s*)?({_NUMBER})[Ll]?\s*(?:,|$)", args):
                     pending.append((f"@{name}({v[1]})", i))
             elif name == "Size":
                 values = []
-                for key, val in re.findall(rf"(?:^|,)\s*(min|max)\s*=\s*(\d{{1,9}}|{_BOUND})\s*(?=,|$)", args):
+                for key, val in re.findall(rf"(?:^|,)\s*(min|max)\s*=\s*({_NUMBER}|{_BOUND})\s*(?=,|$)", args):
                     if val.isdigit():
                         values.append((key, val))
-                    elif limits.get(val):
-                        value, n = limits[val]
-                        values.append((key, value))
-                        constants[val] = Evidence("constant", val, n)
+                    elif limit := limits.get(val):
+                        values.append((key, limit.value))
+                        constants[val] = limit
                 if values:
                     pending.append(("@Size(" + ", ".join(f"{k}={v}" for k, v in values) + ")", i))
             else:
@@ -164,7 +165,8 @@ def _annotations(lines: list[str], limits: dict):
             rules = ", ".join(label for label, _ in pending)
             refs = [Evidence("validation", field[1], n) for _, n in pending]
             refs.append(Evidence("field", field[1], i))
-            refs.extend(constants.values())
+            for limit in constants.values():
+                refs.extend(_constant_refs(limit))
             yield Candidate("validation", f"{field[1]} declares {rules}", tuple(refs))
         pending.clear()
         constants.clear()
@@ -172,11 +174,10 @@ def _annotations(lines: list[str], limits: dict):
 
 def _implementation(path: str, lines: list[str], symbol: str | None, services: set[str]):
     limits = {}
-    for i, line in enumerate(lines, 1):
-        if m := _LIMIT.fullmatch(line):
-            if not path.endswith(".py") and not re.search(r"\b(?:final|const|val)\b", line):
-                continue
-            limits[m[1]] = None if m[1] in limits else (int(m[2]), i)
+    for entry in assignments(path, lines):
+        if re.fullmatch(_BOUND, entry.name):
+            usable = entry.constant and entry.value is not None and entry.name not in limits
+            limits[entry.name] = entry if usable else None
     used = set()
     if path.endswith(".java"):
         for candidate in _annotations(lines, limits):
@@ -187,12 +188,12 @@ def _implementation(path: str, lines: list[str], symbol: str | None, services: s
     for i, line in enumerate(lines, 1):
         if m := _CLAMP.search(line):
             name = m["bound"]
-            if limits.get(name) and (m["op"], name[:3]) in (("min", "MAX"), ("max", "MIN")):
-                value, n = limits[name]
+            limit = limits.get(name)
+            if limit and (m["op"], name[:3]) in (("min", "MAX"), ("max", "MIN")):
                 bound = "upper" if m["op"] == "min" else "lower"
-                title = f"{name} ({value}) is the {bound} bound for {m['operand']}"
+                title = f"{name} ({limit.value}) is the {bound} bound for {m['operand']}"
                 yield Candidate("limit", title,
-                                (Evidence("constant", name, n), Evidence("clamp", name, i)))
+                                (*_constant_refs(limit), Evidence("clamp", name, i)))
                 used.add(name)
         if not (guard := _GUARD.match(line)):
             continue
@@ -206,17 +207,16 @@ def _implementation(path: str, lines: list[str], symbol: str | None, services: s
         refs = [Evidence("guard", operand, i), Evidence("exception", exc[1], throw_line)]
         condition = guard["condition"]
         name = guard["value"]
-        if limits.get(name):
-            value, n = limits[name]
-            condition += f" ({name} = {value})"
-            refs.append(Evidence("constant", name, n))
+        if limit := limits.get(name):
+            condition += f" ({name} = {limit.value})"
+            refs.extend(_constant_refs(limit))
             used.add(name)
         yield Candidate("guard", f"{condition} triggers {exc[1]}", tuple(refs))
 
     for name, limit in limits.items():
         if limit and name not in used:
-            yield Candidate("declaration", f"{name} declares {limit[0]} (usage unverified)",
-                            (Evidence("constant", name, limit[1]),))
+            yield Candidate("declaration", f"{name} declares {limit.value} (usage unverified)",
+                            _constant_refs(limit))
     if services and path.endswith(".java"):
         marker = next((i for i, line in enumerate(lines, 1)
                        if re.search(r"@(?:Rest)?Controller\b", line)), None)
@@ -239,7 +239,7 @@ def extract(path: str, raw: str, symbol: str | None, is_test: bool, services: se
         markers = annotations + ("MIN_", "MAX_", "throw", "@Controller", "@RestController")
         if not any(marker in raw for marker in (annotations if symbol is None else markers)):
             return
-    lines = mask_source(path, raw).splitlines()
+    lines = masked_lines(path, raw)
     if is_test:
         yield from _tests(path, lines)
     else:
