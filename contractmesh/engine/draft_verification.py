@@ -29,6 +29,12 @@ def _claim(text: str):
     if m := re.fullmatch(
             rf"(?:[Rr]eject|[Rr]ejeitar) ({_ACCESS}) (above|below|acima de|abaixo de) ({_NUMBER})", text):
         return "guard", m[1], _DIRECTIONS[m[2]], int(m[3]), None
+    if m := re.fullmatch(
+            rf"(?:[Nn]ever|[Dd]o not) reject ({_ACCESS}) (above|below) ({_NUMBER})", text):
+        return "negated_guard", m[1], _DIRECTIONS[m[2]], int(m[3]), None
+    if m := re.fullmatch(
+            rf"(?:[Nn]unca|[Nn]ão) rejeit(?:ar|e) ({_ACCESS}) (acima de|abaixo de) ({_NUMBER})", text):
+        return "negated_guard", m[1], _DIRECTIONS[m[2]], int(m[3]), None
     if m := re.fullmatch(rf"({_NAME}) @Size\(\s*(max|min)\s*=\s*({_NUMBER})\s*\)", text):
         return "size", m[1], m[2], int(m[3]), None
     if m := re.fullmatch(rf"({_NAME}) @(Max|Min)\(({_NUMBER})\)", text):
@@ -44,7 +50,7 @@ def _matches(kind, subject, op, lines, cited):
     """Yield the expression and lines needed to support this specific subject."""
     for n in sorted(cited):
         line = lines[n - 1]
-        if kind == "guard":
+        if kind in ("guard", "negated_guard"):
             match = _IF.fullmatch(line)
             if not match or match[1] != subject:
                 continue
@@ -101,6 +107,12 @@ def _check(claim, lines, cited, definitions):
         value = definition.value
         used.update(definition.lines)
     refs = [f"S1:{n}" for n in sorted(used)]
+    if kind == "negated_guard":
+        # Only a rejection under the exact cited condition refutes a negative claim.
+        # A different guard or the absence of a throw cannot establish acceptance.
+        if op == actual_op and int(value) == expected:
+            return "contradicted", "negated_guard", refs
+        return _UNKNOWN, "no_matching_rejection", []
     if op != actual_op:
         return "contradicted", "operator_mismatch", refs
     if value is not None and int(value) != expected:

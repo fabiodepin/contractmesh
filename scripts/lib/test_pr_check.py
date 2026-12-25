@@ -87,7 +87,7 @@ class PullRequestTests(unittest.TestCase):
         return code, output.getvalue()
 
     def test_agent_verifies_citations_and_never_promotes_or_blocks(self):
-        self.write(CODE, self.read(CODE).replace("= 80", "= 100 + 25"))
+        self.write(CODE, self.read(CODE).replace("= 80", "= 5 * 25"))
         self.write(RULE, self.read(RULE).replace("Maximum 80", "Maximum 9000"))
         self.write("secrets/private.txt", "PRIVATE DATA")
         self.commit()
@@ -97,7 +97,7 @@ class PullRequestTests(unittest.TestCase):
         packet = result["semantic_review"]
         for hidden in ("PRIVATE DATA", "private.txt", "UNCOMMITTED", "Maximum 9000"):
             self.assertNotIn(hidden, json.dumps(packet))
-        change = next(row for row in packet["changes"] if "100 + 25" in row["text"])
+        change = next(row for row in packet["changes"] if "5 * 25" in row["text"])
         rule = next(row for row in packet["decisions"] if "Maximum 80" in row["text"])
         finding = {"change_id": change["id"], "decision_id": rule["id"],
                    "verdict": "potential_conflict", "explanation": "private rationale"}
@@ -110,7 +110,7 @@ class PullRequestTests(unittest.TestCase):
         markdown = markdown_report(advised)
         self.assertIn(RULE, markdown)
         self.assertNotIn("private rationale", markdown)
-        self.assertNotIn("100 + 25", markdown)
+        self.assertNotIn("5 * 25", markdown)
         with patch("sys.stdin", io.StringIO(json.dumps(feedback))):
             self.assertEqual(self.cli("--agent-review", "-", "--markdown"), (0, markdown))
         for invalid in ({"snapshot": "old"}, {"findings": []}, {"findings": [finding, finding]},
@@ -125,7 +125,8 @@ class PullRequestTests(unittest.TestCase):
     def test_agent_findings_cannot_override_deterministic_coverage(self):
         for value, verdict, expected in (("120", "no_conflict_detected", "blocked"),
                                          ("40", "uncertain", "review"),
-                                         ("40+40", "no_conflict_detected", "not_assessed")):
+                                         ("100+25", "no_conflict_detected", "blocked"),
+                                         ("40*2", "no_conflict_detected", "not_assessed")):
             self.write(CODE, "MAX_ITEMS = " + value + "\nclass ExampleService: pass\n")
             self.commit()
             packet = self.check(agent=True)["semantic_review"]
@@ -227,6 +228,7 @@ class PullRequestTests(unittest.TestCase):
 
     def test_complete_assignments_in_both_revisions_and_modes(self):
         java = "src/main/java/ExampleService.java"
+        supported = {"0100": 64, "0x60": 96, "75\n + 50": 125, "80\n + 20": 100}
         for path, template, values in (
             (CODE, "MAX_ITEMS = {}\nclass ExampleService: pass\n", ("60 // 2 + 95", "120 // 2")),
             (java, "public class ExampleService {{\n static final int MAX_ITEMS = {};\n}}\n",
@@ -242,10 +244,10 @@ class PullRequestTests(unittest.TestCase):
                 for strict in (False, True):
                     with self.subTest(expr=expr, strict=strict):
                         report = check_pull_request(self.root, base, fail_on_conflict=strict)
-                        if expr in ("0100", "0x60"):
+                        if expr in supported:
                             comparison, = report["code_limits"]
                             self.assertEqual(comparison["previous"], 80)
-                            self.assertEqual(comparison["value"], 64 if expr == "0100" else 96)
+                            self.assertEqual(comparison["value"], supported[expr])
                             self.assertEqual(report["status"], "passed" if expr == "0100" else
                                              ("blocked" if strict else "review"))
                         else:
@@ -253,15 +255,33 @@ class PullRequestTests(unittest.TestCase):
                             self.assertEqual(report["comparisons"], 0)
                             gap, = report["coverage"]["paths"][0]["gaps"]
                             self.assertEqual(gap["reason"], "unsupported_expression")
-                self.write(path, template.format("100"))
+                self.write(path, template.format("101"))
                 self.commit()
                 for strict in (False, True):
                     with self.subTest(base=expr, strict=strict):
                         report = check_pull_request(self.root, revision, fail_on_conflict=strict)
                         self.assertEqual(report["status"], "not_assessed")
                         gap, = report["coverage"]["paths"][0]["gaps"]
-                        self.assertEqual(gap["reason"], "baseline_mismatch" if expr in ("0100", "0x60")
+                        self.assertEqual(gap["reason"], "baseline_mismatch" if expr in supported
                                          else "unsupported_baseline")
+
+    def test_sum_in_baseline_and_change_with_a_compatible_proposal(self):
+        self.write(CODE, self.read(CODE).replace("= 80", "= 40 + 40"))
+        base = self.commit()
+        self.write(CODE, self.read(CODE).replace("40 + 40", "100 + 25"))
+        self.write(SPEC, "FR-001: Allow 60 items.\nAPP-CONTRACT-001\n")
+        self.commit()
+        for strict, expected in ((False, "review"), (True, "blocked")):
+            report = check_pull_request(self.root, base, fail_on_conflict=strict)
+            self.assertEqual(report["status"], expected)
+            self.assertEqual(report["coverage"]["status"], "assessed")
+            self.assertEqual((report["comparisons"], report["potential_conflicts"]), (2, 1))
+            limit, = report["code_limits"]
+            self.assertEqual((limit["previous"], limit["value"], limit["limit"]), (80, 125, 80))
+        self.write(CODE, self.read(CODE).replace("100 + 25", "20 + 20"))
+        self.commit()
+        report = check_pull_request(self.root, base, fail_on_conflict=True)
+        self.assertEqual((report["status"], report["code_limits"][0]["value"]), ("passed", 40))
 
     def test_unsupported_baseline_only_leaves_a_gap_for_a_changed_assignment(self):
         self.write(RULE, self.read(RULE) + "| `pages` | Maximum 10 (`MAX_PAGES`) |\n")
@@ -279,7 +299,7 @@ class PullRequestTests(unittest.TestCase):
                          ("MAX_ITEMS", "unsupported_baseline", 2))
 
     def test_unassessed_limit_is_visible_even_when_another_check_passes(self):
-        self.write(CODE, self.read(CODE).replace("MAX_ITEMS = 80", "MAX_ITEMS = 100 + 25"))
+        self.write(CODE, self.read(CODE).replace("MAX_ITEMS = 80", "MAX_ITEMS = 5 * 25"))
         self.commit()
         alone = self.check(fail_on_conflict=True)
         self.assertEqual(alone["status"], "not_assessed")

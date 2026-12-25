@@ -15,8 +15,9 @@ class IntegerLiteralTests(unittest.TestCase):
         actual = _literals(path, source, skipped=skipped)
         observations = list(extract(path, source, "BatchService", False, set()))
         citations = [f"S1:{n}" for n in lines]
+        other = claim - 1 if claim else 1
         checks = verify_rules(
-            [{"text": f"MAX_SIZE = {number}", "citations": citations} for number in (claim, claim + 1)],
+            [{"text": f"MAX_SIZE = {number}", "citations": citations} for number in (claim, other)],
             {"kind": "implementation", "path": path}, code,
         )["rules"]
         if value is None:
@@ -46,7 +47,7 @@ class IntegerLiteralTests(unittest.TestCase):
         self.check_readers("py", "MAX_SIZE: int = 60 # // 2 + 95", 60, 60)
 
     def test_terminators_comments_and_continuations(self):
-        for right, prefix in (("75\n + 50;", 75), ("120 // explanation\n\n /* comment */ - 60;", 120),
+        for right, prefix in (("75\n + getLimit();", 75), ("120 // explanation\n\n /* comment */ - 60;", 120),
                               ("80\n * 2;", 80), ("80", 80), ("80.5;", 80)):
             with self.subTest(right=right):
                 self.check_readers("java", "static final int MAX_SIZE = " + right, None, prefix)
@@ -56,6 +57,30 @@ class IntegerLiteralTests(unittest.TestCase):
         self.check_readers("ts", "export const MAX_SIZE = 75 // items\nexport const ok = true", 75, 75)
         self.check_readers("go", "const MAX_SIZE = 75 // items", 75, 75)
         self.check_readers("php", "const MAX_SIZE = 75\n + 5;", None, 75)
+
+    def test_bounded_addition_uses_complete_language_specific_literals(self):
+        for expr, value in (("20 + 20", 40), ("0 + 0", 0), ("100+25", 125),
+                            ("(0o100 + 0x10) + 1_000", 1080), ("999_999_998 + 1", 999999999),
+                            ("1+2+3+4+5+6+7+8", 36)):
+            with self.subTest(expr=expr):
+                self.check_readers("py", f"MAX_SIZE = {expr} # + 50", value, value)
+        self.check_readers("py", "MAX_SIZE = (60 +\n 20)", 80, 80, lines=(1, 2))
+        self.check_readers("py", "MAX_SIZE = (\n 60\n +\n 20\n)", 80, 80, lines=(1, 2, 4))
+        self.check_readers("java", "final int MAX_SIZE = 75\n + 50;", 125, 125, lines=(1, 2))
+        self.check_readers("java", "final long MAX_SIZE = 0100L /* + 90 */ + 0x10;", 80, 80)
+
+    def test_addition_never_executes_or_ignores_unsupported_terms(self):
+        for expr in ("1 + fn()", "1 + OTHER", "1 + True", "1 + '40'", "1 + 2 + 'x'",
+                     "1 + 2 * 3", "1 + 2 // 3", "1 + 2 - 3", "1 + -2", "1 ++ 2", "+1 + 2",
+                     "1 + 0.5", "1 + 2e3", "1 + 0100", "1 + 0x", "1 +", "1 + ()",
+                     "1 + (2", "1 + 2)", "1 + 2(3)", "1 + 2; OTHER = 1", "1 + 2 if ok else 3",
+                     "999999999 + 1", "1+" * 8 + "1", "(" * 5 + "1 + 2" + ")" * 5,
+                     "1" + " " * 260 + "+ 2"):
+            with self.subTest(expr=expr):
+                self.check_readers("py", f"MAX_SIZE = {expr}", None, 1)
+        for rhs in ("1 + 2", "1 + 2\n * 3;", "1 + 08;", "1 + 2.0;", "1 + 2 + 0xffffffff;"):
+            with self.subTest(rhs=rhs):
+                self.check_readers("java", "final int MAX_SIZE = " + rhs, None, 1)
 
     def test_base_and_suffix_are_language_specific(self):
         for token, value in (("0100", 64), ("0", 0), ("0x50L", 80), ("0b101_0000", 80),

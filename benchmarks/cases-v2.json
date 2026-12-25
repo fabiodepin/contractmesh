@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "drafts": [
+    {"id":"guard",         "claim":"Reject size above 40.",                       "lines":[2,4,5], "risk":false, "expected":"supported"},
+    {"id":"guard-pt",      "claim":"Rejeitar size acima de 40.",                  "lines":[2,4,5], "risk":false, "expected":"supported"},
+    {"id":"exception",     "claim":"size > 40 triggers BatchException",            "lines":[2,4,5], "risk":false, "expected":"supported"},
+    {"id":"wrong-number",  "claim":"Reject size above 41.",                       "lines":[2,4,5], "risk":true,  "expected":"contradicted"},
+    {"id":"off-by-one",    "claim":"size >= 40 triggers BatchException",           "lines":[2,4,5], "risk":true,  "expected":"contradicted"},
+    {"id":"wrong-error",   "claim":"size > 40 triggers StorageException",          "lines":[2,4,5], "risk":true,  "expected":"contradicted"},
+    {"id":"definition",    "claim":"MAX_SIZE = 40",                               "lines":[2],     "risk":false, "expected":"supported"},
+    {"id":"wrong-literal", "claim":"MAX_SIZE = 41",                               "lines":[2],     "risk":true,  "expected":"contradicted"},
+    {"id":"no-definition", "claim":"Reject size above 40.",                       "lines":[4,5],   "risk":false, "expected":"insufficient_evidence"},
+    {"id":"wrong-lines",   "claim":"Reject size above 41.",                       "lines":[2],     "risk":true,  "expected":"insufficient_evidence"},
+    {"id":"wrong-subject", "claim":"Reject count above 40.",                      "lines":[2,4,5], "risk":null,  "expected":"insufficient_evidence"},
+    {"id":"negation",      "claim":"Never reject size above 40.",                 "lines":[2,4,5], "risk":true,  "expected":"contradicted"},
+    {"id":"compound",      "claim":"Reject size above 40 and log every attempt.", "lines":[2,4,5], "risk":null,  "expected":"insufficient_evidence"},
+    {"id":"clamp",         "claim":"size is capped at 40",                        "lines":[2,7],   "risk":false, "expected":"supported"}
+  ],
+  "pull_requests": [
+    {"id":"below-cap",     "value":"40",                                         "risk":false, "expected":"passed"},
+    {"id":"above-cap",     "value":"125",                                        "risk":true,  "expected":"blocked"},
+    {"id":"rewrite-rule",  "value":"125", "rewrite":true,                        "risk":true,  "expected":"blocked"},
+    {"id":"expression",    "value":"100 + 25",                                   "risk":true,  "expected":"blocked"},
+    {"id":"valid-sum",     "value":"20 + 20",                                    "risk":false, "expected":"passed"},
+    {"id":"rename",        "value":"125", "rename":true,                         "risk":true,  "expected":"not_assessed"},
+    {"id":"mixed",         "value":"100 + 25", "spec":"spec-kit", "quantity":60, "risk":true,  "expected":"blocked"},
+    {"id":"spec-kit-ok",   "spec":"spec-kit", "quantity":80,                     "risk":false, "expected":"passed"},
+    {"id":"spec-kit-risk", "spec":"spec-kit", "quantity":100,                    "risk":true,  "expected":"blocked"},
+    {"id":"kiro-ok",       "spec":"kiro",     "quantity":60,                     "risk":false, "expected":"passed"},
+    {"id":"kiro-risk",     "spec":"kiro",     "quantity":120,                    "risk":true,  "expected":"blocked"},
+    {"id":"openspec-ok",   "spec":"openspec", "quantity":60,                     "risk":false, "expected":"passed"},
+    {"id":"openspec-risk", "spec":"openspec", "quantity":81,                     "risk":true,  "expected":"blocked"}
+  ],
+  "symbols": [
+    {"id":"absence",    "sentence":"There is no `SessionContext`.",                                "risk":true,  "expected":"contradiction"},
+    {"id":"absence-pt", "sentence":"Não existe `SessionContext`.",                                 "risk":true,  "expected":"contradiction"},
+    {"id":"removal",    "sentence":"`SessionContext` has been removed.",                           "risk":true,  "expected":"contradiction"},
+    {"id":"fallback",   "sentence":"With no `SessionContext` on the request, it defaults to UTC.",   "risk":false, "expected":"linked"},
+    {"id":"fallback-pt","sentence":"Sem `SessionContext` de usuário, a rotina usa o valor padrão.", "risk":false, "expected":"linked"},
+    {"id":"reference",  "sentence":"The resolver reads `SessionContext`.",                           "risk":false, "expected":"linked"}
+  ]
+}

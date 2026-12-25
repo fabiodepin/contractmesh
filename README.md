@@ -352,7 +352,8 @@ behavior unverified. Use [independent review](docs/bootstrap-with-ai.md#independ
 to get a second opinion without sharing the author's notes or the first verdict.
 
 The [offline regression benchmark](benchmarks/README.md) covers 33 fictional
-cases. It includes five known risks the automatic checks leave for review.
+cases. The development checkout flags 15 of 17 labeled risks, with no false
+alarms in the 14 compatible cases. Two risks still need review.
 Run `python -m scripts.benchmark` from an installed source checkout to
 reproduce the results.
 
@@ -456,10 +457,12 @@ The development checkout also reports [coverage by changed file](docs/pull-reque
 Partial coverage requests `review` even when every completed check passes.
 [See CI setup and exit codes](docs/pull-requests.md).
 
-**In the development checkout**, ask your IDE agent to review a change
-that the automatic checks could not assess. For example, the agent can
-compare `MAX_ITEMS = 100 + 25` with an approved maximum of 80 and cite
-both lines. Its opinion can request review while coverage stays unchanged.
+**In the development checkout**, a Java or Python change from `MAX_ITEMS = 80`
+to `MAX_ITEMS = 100 + 25` triggers a conflict with a linked maximum of 80,
+even when the accompanying proposal stays within the limit. For expressions
+such as `MAX_ITEMS = 5 * 25`, ask the IDE agent to compare the change with
+the decision and cite both lines. Its opinion can request review while
+coverage stays unchanged.
 
 ```bash
 contractmesh pr check --base origin/main --agent

@@ -6,8 +6,8 @@ development checkout in a dedicated environment to try the new commands.
 
 ## Ask the IDE agent to review behavior
 
-Suppose a service replaces `MAX_ITEMS = 80` with `MAX_ITEMS = 100 + 25`.
-A literal comparison cannot evaluate this expression. A developer can ask
+Suppose a service replaces `MAX_ITEMS = 80` with `MAX_ITEMS = 5 * 25`.
+Multiplication is outside the automatic check. A developer can ask
 the IDE agent to read the diff and compare it to the approved limit.
 
 > Call `review_pull_request` with base `origin/main`. For each uncovered

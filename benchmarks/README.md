@@ -23,10 +23,10 @@ The benchmark itself uses no network, model, API token or project data.
 It creates temporary workspaces and a local Git repository. It never runs
 the example application's code. The GitHub Actions checks job runs the
 same command. The process exits with 1 if any outcome differs from
-[cases.json](cases.json). The JSON includes every case ID, expected and
-actual outcomes, labels and scores. Compare runs at the same dataset version.
+[cases-v2.json](cases-v2.json). The JSON includes every case ID, expected and
+actual outcomes, labels, suite scores and an `overall` score across all cases.
 
-## Dataset v1
+## Dataset v2
 
 The [runner](../scripts/benchmark.py) uses the basic template and real
 indexing, draft generation and PR checks. Each PR starts at the same base.
@@ -44,14 +44,23 @@ indexing, draft generation and PR checks. Each PR starts at the same base.
 
 | Suite | Assessed | Risks flagged | Missed risks | False positives | Precision | Recall |
 |---|---:|---:|---:|---:|---:|---:|
-| Drafts | 9/14 | 4/6 | 2 | 0/6 | 100% | 66.7% |
-| Pull requests | 9/13 | 5/8 | 3 | 0/5 | 100% | 62.5% |
+| Drafts | 10/14 | 5/6 | 1 | 0/6 | 100% | 83.3% |
+| Pull requests | 12/13 | 7/8 | 1 | 0/5 | 100% | 87.5% |
 | Symbols | 6/6 | 3/3 | 0 | 0/3 | 100% | 100% |
+| Total | 28/33 | 15/17 | 2 | 0/14 | 100% | 88.2% |
 
-The five missed risks are visible in the JSON. A draft cites only a
-declaration or uses a negation outside the supported language. A PR uses
-an expression, renames a constant or mixes an expression with a compatible
-proposal. Each needs review. None received a clean automated approval.
+Two risks still need review. In `wrong-lines` the draft cites the declaration
+alone, omitting the guard and throw. In `rename` the PR changes the name
+of a constant, leaving no exact link to the documented limit.
+
+The [v1 dataset](cases.json) is preserved. A regression test checks that v2
+keeps all 33 inputs and risk labels identical. Only four expected outcomes
+changed. The negated claim in `negation` contradicts the cited rejection.
+`expression` and `mixed` exceed the limit with `100 + 25`, even when the
+proposal itself is compatible. `valid-sum` passes with `20 + 20`.
+The previous engine assessed 24/33 cases, flagged 12/17 risks and raised
+zero false positives. These cases guided the improvements, so the comparison
+measures progress on known examples.
 
 ## How to read the scores
 

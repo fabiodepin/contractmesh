@@ -59,16 +59,24 @@ contract, implementation and tests together.
    on the destination to check Spec Kit, Kiro and OpenSpec proposals.
    In-scope proposal files missing from the index, including deleted files
    and disabled providers, appear under `unindexed_proposals` for review.
-5. Compare changed integer literals in indexed code with explicit minimums
+5. Compare changed integer limits in indexed code with explicit minimums
    and maximums in linked, confirmed contracts or accepted ADRs. This narrow
    check requires the constant's exact uppercase identifier in backticks on
    the constraint line and a previous value matching the documented bound.
-   Expressions, renamed constants, arbitrary behavior and unindexed files
+   Unsupported expressions, renamed constants, arbitrary behavior and unindexed files
    need separate review. Keep running the application's tests.
 
 In the development checkout, both revisions must supply a complete integer
-literal. Python `60 // 2` and a Java `75` followed by `+ 50;` on the next
-line produce `unsupported_expression`. If the base assignment itself cannot
+literal or a supported sum. Java and Python support addition of up to eight
+nonnegative integer literals, at most four levels of parentheses and up to
+256 characters in the normalized expression. The final value must fit in
+nine decimal digits. The engine reads the tokens without running project code.
+A Java `75` followed by `+ 50;` on the next line yields 125. If the linked
+maximum is 80, the PR gets `review` by default and `blocked` with
+`--fail-on-conflict`, even if the proposal asks for only 60.
+
+Python `60 // 2`, Java `120 - 60` and expressions that depend on a variable
+or function produce `unsupported_expression`. If the base assignment itself cannot
 be read, a changed limit gets `unsupported_baseline` with `baseline_reason`
 and `baseline_line`. Neither case contributes a comparison or blocks a PR
 by itself. Unchanged expressions do not create gaps on unrelated edits.
@@ -117,7 +125,7 @@ context for its feature without counting toward changed paths.
 | `not_assessed` | No path received a supported check. |
 
 For example, a page imports the required shell and a service changes
-`MAX_ITEMS = 80` to `MAX_ITEMS = 100 + 25`. The shell check passes. For a
+`MAX_ITEMS = 80` to `MAX_ITEMS = 5 * 25`. The shell check passes. For a
 linked limit of 80, the service gets `unsupported_expression` with the
 location of the rule. The engine does not evaluate the expression. The
 report shows `partial` (1/2 paths) and requests `review` even with

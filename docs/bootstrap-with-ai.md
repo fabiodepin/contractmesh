@@ -301,9 +301,10 @@ includes a reason, the primary lines used and `unchecked_citations`.
 
 | Example claim | Required citations |
 | --- | --- |
-| `MAX_SIZE = 40` | Unique, literal constant declaration |
+| `MAX_SIZE = 40` | Unique constant declaration with a literal or supported sum |
 | `size > 40 triggers BatchException` | Matching guard, adjacent throw and any named limit declaration |
 | `Reject size above 40.` or `Rejeitar size acima de 40.` | Matching operand, comparison, throw and any named limit declaration |
+| `Never reject size above 40.` or `Nunca rejeitar size acima de 40.` | A matching rejection contradicts the claim |
 | `size is capped at 40` | Direct `return Math.min(size, …)` and any named limit declaration |
 | `items @Size(max=80)`, `count @Min(1)` or `name @NotBlank` | Annotation, corresponding Java field and any named limit declaration |
 
@@ -313,11 +314,20 @@ covers missing citations, ambiguous definitions, unrelated fields,
 test-only sources and unsupported wording. A contradiction takes precedence
 in the overall result. Otherwise the weakest result determines the summary.
 
+The checker recognizes `Never reject` and `Do not reject`, plus `Nunca` or
+`Não` followed by `rejeitar` or `rejeite`. The cited guard must use the
+same operand, direction and threshold and lead directly to a cited throw.
+Only an exact match produces `contradicted` with reason `negated_guard`.
+Missing evidence, a different comparison, exceptions in the wording and
+double negatives leave the claim unresolved. An absent guard cannot prove
+that the service accepts a request.
+
 Only simple, complete statements with matching source identifiers qualify.
 For a Java declaration split after `=`, cite both the line naming the
 constant and the line with its value. For example, `MAX_SIZE =` followed
-by `1_000;` can support `MAX_SIZE = 1000`. The verifier reads the source
-again. A calculation such as Python `120 // 2` or Java `120 - 60` leaves
+by `1_000;` can support `MAX_SIZE = 1000`. For a [bounded Java or Python sum](pull-requests.md),
+cite the declaration and every line containing an operand. The verifier
+reads the source again. Python `120 // 2` and Java `120 - 60` leave
 the value unknown, even when the first number matches a proposed rule.
 Keep exceptions and business context in the draft even when they need
 manual review. These checks cannot establish runtime behavior, test coverage

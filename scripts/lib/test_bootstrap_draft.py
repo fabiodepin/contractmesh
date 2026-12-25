@@ -14,6 +14,7 @@ from contractmesh.cli.main import main
 from contractmesh.engine.bootstrap_draft import bootstrap_draft, bootstrap_verify, save_draft
 from contractmesh.engine.bootstrap_suggest import suggest_bootstrap
 from contractmesh.engine.build_search_index import parse_front_matter
+from contractmesh.engine.draft_verification import verify_rules
 from contractmesh.engine.sync import sync_index
 from contractmesh.engine.trust_metadata import infer_trust
 from contractmesh.engine.workspace_paths import workspace_layout
@@ -88,7 +89,7 @@ class AssistedDraftTests(unittest.TestCase):
             ("Reject size above 40.", ["S1:2", "S1:5", "S2:7"], "insufficient_evidence"),
             ("Reject size above 40.", ["S1:4", "S1:5", "S2:7"], "insufficient_evidence"),
             ("Reject size above 40 except for owners.", refs, "insufficient_evidence"),
-            ("Never reject size above 40.", refs, "insufficient_evidence"),
+            ("Never reject size above 40.", refs, "contradicted"),
         ]
         preview = self.preview(rules=[{"text": text, "citations": citations} for text, citations, _ in rows])
         report = preview["verification"]
@@ -100,6 +101,50 @@ class AssistedDraftTests(unittest.TestCase):
         self.assertEqual(preview["trust_level"], "draft")
         self.assertNotIn("private message", json.dumps(report))
 
+    def test_negative_claim_needs_an_exact_cited_rejection(self):
+        refs = ["S1:2", "S1:4", "S1:5"]
+        claims = ["Never reject size above 40.", "Do not reject size above 40",
+                  "Nunca rejeitar size acima de 40.", "Não rejeite size acima de 40"]
+        result = self.preview(rules=[{"text": text, "citations": refs} for text in claims])
+        for rule in result["verification"]["rules"]:
+            self.assertEqual((rule["status"], rule["reason"]), ("contradicted", "negated_guard"))
+            self.assertEqual(rule["evidence"], refs)
+        self.assertEqual(result["trust_level"], "draft")
+
+    def test_negative_claim_cannot_infer_absence_or_ignore_qualifiers(self):
+        refs = ["S1:2", "S1:4", "S1:5"]
+        claims = ["Never reject size above 41", "Never reject size below 40",
+                  "Never reject count above 40", "Never reject size above 40 except for admins",
+                  "Never not reject size above 40", "Não deixar de rejeitar size acima de 40",
+                  "Nunca rejeitar size acima de 40 se houver vagas"]
+        rules = [{"text": text, "citations": refs} for text in claims]
+        rules.extend({"text": "Never reject size above 40.", "citations": [r for r in refs if r != missing]}
+                     for missing in refs)
+        result = self.preview(rules=rules)
+        for rule in result["verification"]["rules"]:
+            self.assertEqual(rule["status"], "insufficient_evidence")
+            self.assertFalse(rule["evidence"])
+
+    def test_negated_lower_bound_needs_a_unique_throw_and_definition(self):
+        definition = "static final int MIN_SIZE = 10 + 30;"
+        guard = "if (size < MIN_SIZE) throw new BatchException();"
+        primary = {"kind": "implementation", "path": CODE}
+        for lines, expected in (
+            ([definition, guard], "contradicted"),
+            ([definition, guard, guard], "insufficient_evidence"),
+            ([definition, definition, guard], "insufficient_evidence"),
+            ([definition, "if (size < MIN_SIZE) return;"], "insufficient_evidence"),
+            ([definition, "return Math.max(size, MIN_SIZE);"], "insufficient_evidence"),
+            ([definition, guard.replace("<", "<=")], "insufficient_evidence"),
+            ([definition.replace("+", "*"), guard], "insufficient_evidence"),
+        ):
+            with self.subTest(lines=lines):
+                refs = [f"S1:{i}" for i in range(1, len(lines) + 1)]
+                rules = [{"text": text, "citations": refs} for text in
+                         ("Never reject size below 40.", "Não rejeitar size abaixo de 40.")]
+                result = verify_rules(rules, primary, lines)
+                self.assertEqual([r["status"] for r in result["rules"]], [expected, expected])
+
     def test_declaration_alone_cannot_verify_behavior(self):
         result = self.preview(rules=[
             {"text": text, "citations": ["S1:2"]} for text in
@@ -109,7 +154,8 @@ class AssistedDraftTests(unittest.TestCase):
                          ["supported", "contradicted", "insufficient_evidence", "insufficient_evidence"])
 
     def test_multiline_limits_require_all_citations_and_a_complete_literal(self):
-        for rhs, expected in (("40\n + 10", ["insufficient_evidence"] * 3),
+        for rhs, expected in (("40\n + 10", ["contradicted", "supported", "insufficient_evidence"]),
+                              ("40\n * 2", ["insufficient_evidence"] * 3),
                               ("\n 050", ["supported", "contradicted", "insufficient_evidence"])):
             with self.subTest(rhs=rhs):
                 self.put(CODE, SERVICE.replace("MAX_SIZE = 40", "MAX_SIZE = " + rhs))
@@ -124,7 +170,7 @@ class AssistedDraftTests(unittest.TestCase):
                 report = self.cli("--proposal", "-", stdin=json.dumps(proposal))["verification"]
                 self.assertEqual([rule["status"] for rule in report["rules"]], expected)
                 self.assertEqual(report["rules"][2]["reason"], "missing_definition")
-                self.assertEqual(report["rules"][0]["evidence"], refs if rhs.startswith("\n") else [])
+                self.assertEqual(report["rules"][0]["evidence"], [] if "*" in rhs else refs)
 
     def test_annotation_requires_the_exact_field_annotation_and_constant(self):
         path = "api/src/main/java/BulkRequest.java"

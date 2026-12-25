@@ -147,6 +147,11 @@ async def check_draft(client):
     assert "status: draft" in preview["markdown"] and "S2:3" in preview["markdown"]
     assert not preview["rules_without_test_citations"]
     assert preview["verification"]["status"] == "insufficient_evidence"
+    proposal["rules"] = [{"text": "Never reject size above 40.", "citations": ["S1:2", "S1:4", "S1:5"]}]
+    negative = json.loads(cli(*args, "--proposal", "-", stdin=json.dumps(proposal)))
+    assert negative == await call(client, "bootstrap_draft", **options, proposal=proposal)
+    assert negative["verification"]["status"] == "contradicted"
+    assert negative["verification"]["rules"][0]["reason"] == "negated_guard"
     proposal["rules"] = [{"text": "Reject size above 41.", "citations": ["S1:2", "S1:4", "S1:5"]}]
     brief = json.loads(cli(*args, "--proposal", "-", "--verify", stdin=json.dumps(proposal)))
     assert brief == await call(client, "bootstrap_verify", **options, proposal=proposal)
@@ -224,6 +229,13 @@ async def check_changes(client):
     write(SPEC, "FR-001: Allow 40 items in `BatchService`.\nAPP-CONTRACT-001\n")
     write(SERVICE, service.replace("= 40", "= 40 + 40"))
     commit()
+    blocked = json.loads(cli(*pr, "--fail-on-conflict", exit_code=1))
+    assert blocked["status"] == "blocked" and blocked["coverage"]["status"] == "assessed"
+    assert blocked["potential_conflicts"] == 1 and blocked["code_limits"][0]["value"] == 80
+    summed = await call(client, "review_pull_request", base=base)
+    assert summed["status"] == "review" and summed["code_limits"] == blocked["code_limits"]
+    write(SERVICE, service.replace("= 40", "= 40 * 2"))
+    commit()
     partial = json.loads(cli(*pr, "--fail-on-conflict"))
     assert partial["status"] == "review" and partial["coverage"]["status"] == "partial"
     assert any(g["reason"] == "unsupported_expression"
@@ -231,7 +243,7 @@ async def check_changes(client):
     brief = json.loads(cli(*pr, "--agent"))
     assert brief == await call(client, "review_pull_request", base=base)
     packet = brief["semantic_review"]
-    change = next(c for c in packet["changes"] if "40 + 40" in c["text"])
+    change = next(c for c in packet["changes"] if "40 * 2" in c["text"])
     decision = next(d for d in packet["decisions"]
                     if d["id"] in change["decision_ids"] and "Maximum 40" in d["text"])
     feedback = {"snapshot": packet["snapshot"], "findings": [{

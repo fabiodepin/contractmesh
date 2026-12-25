@@ -16,7 +16,7 @@ from contractmesh.engine.sync import sync_index
 from contractmesh.engine.workspace_search import load_index
 from contractmesh.paths import templates_dir
 
-CASES = Path(__file__).resolve().parents[1] / "benchmarks" / "cases.json"
+CASES = Path(__file__).resolve().parents[1] / "benchmarks" / "cases-v2.json"
 SERVICE = """public class BatchService {
     static final int MAX_SIZE = 40;
     public int check(int size) {
@@ -160,7 +160,8 @@ def run():
             rows = [{"id": c["id"], "risk": c["risk"], "expected": c["expected"], "actual": value}
                     for c, value in zip(cases, outputs, strict=True)]
             results[name] = {"metrics": metrics(rows), "results": rows}
-    return {"version": dataset["version"], "suites": results}
+    overall = metrics([row for suite in results.values() for row in suite["results"]])
+    return {"version": dataset["version"], "suites": results, "overall": overall}
 
 
 def main():
@@ -172,12 +173,13 @@ def main():
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
         print("Suite           Assessed   Risks flagged   False positives   Unexpected")
-        for name, suite in report["suites"].items():
-            s = suite["metrics"]
+        scores = {name: suite["metrics"] for name, suite in report["suites"].items()}
+        scores["total"] = report["overall"]
+        for name, s in scores.items():
             coverage = f"{s['assessed']}/{s['cases']}"
             risks = f"{s['flagged_risks']}/{s['labeled_risks']}"
             print(f"{name:15} {coverage:10} {risks:15} {s['false_positives']:<17} {', '.join(s['unexpected']) or '-'}")
-    return int(any(s["metrics"]["unexpected"] for s in report["suites"].values()))
+    return int(bool(report["overall"]["unexpected"]))
 
 
 if __name__ == "__main__":
