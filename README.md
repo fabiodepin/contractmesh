@@ -348,12 +348,15 @@ Adopting the contract in `docs/contracts/` is a separate team decision.
 **In the development checkout**, each rule also gets a citation check.
 For example, `size > 41 triggers BatchException` contradicts a cited guard
 that throws at `size > 40`. A citation to the constant alone leaves the
-behavior unverified. Use [independent review](docs/bootstrap-with-ai.md#independent-review)
+behavior unverified. When the source contains a unique matching guard,
+ContractMesh suggests the missing lines for you to inspect and resubmit.
+Use [independent review](docs/bootstrap-with-ai.md#independent-review)
 to get a second opinion without sharing the author's notes or the first verdict.
 
 The [offline regression benchmark](benchmarks/README.md) covers 33 fictional
-cases. The development checkout flags 15 of 17 labeled risks, with no false
-alarms in the 14 compatible cases. Two risks still need review.
+cases. The development checkout flags **15 of 17 risks** under strict scoring.
+Two additional advisories identify a likely rename and missing citations.
+Both require review. Neither measure raised a false alarm in the 14 compatible cases.
 Run `python -m scripts.benchmark` from an installed source checkout to
 reproduce the results.
 
@@ -463,6 +466,10 @@ even when the accompanying proposal stays within the limit. For expressions
 such as `MAX_ITEMS = 5 * 25`, ask the IDE agent to compare the change with
 the decision and cite both lines. Its opinion can request review while
 coverage stays unchanged.
+
+If a PR renames `MAX_ITEMS` to `BATCH_LIMIT` and raises it to 125, the
+report can trace matching reads in both revisions. An [inferred rename](docs/pull-requests.md#review-a-possible-rename)
+requests review and leaves the coverage gap open, even in strict mode.
 
 ```bash
 contractmesh pr check --base origin/main --agent

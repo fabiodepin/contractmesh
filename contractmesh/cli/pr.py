@@ -141,6 +141,13 @@ def _lines(report: dict):
         state = "Potential conflict" if item["potential_conflict"] else "Compared"
         yield (f"  {state}  {item['path']}:{item['line']}  {item['name']}  "
                f"{item['previous']} -> {item['value']}  {source['path']}:{source['line']}")
+    for item in report.get("inferred_renames", []):
+        source = item["evidence"]
+        risk = "possible conflict" if item["potential_conflict"] else "verify binding"
+        lines = ", ".join(str(use["line"]) for use in item["uses"])
+        yield (f"  Inferred rename ({risk})  {item['path']}:{item['line']}  "
+               f"{item['name']} -> {item['new_name']}  {item['previous']} -> {item['value']}  "
+               f"reads at {lines}  destination {source['path']}:{source['line']}")
     if report["coverage"]["status"] == "not_assessed":
         yield "No applicable checks established compliance. Review coverage manually."
 

@@ -334,6 +334,35 @@ manual review. These checks cannot establish runtime behavior, test coverage
 or business intent. The generated Markdown records the result next to the
 draft. Tests are never executed. Saving remains optional.
 
+### Recover missing citations
+
+Suppose `Reject size above 41.` cites only `S1:2`, where `MAX_SIZE = 40`.
+The rule stays `insufficient_evidence`. If the same primary file contains
+a unique matching guard at line 4 and its throw at line 5, the preview
+can return this `verification.rules[].citation_suggestion`.
+
+```json
+{
+  "trust_level": "inferred",
+  "missing_citations": ["S1:4", "S1:5"],
+  "status_if_cited": "contradicted",
+  "reason": "value_mismatch"
+}
+```
+
+Read those lines in context. If they apply, add them to the proposal's
+`citations` and resubmit it with its original snapshot. A changed source
+requires fresh context. Only the new preview uses those lines as evidence.
+The same process can suggest a missing constant declaration. A suggestion
+that would support the claim carries no conflict warning.
+
+The search covers guard claims in primary implementation files of up to
+10,000 lines. It requires a unique subject match, an explicit throw and
+a resolvable bound. The existing primary citations must be part of that
+evidence. Ambiguous matches, unrelated lines and proposals that would exceed
+ten citations receive no suggestion. The independent reviewer still sees
+only the submitted citations.
+
 ### Get a separate assessment
 
 Use the original group ID, proposal and any `--repo` and `--git-history`

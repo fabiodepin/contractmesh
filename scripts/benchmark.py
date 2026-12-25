@@ -16,7 +16,7 @@ from contractmesh.engine.sync import sync_index
 from contractmesh.engine.workspace_search import load_index
 from contractmesh.paths import templates_dir
 
-CASES = Path(__file__).resolve().parents[1] / "benchmarks" / "cases-v2.json"
+CASES = Path(__file__).resolve().parents[1] / "benchmarks" / "cases-v3.json"
 SERVICE = """public class BatchService {
     static final int MAX_SIZE = 40;
     public int check(int size) {
@@ -34,6 +34,7 @@ SPECS = {
                  "## ADDED Requirements\n### Requirement: Batch\nThe service MUST allow {} items."),
 }
 ALERTS = {"contradicted", "blocked", "contradiction"}
+ADVISORIES = {"citation_conflict", "rename_conflict"}
 ASSESSED = ALERTS | {"supported", "passed", "linked"}
 
 
@@ -61,7 +62,20 @@ def _drafts(root, cases):
             {"text": case["claim"], "citations": [f"S1:{n}" for n in case["lines"]]},
         ]}
         result = bootstrap_draft(root, group, proposal=proposal)
-        yield result["verification"]["status"]
+        check, = result["verification"]["rules"]
+        tip = check.get("citation_suggestion")
+        advisory = None
+        if tip:
+            # Replay a separate proposal on the same snapshot. Keep the original verdict.
+            rule, = proposal["rules"]
+            revised = {**rule, "citations": rule["citations"] + tip["missing_citations"]}
+            replay = bootstrap_draft(root, group, proposal={**proposal, "rules": [revised]})
+            outcome = replay["verification"]["status"]
+            if outcome != tip["status_if_cited"]:
+                raise ValueError(f"Unreproducible citation suggestion for {case['id']}")
+            if outcome == "contradicted":
+                advisory = "citation_conflict"
+        yield check["status"], advisory
 
 
 def _symbols(root, cases):
@@ -75,11 +89,11 @@ def _symbols(root, cases):
         docs = {d["id"]: d for d in manifest["documents"]}
         entry = next(d for d in docs.values() if d["path"] == doc)
         if any(i.get("possible_contradiction") for i in entry["symbol_diagnostics"]):
-            yield "contradiction"
+            yield "contradiction", None
         elif any(docs[key].get("symbol") == "SessionContext" for key in entry["code_anchors"]):
-            yield "linked"
+            yield "linked", None
         else:
-            yield "unresolved"
+            yield "unresolved", None
 
 
 def _pull_requests(root, cases):
@@ -126,7 +140,8 @@ def _pull_requests(root, cases):
         report = check_pull_request(root, base, head=head, fail_on_conflict=True)
         if "error" in report:
             raise ValueError(report["error"]["message"])
-        yield report["status"]
+        risk = any(item["potential_conflict"] for item in report["inferred_renames"])
+        yield report["status"], "rename_conflict" if risk else None
 
 
 def metrics(rows):
@@ -138,13 +153,24 @@ def metrics(rows):
     negatives = [r for r in rows if r["risk"] is False]
     tp = sum(r["actual"] in ALERTS for r in positives)
     fp = sum(r["actual"] in ALERTS for r in negatives)
+
+    def advisory_only(row):
+        return row["actual"] not in ALERTS and row.get("advisory") in ADVISORIES
+
+    additional = sum(advisory_only(r) for r in positives)
+    additional_fp = sum(advisory_only(r) for r in negatives)
     assessed = sum(r["actual"] in ASSESSED for r in rows)
     return {
         "cases": len(rows), "assessed": assessed, "coverage": ratio(assessed, len(rows)),
         "labeled_risks": len(positives), "flagged_risks": tp, "missed_risks": len(positives) - tp,
         "false_positives": fp, "false_positive_rate": ratio(fp, len(negatives)),
         "precision": ratio(tp, tp + fp), "recall": ratio(tp, len(positives)),
-        "unexpected": [r["id"] for r in rows if r["actual"] != r["expected"]],
+        "with_advisories": {
+            "additional_risks": additional, "flagged_risks": tp + additional,
+            "false_positives": fp + additional_fp, "recall": ratio(tp + additional, len(positives)),
+        },
+        "unexpected": [r["id"] for r in rows if r["actual"] != r["expected"]
+                       or r.get("advisory") != r.get("expected_advisory")],
     }
 
 
@@ -157,8 +183,9 @@ def run():
             if not cases or len({c["id"] for c in cases}) != len(cases):
                 raise ValueError(f"Missing or duplicate case IDs in {name}")
             outputs = suite(Path(folder).resolve() / name, cases)
-            rows = [{"id": c["id"], "risk": c["risk"], "expected": c["expected"], "actual": value}
-                    for c, value in zip(cases, outputs, strict=True)]
+            rows = [{"id": c["id"], "risk": c["risk"], "expected": c["expected"], "actual": value,
+                     "expected_advisory": c.get("expected_advisory"), "advisory": advisory}
+                    for c, (value, advisory) in zip(cases, outputs, strict=True)]
             results[name] = {"metrics": metrics(rows), "results": rows}
     overall = metrics([row for suite in results.values() for row in suite["results"]])
     return {"version": dataset["version"], "suites": results, "overall": overall}
@@ -172,13 +199,16 @@ def main():
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
-        print("Suite           Assessed   Risks flagged   False positives   Unexpected")
+        print("Suite           Assessed   Strict   With advisories   FP strict/all   Unexpected")
         scores = {name: suite["metrics"] for name, suite in report["suites"].items()}
         scores["total"] = report["overall"]
         for name, s in scores.items():
             coverage = f"{s['assessed']}/{s['cases']}"
             risks = f"{s['flagged_risks']}/{s['labeled_risks']}"
-            print(f"{name:15} {coverage:10} {risks:15} {s['false_positives']:<17} {', '.join(s['unexpected']) or '-'}")
+            combined = s["with_advisories"]
+            all_risks = f"{combined['flagged_risks']}/{s['labeled_risks']}"
+            fp = f"{s['false_positives']}/{combined['false_positives']}"
+            print(f"{name:15} {coverage:10} {risks:8} {all_risks:17} {fp:15} {', '.join(s['unexpected']) or '-'}")
     return int(bool(report["overall"]["unexpected"]))
 
 

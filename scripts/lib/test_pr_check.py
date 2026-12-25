@@ -12,6 +12,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from contractmesh.cli.main import main
+from contractmesh.engine.limit_renames import infer_rename
 from contractmesh.engine.pr_check import _literals, check_pull_request
 from contractmesh.engine.pr_report import markdown_report
 from contractmesh.paths import templates_dir
@@ -35,6 +36,50 @@ OBLIGATION = """obligations:
     severity: block
     evidence_mode: structural
 """
+
+
+class RenameEvidenceTests(unittest.TestCase):
+    def infer(self, path, before, after):
+        first, second = {}, {}
+        old = _literals(path, before, skipped=first)
+        new = _literals(path, after, skipped=second)
+        return infer_rename(path, before, after, old, new, first, second)
+
+    def test_unchanged_usage_is_required_and_ambiguity_abstains(self):
+        source = "MAX_ITEMS = 80\ndef limit():\n    return MAX_ITEMS\n"
+        new = source.replace("MAX_ITEMS", "BATCH_LIMIT").replace("80", "125")
+        for before, after in (
+            (source, new + "EXTRA_LIMIT = 125\n"),
+            (source, new + "BATCH_LIMIT = 125\n"),
+            (source, new.replace("125", "get_limit()")),
+            (source, new.replace("return BATCH_LIMIT", "return BATCH_LIMIT + 1")),
+            (source, new.replace("return BATCH_LIMIT", "return MAX_ITEMS")),
+            (source, new.replace("limit()", "limit(BATCH_LIMIT)")),
+            (source, new.replace("limit()", "limit(")),
+            (source, "BATCH_LIMIT = 125\n"),
+            (source.replace("limit()", "limit(MAX_ITEMS)"), new.replace("limit()", "limit(BATCH_LIMIT)")),
+            (source + "MAX_ITEMS += 1\n", new + "BATCH_LIMIT += 1\n"),
+            ('MAX_ITEMS = 80\n# MAX_ITEMS\n', 'BATCH_LIMIT = 125\n# BATCH_LIMIT\n'),
+            ('MAX_ITEMS = 80\nprint("MAX_ITEMS")\n', 'BATCH_LIMIT = 125\nprint("BATCH_LIMIT")\n'),
+            (source + "#\n" * 10000, new + "#\n" * 10000),
+        ):
+            with self.subTest(after=after[:80]):
+                self.assertIsNone(self.infer(CODE, before, after))
+
+    def test_java_field_requires_simple_reads_without_shadowing(self):
+        before = ("class ExampleService {\n    private static final int MAX_ITEMS = 80;\n"
+                  "    int limit(int request) {\n        return Math.min(request, MAX_ITEMS);\n    }\n}\n")
+        after = before.replace("MAX_ITEMS", "BATCH_LIMIT").replace("80", "100 + 25")
+        path = "ExampleService.java"
+        finding = self.infer(path, before, after)
+        self.assertEqual((finding["value"], finding["uses"]), (125, [{"baseline_line": 4, "line": 4}]))
+        for old, new in ((before, after.replace("Math.min", "Math.max")),
+                         (before, after.replace("static final", "static")),
+                         (before, after.replace("request, BATCH_LIMIT", "request, Other.BATCH_LIMIT")),
+                         (before.replace("int request", "int MAX_ITEMS"),
+                          after.replace("int request", "int BATCH_LIMIT")),
+                         (before, after.replace("100 + 25", "other()"))):
+            self.assertIsNone(self.infer(path, old, new))
 
 
 @unittest.skipUnless(shutil.which("git"), "Git required")
@@ -324,6 +369,42 @@ class PullRequestTests(unittest.TestCase):
             self.assertIn(snippet, text)
         self.assertEqual(json.loads(self.cli("--fail-on-conflict", "--json")[1]), result)
 
+    def test_rename_with_matching_reads_is_advisory_even_in_strict_mode(self):
+        original = "MAX_ITEMS = 80\nclass ExampleService:\n    def limit(self):\n        return MAX_ITEMS\n"
+        self.write(CODE, original)
+        self.commit()
+        self.git("branch", "-f", "main", "HEAD")
+        for value, conflict in ((125, True), (60, False), (80, False)):
+            with self.subTest(value=value):
+                self.write(CODE, "\n" + original.replace("MAX_ITEMS", "BATCH_LIMIT").replace("80", str(value)))
+                self.commit()
+                report = self.check(fail_on_conflict=True)
+                self.assertEqual((report["status"], report["comparisons"], report["potential_conflicts"]),
+                                 ("review", 0, 0))
+                self.assertEqual(report["coverage"]["status"], "not_assessed")
+                self.assertEqual(report["coverage"]["paths"][0]["gaps"][0]["reason"], "inferred_rename")
+                finding, = report["inferred_renames"]
+                self.assertEqual((finding["name"], finding["new_name"]), ("MAX_ITEMS", "BATCH_LIMIT"))
+                self.assertEqual((finding["previous"], finding["value"], finding["limit"]), (80, value, 80))
+                self.assertEqual(finding["potential_conflict"], conflict)
+                self.assertEqual(finding["trust_level"], "inferred")
+                self.assertEqual(finding["evidence"]["path"], RULE)
+                self.assertEqual(finding["uses"], [{"baseline_line": 4, "line": 5}])
+                self.assertEqual(self.check(agent=True)["inferred_renames"], [finding])
+                code, text = self.cli("--fail-on-conflict")
+                self.assertEqual(code, 0)
+                for output in (text, markdown_report(report)):
+                    self.assertIn("Inferred rename", output)
+                    self.assertIn("BATCH_LIMIT", output)
+                    self.assertIn(RULE, output)
+                    self.assertNotIn("return BATCH_LIMIT", output)
+        self.write(SPEC, "FR-001: Allow 125 items.\nAPP-CONTRACT-001\n")
+        self.commit()
+        blocked = self.check(fail_on_conflict=True)
+        self.assertEqual((blocked["status"], blocked["potential_conflicts"]), ("blocked", 1))
+        self.assertEqual(blocked["coverage"]["status"], "partial")
+        self.assertFalse(blocked["inferred_renames"][0]["potential_conflict"])
+
     def test_renamed_limit_and_ambiguous_assignment_are_not_compared(self):
         for replacement, reason in (
             ("OTHER_LIMIT = 125", "removed_or_renamed"),
@@ -335,6 +416,7 @@ class PullRequestTests(unittest.TestCase):
                 self.commit()
                 result = self.check(fail_on_conflict=True)
                 self.assertEqual(result["comparisons"], 0)
+                self.assertFalse(result["inferred_renames"])
                 self.assertEqual(result["coverage"]["status"], "not_assessed")
                 self.assertEqual(result["coverage"]["paths"][0]["gaps"][0]["reason"], reason)
 

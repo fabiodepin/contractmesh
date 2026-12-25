@@ -152,6 +152,13 @@ async def check_draft(client):
     assert negative == await call(client, "bootstrap_draft", **options, proposal=proposal)
     assert negative["verification"]["status"] == "contradicted"
     assert negative["verification"]["rules"][0]["reason"] == "negated_guard"
+    proposal["rules"] = [{"text": "Reject size above 41.", "citations": ["S1:2"]}]
+    incomplete = json.loads(cli(*args, "--proposal", "-", stdin=json.dumps(proposal)))
+    assert incomplete == await call(client, "bootstrap_draft", **options, proposal=proposal)
+    check, = incomplete["verification"]["rules"]
+    assert check["status"] == "insufficient_evidence" and not check["evidence"]
+    assert check["citation_suggestion"]["missing_citations"] == ["S1:4", "S1:5"]
+    assert check["citation_suggestion"]["status_if_cited"] == "contradicted"
     proposal["rules"] = [{"text": "Reject size above 41.", "citations": ["S1:2", "S1:4", "S1:5"]}]
     brief = json.loads(cli(*args, "--proposal", "-", "--verify", stdin=json.dumps(proposal)))
     assert brief == await call(client, "bootstrap_verify", **options, proposal=proposal)
@@ -204,6 +211,16 @@ async def check_changes(client):
     write(rule, contract + "\n## Batches\n| `items` | Maximum 40 (`MAX_SIZE`) |\n")
     base = commit()
     pr = ("pr", "check", "--base", base, "--json")
+    write(SERVICE, service.replace("MAX_SIZE", "BATCH_LIMIT").replace("= 40", "= 80"))
+    commit()
+    renamed = json.loads(cli(*pr, "--fail-on-conflict"))
+    assert renamed["status"] == "review" and renamed["coverage"]["status"] == "not_assessed"
+    assert renamed["potential_conflicts"] == renamed["comparisons"] == 0
+    inferred, = renamed["inferred_renames"]
+    assert inferred["potential_conflict"] and inferred["trust_level"] == "inferred"
+    assert inferred["uses"] == [{"baseline_line": 4, "line": 4}]
+    review = await call(client, "review_pull_request", base=base)
+    assert review["inferred_renames"] == [inferred]
     for size in (40, 80):
         write(SPEC, f"FR-001: Allow {size} items in `BatchService`.\nAPP-CONTRACT-001\n")
         write(SERVICE, service.replace("= 40", f"= {size}"))

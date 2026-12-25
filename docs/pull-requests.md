@@ -102,7 +102,7 @@ Check coverage and excluded paths before drawing conclusions.
 
 Use `--json` to capture the exact revisions in `git`, scoped `paths`,
 `excluded_count`, `coverage`, `decision_changes`, `completion`, `documentation_impact`,
-`proposals`, `code_limits`, `comparisons` and the `potential_conflicts` count.
+`proposals`, `code_limits`, `inferred_renames`, `comparisons` and the `potential_conflicts` count.
 The report may include proposal text and contract excerpts. Store it as
 project data and avoid posting raw JSON to the CI log.
 
@@ -135,6 +135,30 @@ Two changes in one file can also produce `partial` coverage (1/1 paths).
 Check `gaps` for ambiguous assignments, removed or renamed constants,
 baseline mismatches and [unmatched quantities](spec-driven.md). A path with
 no applicable check and no more specific reason gets `no_applicable_check`.
+
+### Review a possible rename
+
+In the development checkout, a linked contract may still name `MAX_ITEMS`
+after a PR replaces it with `BATCH_LIMIT`. Suppose the old value matches
+the approved maximum of 80. If the new value is 125 and the same reads
+now use the replacement, `inferred_renames` shows both declaration lines,
+the paired read sites in `uses`, the destination decision and
+`potential_conflict: true`. A compatible value still prompts a binding
+review with `potential_conflict: false`.
+
+The check requires one removed and one added constant in the same file.
+It compares Python syntax trees for module-level assignments, or simple
+Java `static final int` and `long` fields with otherwise unchanged source.
+At least one matching read is required. Ambiguity, unsupported expressions,
+changes to control flow or missing reads leave the original gap unresolved.
+The scan skips files above 512,000 characters, files with 10,000 or more
+newlines and candidates with more than 32 read sites.
+
+An inferred rename requests `review`. It leaves an `inferred_rename` gap,
+adds no deterministic comparison and cannot block on its own, even with
+`--fail-on-conflict`. Other blocking checks still apply. Inspect the usage
+sites, confirm the intended limit and reconcile the identifier with the
+team's decision. The destination version governs the current PR.
 
 ## Configure CI
 

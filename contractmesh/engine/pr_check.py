@@ -16,6 +16,7 @@ from .documentation_impact import compute_documentation_impact
 from .git_workspace_tools import GitCommandError
 from .index_policy import load_index_policy
 from .integer_literals import assignments
+from .limit_renames import infer_rename
 from .obligations import CompletionCheckError, WorkspaceState, completion_check, load_workspace_state
 from .obligations.registry_loader import load_obligation_registry
 from .pr_snapshot import Snapshot, build_snapshot
@@ -50,7 +51,7 @@ def _literals(path: str, text: str, *, skipped: dict[str, _Skipped] | None = Non
 
 
 def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str],
-                 coverage: CheckCoverage) -> list[dict]:
+                 coverage: CheckCoverage) -> tuple[list[dict], list[dict]]:
     """Check changed integer constants explicitly named in linked decisions."""
     by_id = {doc["id"]: doc for doc in documents}
     links = defaultdict(set)
@@ -58,17 +59,20 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
         if doc["kind"] == "code_anchor" and doc["path"] in previous:
             links[doc["path"]].update(doc.get("related_doc_ids", []))
     comparisons = []
+    renames = []
     for path in sorted(links):
         baseline_gaps = {}
         old = _literals(path, previous[path], skipped=baseline_gaps)
         skipped = {}
-        text = (workspace / path).read_text(encoding="utf-8", errors="replace")
-        new = _literals(path, text, skipped=skipped)
+        current = (workspace / path).read_text(encoding="utf-8", errors="replace")
+        new = _literals(path, current, skipped=skipped)
         changed = {k for k in old if k not in new or old[k][0] != new[k][0]}
         changed.update(k for k, gap in baseline_gaps.items()
                        if k not in skipped or gap.expressions != skipped[k].expressions)
         if not changed:
             continue
+        rename = None
+        rename_checked = False
         for doc_id in sorted(links[path]):
             doc = by_id.get(doc_id)
             if not doc or not is_authority(doc):
@@ -91,6 +95,17 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                 if old[name][0] != rule.value:
                     coverage.skipped(path, "baseline_mismatch", name=name, evidence=evidence)
                     continue
+                if name not in new and name not in skipped and not rename_checked:
+                    rename = infer_rename(path, previous[path], current, old, new, baseline_gaps, skipped)
+                    rename_checked = True
+                if rename and rename["name"] == name:
+                    renames.append({
+                        **rename, "rule": rule.rule, "limit": rule.value, "unit": rule.unit,
+                        "potential_conflict": violates_bound(rule.rule, rename["value"], rule.value),
+                        "evidence": evidence,
+                    })
+                    coverage.skipped(path, "inferred_rename", name=name, line=rename["line"], evidence=evidence)
+                    continue
                 if name not in new:
                     gap = skipped.get(name)
                     coverage.skipped(path, gap.reason if gap else "removed_or_renamed", name=name,
@@ -104,7 +119,7 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                     "potential_conflict": violates_bound(rule.rule, value, rule.value),
                     "evidence": evidence,
                 })
-    return comparisons
+    return comparisons, renames
 
 
 def _specs(workspace: Path, documents: list[dict], changed: set[str], links: dict | None) -> list[dict]:
@@ -166,14 +181,14 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool,
         coverage.merge(spec["coverage"])
     for path in skipped:
         coverage.skipped(path, "unindexed_proposal")
-    limits = _code_limits(workspace, docs, snapshot.previous_code, coverage)
+    limits, renames = _code_limits(workspace, docs, snapshot.previous_code, coverage)
     assessed = coverage.report()
     impact = compute_documentation_impact(manifest=index, changed_paths=snapshot.changed, bindings=bindings)
     conflicts = sum(len(s["potential_conflicts"]) for s in specs) + sum(c["potential_conflict"] for c in limits)
     comparisons = len(limits) + sum(s["conflict_check"]["comparisons"] for s in specs)
     if completion["status"] == "blocked" or (fail_on_conflict and conflicts):
         status = "blocked"
-    elif (conflicts or skipped or any(o["status"] != "passed" for o in completion["obligations"])
+    elif (conflicts or renames or skipped or any(o["status"] != "passed" for o in completion["obligations"])
           or impact["required_reviews"]
           or snapshot.decision_changes or any(s["status"] != "review" for s in specs)):
         status = "review"
@@ -188,7 +203,8 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool,
         "excluded_count": snapshot.excluded, "decision_changes": snapshot.decision_changes,
         "completion": completion, "documentation_impact": impact, "proposals": specs,
         "unindexed_proposals": skipped,
-        "code_limits": limits, "comparisons": comparisons, "potential_conflicts": conflicts,
+        "code_limits": limits, "inferred_renames": renames,
+        "comparisons": comparisons, "potential_conflicts": conflicts,
         "coverage": assessed, "fail_on_conflict": fail_on_conflict,
     }
     if agent_root:

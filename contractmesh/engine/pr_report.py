@@ -26,6 +26,12 @@ def _evidence(report: dict):
         if item["potential_conflict"]:
             yield (f"Potential conflict at {_location(item)} — {_code(item['name'])} "
                    f"{item['previous']} → {item['value']}, destination {_location(item['evidence'])}")
+    for item in report.get("inferred_renames", []):
+        risk = "possible conflict" if item["potential_conflict"] else "verify binding"
+        lines = ", ".join(str(use["line"]) for use in item["uses"])
+        yield (f"Inferred rename ({risk}) at {_location(item)} — {_code(item['name'])} → "
+               f"{_code(item['new_name'])}, {item['previous']} → {item['value']}, "
+               f"reads at {lines}, destination {_location(item['evidence'])}")
     for spec in report["proposals"]:
         for item in spec["potential_conflicts"]:
             yield (f"Proposal {_location(item['proposal'][0])} — "

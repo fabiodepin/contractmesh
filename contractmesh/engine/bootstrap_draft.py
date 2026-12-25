@@ -19,6 +19,7 @@ _GUIDE = [
     "Fill proposal_template in the user's language. Use en or pt-BR for the Markdown headings.",
     "Draft one behavior. Cite each rule with S1:LINE and add test locations such as S2:LINE when relevant.",
     "Check conditions, exceptions and counterexamples. A test expectation or Git link does not prove behavior.",
+    "Inspect suggested lines before adding citations. Resubmit the updated proposal against the same snapshot.",
     "Keep uncertainties in questions and unexecuted checks in test_plan. Omit secrets and personal data.",
     "Return the proposal with the unchanged snapshot for preview. Ask a human to review the resulting Markdown.",
 ]
@@ -148,6 +149,15 @@ def _render(packet: dict, proposal: dict, sources: dict[str, bytes], anchor: str
     body.extend(["", f"## {heading}", ""])
     for check in verification["rules"]:
         body.append(f"- {check['rule']}. `{check['status']}` (`{check['reason']}`)")
+        if suggestion := check.get("citation_suggestion"):
+            locations = ", ".join(f"`{ref}`" for ref in suggestion["missing_citations"])
+            status = suggestion["status_if_cited"]
+            if language == "pt-BR":
+                body.append(f"  - Citações sugeridas (inferência) {locations}. Resultado se citadas `{status}`. "
+                            "Confira o código e reenvie a proposta.")
+            else:
+                body.append(f"  - Suggested citations (inferred) {locations}. Result if cited `{status}`. "
+                            "Review the code and resubmit the proposal.")
     for field, heading in (("questions", questions), ("test_plan", checks)):
         entries = _list(proposal.get(field, []), field)
         if entries:

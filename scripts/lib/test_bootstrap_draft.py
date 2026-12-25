@@ -145,6 +145,64 @@ class AssistedDraftTests(unittest.TestCase):
                 result = verify_rules(rules, primary, lines)
                 self.assertEqual([r["status"] for r in result["rules"]], [expected, expected])
 
+    def test_suggestion_requires_resubmission_and_keeps_blind_review_separate(self):
+        rule = {"text": "Reject size above 41.", "citations": ["S1:2"]}
+        proposal = {**self.proposal, "rules": [rule]}
+        preview = self.cli("--proposal", "-", stdin=json.dumps(proposal))
+        check, = preview["verification"]["rules"]
+        self.assertEqual((check["status"], check["evidence"]), ("insufficient_evidence", []))
+        self.assertEqual(check["unchecked_citations"], ["S1:2"])
+        tip = check["citation_suggestion"]
+        self.assertEqual(tip["missing_citations"], ["S1:4", "S1:5"])
+        self.assertEqual((tip["status_if_cited"], tip["reason"]), ("contradicted", "value_mismatch"))
+        self.assertEqual(tip["trust_level"], "inferred")
+        self.assertIn("Suggested citations", preview["markdown"])
+        self.assertNotIn("private message", json.dumps(preview))
+        self.assertNotIn(CODE + ":4", preview["markdown"])
+        blind = bootstrap_verify(self.root, self.group, proposal)
+        self.assertEqual(blind["rules"][0]["citations"], ["S1:2"])
+        self.assertNotIn("citation_suggestion", json.dumps(blind))
+        review = {"snapshot": blind["snapshot"], "findings": [
+            {"rule": 1, "verdict": "contradicted", "citations": ["S1:4"], "explanation": "Check guard."}]}
+        with self.assertRaisesRegex(ValueError, "only citations"):
+            bootstrap_verify(self.root, self.group, proposal, review=review)
+        rule["citations"].extend(tip["missing_citations"])
+        corrected = self.preview(rules=[rule])["verification"]["rules"][0]
+        self.assertEqual(corrected["status"], "contradicted")
+        self.assertNotIn("citation_suggestion", corrected)
+        self.put(CODE, SERVICE.replace("= 40", "= 41"))
+        self.index()
+        with self.assertRaisesRegex(ValueError, "snapshot"):
+            self.preview(rules=[rule])
+
+    def test_suggestion_can_support_a_rule_without_changing_the_verdict(self):
+        result = self.preview(language="pt-BR", rules=[
+            {"text": "Rejeitar size acima de 40.", "citations": ["S1:4", "S1:5"]}])
+        rule, = result["verification"]["rules"]
+        self.assertEqual(rule["status"], "insufficient_evidence")
+        self.assertEqual(rule["citation_suggestion"]["missing_citations"], ["S1:2"])
+        self.assertEqual(rule["citation_suggestion"]["status_if_cited"], "supported")
+        self.assertIn("Citações sugeridas", result["markdown"])
+
+    def test_suggestions_ignore_ambiguous_unrelated_and_incomplete_evidence(self):
+        definition = "static final int MAX_SIZE = 40;"
+        guard = "if (size > MAX_SIZE) throw new BatchException();"
+        for lines, refs, kind in (
+            ([definition, guard, guard], ["S1:1"], "code"),
+            ([definition, definition, guard], ["S1:1"], "code"),
+            ([definition, guard.replace("size", "total")], ["S1:1"], "code"),
+            ([definition, guard.replace("MAX_SIZE", "40")], ["S1:1"], "code"),
+            ([definition, "if (size > MAX_SIZE) return;"], ["S1:1"], "code"),
+            ([definition, guard, "return 42;"], ["S1:3"], "code"),
+            ([definition, guard], ["S1:1"], "test"),
+            ([definition, guard], ["S1:1"] + [f"S2:{i}" for i in range(1, 10)], "code"),
+        ):
+            with self.subTest(lines=lines, refs=refs):
+                rules = [{"text": "Reject size above 41.", "citations": refs}]
+                check, = verify_rules(rules, {"path": CODE, "kind": kind}, lines)["rules"]
+                self.assertEqual(check["status"], "insufficient_evidence")
+                self.assertNotIn("citation_suggestion", check)
+
     def test_declaration_alone_cannot_verify_behavior(self):
         result = self.preview(rules=[
             {"text": text, "citations": ["S1:2"]} for text in

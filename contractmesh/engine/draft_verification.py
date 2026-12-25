@@ -122,6 +122,39 @@ def _check(claim, lines, cited, definitions):
     return "supported", kind + "_match", refs
 
 
+def _suggest_citations(claim, lines, cited, definitions, citations):
+    """Check a unique guard separately. Never add uncited lines to a rule's evidence."""
+    if not claim or claim[0] not in ("guard", "negated_guard") or not cited or len(lines) > 10_000:
+        return None
+    guards = [n for n, line in enumerate(lines, 1)
+              if (match := _IF.fullmatch(line)) and match[1] == claim[1]]
+    if len(guards) != 1:
+        return None
+    guard, = guards
+    locations = {guard}
+    if guard < len(lines):
+        locations.add(guard + 1)
+    matches = list(_matches(claim[0], claim[1], claim[2], lines, locations))
+    if len(matches) != 1:
+        return None
+    _, value, _, required = matches[0]
+    if not value.isdecimal():
+        entries = definitions.get(value, [])
+        if len(entries) != 1:
+            return None
+        required.update(entries[0].lines)
+    if not cited < required:
+        return None
+    missing = [f"S1:{line}" for line in sorted(required - cited)]
+    if len(citations) + len(missing) > 10:
+        return None
+    status, reason, _ = _check(claim, lines, required, definitions)
+    if status == _UNKNOWN:
+        return None
+    return {"trust_level": "inferred", "missing_citations": missing,
+            "status_if_cited": status, "reason": reason}
+
+
 def verify_rules(rules: list[dict], primary: dict, lines: list[str]) -> dict:
     """Only called after the snapshot, source identities and citations have been validated."""
     definitions = {}
@@ -131,11 +164,17 @@ def verify_rules(rules: list[dict], primary: dict, lines: list[str]) -> dict:
     results = []
     for number, rule in enumerate(rules, 1):
         cited = {int(r[3:]) for r in rule["citations"] if r.startswith("S1:")}
+        claim = _claim(rule["text"])
         if primary["kind"] == "test":
             status, reason, evidence = _UNKNOWN, "test_only", []
         else:
-            status, reason, evidence = _check(_claim(rule["text"]), lines, cited, definitions)
-        results.append({"rule": number, "status": status, "reason": reason, "evidence": evidence,
-                        "unchecked_citations": sorted(set(rule["citations"]) - set(evidence))})
+            status, reason, evidence = _check(claim, lines, cited, definitions)
+        result = {"rule": number, "status": status, "reason": reason, "evidence": evidence,
+                  "unchecked_citations": sorted(set(rule["citations"]) - set(evidence))}
+        if reason in ("missing_cited_behavior", "missing_definition"):
+            suggestion = _suggest_citations(claim, lines, cited, definitions, rule["citations"])
+            if suggestion:
+                result["citation_suggestion"] = suggestion
+        results.append(result)
     summary = next(v for v in ("contradicted", _UNKNOWN, "supported") if any(r["status"] == v for r in results))
     return {"status": summary, "rules": results, "requires_human_review": True, "tests_executed": False}
