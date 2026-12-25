@@ -101,7 +101,7 @@ and a decisive, alarm-free answer (`supported`, `passed` or `linked`) on
 the control. Both measures separated **18/40** pairs. The two extra
 advisories and one strict alert had inconclusive controls.
 
-### Where the engine missed risks
+### Where the first run missed risks
 
 Of the 19 risks without a signal, 12 received an inconclusive answer.
 Seven received a link to the declaration even though the document claimed
@@ -116,10 +116,32 @@ truth of the whole sentence.
 
 For example, `renderer-method` contrasts “The class `InvoiceRenderer` no
 longer exists” with “The print method no longer exists on `InvoiceRenderer`”.
-The class exists and has no print method. The engine linked both statements.
-The JSON lists these misses in `overall.paired.missed_despite_assessment`.
+The class exists and has no print method. The original engine linked both statements.
+On the first run, `overall.paired.missed_despite_assessment` listed seven such cases.
 Each row in `suites` includes the label rationale and a diagnostic from
 the workflow. Use the pair ID to look up the exact input.
+
+### Progress on the same cases
+
+The revised [context check](../docs/retrieval-model.md#context-before-linking)
+recognizes more claims about missing declarations in English and
+Portuguese. The inputs, labels and baseline are unchanged. These
+numbers measure progress on known cases.
+
+| Measure | First run | After the context change |
+|---|---:|---:|
+| Strict detections | 19/40 | 26/40 |
+| Including advisories | 21/40 | 28/40 |
+| Symbol risks flagged | 3/10 | 10/10 |
+| Pairs separated including advisories | 18/40 | 25/40 |
+| False alarms including advisories | 0/40 | 0/40 |
+| Inconclusive controls | 15/40 | 15/40 |
+| Assessed | 51/80 | 51/80 |
+
+In seven cases a bare link became a possible contradiction. That explains
+why detection improved while coverage stayed constant. All ten compatible
+symbol mentions still link to their declarations. The remaining 12 misses
+including advisories are four drafts and eight PRs with inconclusive checks.
 
 ### Comparing future changes
 

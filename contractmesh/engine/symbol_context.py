@@ -20,19 +20,59 @@ _UI_TERMS = re.compile(r"\b(?:toolbar|layout|grid|buttons?|sidebar|styling|estil
 
 # Match the introducer immediately before a name or a short list of names.
 # Do not carry a label or a negation over arbitrary prose in the same sentence.
-_LIST = r"(?:`[\w.]+`\s*(?:[,/]|and\b|or\b|e\b|ou\b)\s*)*"
+_SEPARATOR = r"\s*(?:[,/]|and\b|or\b|e\b|ou\b)\s*"
+_LIST = rf"(?:`[\w.]+`{_SEPARATOR})*"
 _ABSENCE = re.compile(
     r"(?:\b(?:there is|has|have|and|with) no|\*\*no|(?:^|[(])no|"
-    r"\bremoved|\bnever create|\bnão (?:existe|há|reintroduzir)|\bsem|"
+    r"\bnever create|\bnão (?:existe|há|reintroduzir)|\bsem|"
     r"\bdo not (?:restore|reintroduce)(?:\s+(?:[\w-]+\s+){1,5}/)?)"
     r"(?:\*{2})?\s+" + _LIST + r"$", re.I
 )
-_ABSENT_AFTER = re.compile(
-    r"^\s+(?:(?:does not exist|is absent|has been removed|(?:was|is|are|were) removed|"
-    r"não existe|foi removid[ao]|apagad[ao])\b|\((?:removed|removid[ao])\))", re.I
+_REMOVAL_MARKER = re.compile(
+    r"^\s+(?:(?:(?:are|were) removed|apagad[ao])\b|\((?:removed|removid[ao])\))", re.I
 )
+
+# A negative statement must be about the declaration itself. Use both sides
+# of the mention, bounded by the current clause, to distinguish e.g. deleting
+# a class from deleting a registry entry for it.
+_CLAUSE = re.compile(r"[|;,]|[.!:](?=\s|$)")
+_CODE_EN = r"(?:repository|repo|codebase|project|source tree|source code|code)"
+_CODE_PT = r"(?:repositório|projeto|código(?:-fonte)?|base de código|sistema)"
+_DECL_EN = r"(?:definition|declaration|implementation) (?:of|for)"
+_DECL_PT = r"(?:definição|declaração|implementação) (?:de|da|do)"
+_MISSING_BEFORE = re.compile(
+    rf"(?:(?:there is |there's )?no (?:{_DECL_EN}|class|interface|type)|"
+    rf"não (?:há|existe)(?: mais)? (?:uma? |[ao] )?(?:{_DECL_PT}|classe|interface|tipo)|"
+    rf"(?:(?:the|this|our) )?{_CODE_EN} (?:(?:does not|doesn't) (?:declare|define|implement)|"
+    r"no longer (?:declares|defines|implements))|"
+    rf"(?:(?:o|este|esse|nosso) )?{_CODE_PT} não (?:declara|define|implementa)(?: mais)?)", re.I
+)
+_DECL_SUBJECT = re.compile(
+    rf"(?:(?:the )?(?:class|interface|type|service|function|component|{_DECL_EN})|"
+    rf"(?:[ao] )?(?:classe|interface|tipo|serviço|função|componente|{_DECL_PT}))", re.I
+)
+_MISSING_AFTER = re.compile(
+    r"(?:no longer exists|does not exist(?: anymore)?|is absent|(?:has (?:already )?been|was|is) (?:deleted|removed)|"
+    r"não existe(?: mais)?|(?:já )?deixou de existir|(?:já )?foi (?:removid|excluíd|apagad)[ao])\b", re.I
+)
+_REMOVAL_BEFORE = re.compile(r"\b(?:removed|deleted)\s+" + _LIST + r"$", re.I)
+_LIST_TAIL = re.compile(rf"(?:{_SEPARATOR}`[\w.]+`)+", re.I)
+_NON_ASSERTION = re.compile(r"\b(?:if|whether|unless|when|se|caso|quando)\b", re.I)
+_NEGATION = re.compile(r"\b(?:not|never)\b|n['’]t\b", re.I)
+_VERSION = re.compile(r"(?:in|since|em|desde) (?:version |versão |v)?\d+(?:\.\d+)*\b", re.I)
+_SOURCE_SCOPE = re.compile(
+    rf"(?:(?:in|from) (?:(?:the|this|our) )?{_CODE_EN}|"
+    rf"(?:n[oa]|d[oa]|nest[ae]|dest[ae]|ness[ae]|dess[ae]) {_CODE_PT})", re.I
+)
+
 # A request can lack a value even though the type is present in the repository.
-# Require a fallback in this clause, with no intervening sentence or table cell.
+_RUNTIME_OWNER = re.compile(r"\b(?:request|session|registry) (?:has|with) no\s+$", re.I)
+_RUNTIME_SCOPE = re.compile(
+    r"^\s+(?:(?:is (?:attached|bound|assigned) to|on|in|for) "
+    r"(?:(?:the|this|a) )?(?:optional )?(?:request|session|registry)|"
+    r"(?:na|da|nesta|desta|nessa|dessa) (?:requisição|sessão))\b", re.I
+)
+# Without an explicit runtime scope, require a fallback in the same clause.
 _WITHOUT_VALUE = re.compile(r"\b(?:sem|with no)\s+$", re.I)
 _FALLBACK = re.compile(
     r"^(?:\s+(?:d[eo] (?:utilizador|usuário|sessão|requisição)|"
@@ -140,6 +180,29 @@ def _header(name: str, left: str, right: str, before: str, host_route: bool) -> 
     return False
 
 
+def _declaration_absence(before: str, after: str) -> bool:
+    """Bind a completed removal or a missing definition to this particular mention."""
+    # Keep the verb's negation across the commas of an inline list.
+    removal = _REMOVAL_BEFORE.search(before)
+    if removal:
+        before = before[:removal.start()]
+        if tail := _LIST_TAIL.match(after):
+            after = after[tail.end():]
+    left = " ".join(_CLAUSE.split(before)[-1].lstrip(" \t#>*-").split())
+    right = " ".join(_CLAUSE.split(after, maxsplit=1)[0].split())
+    if removal:
+        if _NEGATION.search(left) or _NON_ASSERTION.search(left):
+            return False
+    elif predicate := _MISSING_AFTER.match(right):
+        if left and not (_DECL_SUBJECT.fullmatch(left) or _VERSION.fullmatch(left)):
+            return False
+        right = right[predicate.end():].strip()
+    elif not _MISSING_BEFORE.fullmatch(left):
+        return False
+    # A session, registry or request can lose an instance while the type survives.
+    return not right or bool(_SOURCE_SCOPE.fullmatch(right) or _VERSION.fullmatch(right))
+
+
 def mention_category(name: str, before: str, after: str, *, host_route: bool = False) -> str:
     # Keep the emphasis signal in **no** before normalizing Markdown for other cues.
     emphasized_absence = "**" in before and _ABSENCE.search(before)
@@ -153,9 +216,15 @@ def mention_category(name: str, before: str, after: str, *, host_route: bool = F
     if re.search(r"\bnão (?:entra|inclui)\s+$", before, re.I) and re.match(
             r"\s*\(campo inexistente na UI\b", after, re.I):
         return "absence"
-    if _ABSENT_AFTER.search(after) or (before.lstrip().startswith("|") and _REMOVED_CELL.match(after)):
+    if _declaration_absence(before, after):
+        return "absence"
+    if _REMOVAL_MARKER.match(after) or (before.lstrip().startswith("|") and _REMOVED_CELL.match(after)):
         return "absence"
     if emphasized_absence or _ABSENCE.search(before):
+        if _NON_ASSERTION.search(_CLAUSE.split(before)[-1]) or _CLAUSE.split(after, 1)[0].rstrip().endswith("?"):
+            return "reference"
+        if _RUNTIME_OWNER.search(before) or _RUNTIME_SCOPE.match(after):
+            return "reference"
         if _WITHOUT_VALUE.search(before) and _FALLBACK.match(after):
             return "reference"
         return "absence"

@@ -188,12 +188,32 @@ English phrases and selected Portuguese phrases such as `não existe` and
   or a `ServiceImpl` fallback alone cannot trigger that warning. Check
   whether the declaration is relevant to the scope of the statement.
 - The request can lack a `SessionContext` even when the class exists.
-  A nearby fallback in the same clause keeps this reference eligible for
-  linking. The same applies to “Sem `SessionContext` de usuário, a rotina
+  Naming the request or session directly, or describing a fallback in
+  the same clause, keeps the reference eligible for linking. The same
+  applies to “Sem `SessionContext` de usuário, a rotina
   usa o valor padrão.” An explicit removal still triggers the absence check.
 - The second mention of `Preview` keeps normal resolution eligible. An
   explicit `related_anchors` entry or a `symbol_bindings` selection also
   preserves the normal checks, including diagnostics for stale bindings.
+
+The subject and scope of a removal matter. When an eligible declaration
+of `AuditService` exists, these examples illustrate the distinction.
+
+| Document text | Result for the inferred mention |
+|---|---|
+| The class `AuditService` no longer exists. | Possible contradiction |
+| There is no implementation of `AuditService` in this repository. | Possible contradiction |
+| O projeto não declara `AuditService`. | Possible contradiction |
+| `AuditService` já foi removido do código. | Possible contradiction |
+| The registry entry for `AuditService` has been deleted. | Eligible for linking |
+| We have not removed `AuditService`. | Eligible for linking |
+| `AuditService` será removido após a migração. | Eligible for linking |
+| Se `AuditService` não existe, use o padrão. | Eligible for linking |
+
+These checks use short, local phrases. They do not validate a migration
+timeline or prove that a particular implementation satisfies an interface.
+Run `contractmesh sync` after updating. The first sync refreshes an older
+index even if no workspace files changed.
 
 Most cues use bounded text on the same line. Bold markers around a
 negation, as in **não** existe `LegacyPage`, preserve the negation. A

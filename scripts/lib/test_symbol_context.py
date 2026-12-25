@@ -84,6 +84,106 @@ Sem `OldContext`. Não reintroduzir `OldContext`.""")
         self.assertTrue(issues["OldContext"]["possible_contradiction"])
         self.assertNotIn("SessionContext", self.doc["symbol_mentions"])
 
+    def test_declaration_claims_flag_matching_code_in_both_languages(self):
+        claims = (
+            "The class `OldPanel` **no longer exists**.",
+            "A classe `OldPanel` deixou de existir no código.",
+            "The implementation of `OldPanel` has already been deleted.",
+            "There is no declaration of `OldPanel` in this repository.",
+            "`OldPanel` já foi removida do projeto.",
+            "The codebase does not define `OldPanel`.",
+            "Não há **definição** de `OldPanel` neste repositório.",
+            "No implementation of `OldPanel`.",
+            "O projeto não declara mais `OldPanel`.",
+            "`OldPanel` não existe mais.",
+            "Este repositório não implementa `OldPanel`.",
+            "A implementação de `OldPanel` foi excluída.",
+            "This repo  no longer declares `OldPanel`.",
+            "Não existe uma implementação de `OldPanel`.",
+            "We deleted `OldPanel` from our codebase.",
+        )
+        self.write("src/view.tsx", "export function OldPanel() {}")
+        for claim in claims:
+            with self.subTest(claim=claim):
+                issue = self.build("## Inventory\n" + claim).get("OldPanel")
+                self.assertIsNotNone(issue)
+                self.assertTrue(issue["possible_contradiction"])
+                self.assertEqual(issue["evidence"], "absence on document line 2")
+                self.assertEqual(issue["candidates"], ["src/view.tsx"])
+                self.assertEqual([c["symbol"] for c in self.conflicts], ["OldPanel"])
+                self.assertEqual(self.report["symbol_review"]["pending"], 1)
+                self.assertFalse(self.doc["code_anchors"])
+
+    def test_other_subjects_and_non_assertions_keep_the_link(self):
+        self.write("src/service.py", "class AuditService:\n    pass")
+        for text in (
+            "The print method no longer exists on `AuditService`.",
+            "The registry entry for `AuditService` has been deleted.",
+            "The registry entry for `AuditService` has been removed.",
+            "A instância de `AuditService` já foi removida.",
+            "A instância de `AuditService` foi removida.",
+            "`AuditService` was removed from the registry.",
+            "We removed `AuditService` from the session.",
+            "The repository does not declare `AuditService`.publish.",
+            "Não há instância de `AuditService` na requisição.",
+            "The caller does not define `AuditService`.",
+            "The request has no `AuditService`.",
+            "Não há `AuditService` na sessão.",
+            "There is no `AuditService` on this request.",
+            "No `AuditService` is attached to the request.",
+            "There is no `AuditService` in the optional registry.",
+            "There is no `AuditService`?",
+            "The class `AuditService` has not been deleted.",
+            "We have not removed `AuditService`.",
+            "A classe `AuditService` não deixou de existir.",
+            "`AuditService` será removido depois da migração.",
+            "The class `AuditService` will be deleted.",
+            "If `AuditService` no longer exists, create a new one.",
+            "If `AuditService` was removed, check the migration.",
+            "Se `AuditService` não existe, use o padrão.",
+            "If there is no `AuditService`, check the configuration.",
+            "Verify whether the repository defines `AuditService`.",
+            "Se não há definição de `AuditService`, interrompa o processo.",
+            "There is no implementation of `AuditService` in the optional registry.",
+            "`AuditService` no longer exists in the session.",
+            "A classe `AuditService` deixou de existir?",
+            "The repository does not declare a default for `AuditService`.",
+        ):
+            with self.subTest(text=text):
+                self.assertNotIn("AuditService", self.build(text))
+                self.assertEqual(self.impacted("AuditService"), [self.doc["path"]])
+                self.assertFalse(self.conflicts)
+
+    def test_declaration_absence_preserves_precedence_and_scope(self):
+        self.write("src/service.py", "class AuditService:\n    pass\nclass LogService:\n    pass")
+        body = """---
+related_anchors:
+  - LogService
+---
+If needed, use AuditService. The class AuditService no longer exists.
+| The repository does not declare `LogService` | No definition of `MissingService` |
+"""
+        issues = self.build(body)
+        self.assertFalse(self.conflicts)
+        self.assertEqual(len(self.doc["code_anchors"]), 2)
+        self.assertEqual(issues["MissingService"]["category"], "absence")
+        self.assertNotIn("possible_contradiction", issues["MissingService"])
+        mentions = self.doc["symbol_mentions"]
+        self.assertEqual([m["category"] for m in mentions["AuditService"]], ["reference", "absence"])
+        self.assertEqual([m["category"] for m in mentions["LogService"]], ["reference", "absence"])
+
+    def test_removal_lists_share_negation_and_keep_version_scope(self):
+        issues = self.build("""We removed `One` and `Two` from the repository.
+We have not removed `Three`, `Four` or `Five`.
+We removed `Six` and `Seven` from the registry.
+The service `Eight` was removed in v2.1.
+In v3 `Nine` was removed.
+""")
+        for name in ("One", "Two", "Eight", "Nine"):
+            self.assertEqual(issues[name]["category"], "absence", name)
+        for name in ("Three", "Four", "Five", "Six", "Seven"):
+            self.assertEqual(issues[name]["category"], "unclassified", name)
+
     def test_runtime_cues_are_scoped_to_the_current_mention(self):
         self.write("src/views.tsx", "function SessionState() {}\nfunction OldPanel() {}")
         for text in (

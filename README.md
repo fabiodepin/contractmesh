@@ -360,11 +360,12 @@ Both require review. Neither measure raised a false alarm in the 14 compatible c
 Run `python -m scripts.benchmark` from an installed source checkout to
 reproduce the results.
 
-How well does that carry over to new cases? On a separate
-[generalization benchmark](benchmarks/README.md#generalization-v1), the
-same engine flagged **19 of 40 risks** directly and **21 of 40** including
-advisories. It raised no false alarms on the 40 compatible examples, but
-15 of those checks were inconclusive. Run
+The first run on the separate [generalization benchmark](benchmarks/README.md#generalization-v1)
+flagged **21 of 40 risks** including advisories. After improving how the
+engine recognizes claims about missing declarations, the development
+checkout flags **26 of 40** directly and **28 of 40** including advisories
+on those same cases. There were no false alarms on the 40 compatible
+examples, though 15 checks were inconclusive. Run
 `python -m scripts.benchmark --dataset generalization` to inspect the misses.
 
 ## Spec-driven development
