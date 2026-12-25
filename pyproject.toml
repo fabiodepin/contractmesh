@@ -25,7 +25,7 @@ dependencies = []
 
 [project.optional-dependencies]
 # FastMCP API used by contractmesh.mcp.server — mcp 2.x removed mcp.server.fastmcp.
-mcp = ["mcp>=1.2.0,<2"]
+mcp = ["mcp>=1.2.0,<3"]
 
 [project.urls]
 Homepage = "https://github.com/fabiodepin/contractmesh"
