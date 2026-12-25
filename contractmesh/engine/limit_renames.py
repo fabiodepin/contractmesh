@@ -34,7 +34,7 @@ def _python_shape(text: str, name: str, line: int):
     return ast.dump(tree), sorted(uses)
 
 
-def _java_shape(text: str, name: str, line: int):
+def java_field_shape(text: str, name: str, line: int):
     """Restrict Java to a static final field and simple reads in otherwise identical source."""
     lines = masked_lines("source.java", text)
     raw = text.split("\n")
@@ -89,7 +89,7 @@ def infer_rename(path: str, before: str, after: str, old: dict, new: dict,
             or "\ufffd" in before or "\ufffd" in after
             or re.search(rf"\b{replacement}\b", before) or re.search(rf"\b{name}\b", after)):
         return None
-    shape = _python_shape if path.endswith(".py") else _java_shape
+    shape = _python_shape if path.endswith(".py") else java_field_shape
     previous_value, previous_line = old[name]
     value, line = new[replacement]
     try:

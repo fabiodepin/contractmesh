@@ -24,7 +24,8 @@ def _evidence(report: dict):
             yield f"Obligation {_code(check['id'])} **{check['status']}** " + ", ".join(paths[:3])
     for item in report["code_limits"]:
         if item["potential_conflict"]:
-            yield (f"Potential conflict at {_location(item)} — {_code(item['name'])} "
+            label = f"{item['clamp']} inlined {item['name']}" if "clamp" in item else item["name"]
+            yield (f"Potential conflict at {_location(item)} — {_code(label)} "
                    f"{item['previous']} → {item['value']}, destination {_location(item['evidence'])}")
     for item in report.get("inferred_renames", []):
         risk = "possible conflict" if item["potential_conflict"] else "verify binding"

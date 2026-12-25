@@ -139,7 +139,8 @@ def _lines(report: dict):
     for item in report["code_limits"]:
         source = item["evidence"]
         state = "Potential conflict" if item["potential_conflict"] else "Compared"
-        yield (f"  {state}  {item['path']}:{item['line']}  {item['name']}  "
+        label = f"{item['clamp']} inlined {item['name']}" if "clamp" in item else item["name"]
+        yield (f"  {state}  {item['path']}:{item['line']}  {label}  "
                f"{item['previous']} -> {item['value']}  {source['path']}:{source['line']}")
     for item in report.get("inferred_renames", []):
         source = item["evidence"]

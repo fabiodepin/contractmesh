@@ -213,7 +213,8 @@ class AssistedDraftTests(unittest.TestCase):
 
     def test_multiline_limits_require_all_citations_and_a_complete_literal(self):
         for rhs, expected in (("40\n + 10", ["contradicted", "supported", "insufficient_evidence"]),
-                              ("40\n * 2", ["insufficient_evidence"] * 3),
+                              ("40\n * 2", ["contradicted", "contradicted", "insufficient_evidence"]),
+                              ("40\n * count", ["insufficient_evidence"] * 3),
                               ("\n 050", ["supported", "contradicted", "insufficient_evidence"])):
             with self.subTest(rhs=rhs):
                 self.put(CODE, SERVICE.replace("MAX_SIZE = 40", "MAX_SIZE = " + rhs))
@@ -228,7 +229,7 @@ class AssistedDraftTests(unittest.TestCase):
                 report = self.cli("--proposal", "-", stdin=json.dumps(proposal))["verification"]
                 self.assertEqual([rule["status"] for rule in report["rules"]], expected)
                 self.assertEqual(report["rules"][2]["reason"], "missing_definition")
-                self.assertEqual(report["rules"][0]["evidence"], [] if "*" in rhs else refs)
+                self.assertEqual(report["rules"][0]["evidence"], [] if "count" in rhs else refs)
 
     def test_annotation_requires_the_exact_field_annotation_and_constant(self):
         path = "api/src/main/java/BulkRequest.java"

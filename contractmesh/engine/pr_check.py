@@ -17,6 +17,7 @@ from .git_workspace_tools import GitCommandError
 from .index_policy import load_index_policy
 from .integer_literals import assignments
 from .limit_renames import infer_rename
+from .limit_values import inlined_java_limit, python_module_limits
 from .obligations import CompletionCheckError, WorkspaceState, completion_check, load_workspace_state
 from .obligations.registry_loader import load_obligation_registry
 from .pr_snapshot import Snapshot, build_snapshot
@@ -35,12 +36,14 @@ class _Skipped(NamedTuple):
 
 
 def _literals(path: str, text: str, *, skipped: dict[str, _Skipped] | None = None) -> dict:
-    """Recognize unique literals. Record unsupported assignments without evaluating them."""
+    """Read complete integer limits and retain gaps for ambiguous values."""
     values = defaultdict(list)
     for entry in assignments(path, masked_lines(path, text)):
         values[entry.name].append(entry)
-    literals = {}
+    literals = python_module_limits(text, values) if path.endswith(".py") else {}
     for name, entries in values.items():
+        if name in literals:
+            continue
         value, line = entries[0].value, entries[0].lines[0]
         if len(entries) == 1 and value is not None:
             literals[name] = (value, line)
@@ -69,6 +72,9 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
         changed = {k for k in old if k not in new or old[k][0] != new[k][0]}
         changed.update(k for k, gap in baseline_gaps.items()
                        if k not in skipped or gap.expressions != skipped[k].expressions)
+        inline = None if changed else inlined_java_limit(path, previous[path], current, old)
+        if inline:
+            changed.add(inline["name"])
         if not changed:
             continue
         rename = None
@@ -85,6 +91,8 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                 if len(names) != 1 or names[0] not in changed:
                     continue
                 name = names[0]
+                if inline and inline["rule"] != rule.rule:
+                    continue
                 evidence = {"path": doc["path"], "line": source["line"],
                             "doc_id": doc_id, "trust_level": doc["trust_level"]}
                 if name in baseline_gaps:
@@ -111,10 +119,11 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                     coverage.skipped(path, gap.reason if gap else "removed_or_renamed", name=name,
                                      line=gap.line if gap else None, evidence=evidence)
                     continue
-                value, line = new[name]
+                value, line = (inline["value"], inline["line"]) if inline else new[name]
                 coverage.checked(path, "code_limit")
                 comparisons.append({
                     "path": path, "line": line, "name": name, "previous": old[name][0], "value": value,
+                    **({"clamp": inline["clamp"], "declaration_line": inline["declaration_line"]} if inline else {}),
                     "rule": rule.rule, "limit": rule.value, "unit": rule.unit,
                     "potential_conflict": violates_bound(rule.rule, value, rule.value),
                     "evidence": evidence,

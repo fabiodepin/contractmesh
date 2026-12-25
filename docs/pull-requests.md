@@ -66,17 +66,39 @@ contract, implementation and tests together.
    Unsupported expressions, renamed constants, arbitrary behavior and unindexed files
    need separate review. Keep running the application's tests.
 
-In the development checkout, both revisions must supply a complete integer
-literal or a supported sum. Java and Python support addition of up to eight
-nonnegative integer literals, at most four levels of parentheses and up to
-256 characters in the normalized expression. The final value must fit in
-nine decimal digits. The engine reads the tokens without running project code.
+### Integer limits
+
+In the development checkout, the engine checks both revisions without
+running project code. Java and Python support addition and multiplication.
+Python also supports floor division (`//`) and shifts (`<<` and `>>`) by
+0 through 29 bits. Standard precedence applies. For example, Python
+`60 // 2 + 95` yields 125. In Java `//` starts a comment.
+
+Arithmetic is limited to eight nonnegative integer literals, four levels
+of parentheses and 256 characters in the normalized expression. Every
+intermediate and final value must fit in nine decimal digits. Division by
+zero, unsupported operators and incomplete expressions leave a gap.
 A Java `75` followed by `+ 50;` on the next line yields 125. If the linked
 maximum is 80, the PR gets `review` by default and `blocked` with
 `--fail-on-conflict`, even if the proposal asks for only 60.
 
-Python `60 // 2`, Java `120 - 60` and expressions that depend on a variable
-or function produce `unsupported_expression`. If the base assignment itself cannot
+The PR check also recognizes three narrow patterns.
+
+- A Python module can initialize a limit with `min` or `max` of two to
+  eight integer literals. The check inspects the syntax tree and requires
+  a simple module preamble so earlier code cannot redefine the function.
+- Consecutive assignments to the same Python module name can establish a
+  final value. All writes must be simple, readable and unconditional.
+  The checker requires a later read and rejects earlier reads, intervening
+  statements and ambiguous bindings. It cites the final assignment.
+- A Java PR can replace the only read of a `static final` integer field
+  in `return Math.min(count, MAX_ITEMS);` with a literal. The checker
+  requires a single changed line, the same method parameter and a matching
+  upper bound. `Math.max` works for lower bounds. The report includes
+  `clamp` and `declaration_line` and points `line` at the return statement.
+
+Python `60 / 2`, Java `120 - 60` and expressions that depend on a variable
+or project function produce `unsupported_expression`. If the base assignment itself cannot
 be read, a changed limit gets `unsupported_baseline` with `baseline_reason`
 and `baseline_line`. Neither case contributes a comparison or blocks a PR
 by itself. Unchanged expressions do not create gaps on unrelated edits.
@@ -125,7 +147,7 @@ context for its feature without counting toward changed paths.
 | `not_assessed` | No path received a supported check. |
 
 For example, a page imports the required shell and a service changes
-`MAX_ITEMS = 80` to `MAX_ITEMS = 5 * 25`. The shell check passes. For a
+`MAX_ITEMS = 80` to `MAX_ITEMS = 5 * batch_size`. The shell check passes. For a
 linked limit of 80, the service gets `unsupported_expression` with the
 location of the rule. The engine does not evaluate the expression. The
 report shows `partial` (1/2 paths) and requests `review` even with

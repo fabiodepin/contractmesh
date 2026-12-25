@@ -25,9 +25,11 @@ _JAVA = re.compile(
 _CONTINUATION = re.compile(r"[-+*/%&|^<>=!?:.,(\[]|(?:as|in|instanceof|satisfies)\b")
 _MAX_LOOKAHEAD = 32
 _MAX_VALUE = 999_999_999
-_MAX_SUM_LENGTH = 256
+_MAX_EXPRESSION = 256
 _MAX_TERMS = 8
 _MAX_DEPTH = 4
+_PRECEDENCE = {"<<": 1, ">>": 1, "+": 2, "*": 3, "//": 3}
+_TOKEN = re.compile(r"[0-9][a-zA-Z0-9_]*|<<|>>|//|\S")
 
 
 def _integer_value(path: str, token: str) -> int | None:
@@ -54,39 +56,58 @@ def _integer_value(path: str, token: str) -> int | None:
     return value if value <= _MAX_VALUE else None
 
 
-def _assignment_value(path: str, expression: str) -> int | None:
-    """Read a literal or a bounded sum. Consume every token without running source code."""
-    if "+" not in expression:
+def integer_expression(path: str, expression: str) -> int | None:
+    """Parse complete, nonnegative integer expressions. Never execute source."""
+    if not path.endswith((".java", ".py")) or expression.isalnum():
         return _integer_value(path, expression)
-    if len(expression) > _MAX_SUM_LENGTH or not path.endswith((".java", ".py")):
+    if len(expression) > _MAX_EXPRESSION:
         return None
+    tokens = iter(_TOKEN.findall(expression))
+    token = next(tokens, "")
+    terms = 0
 
-    # Nonnegative integer addition needs no precedence or evaluation stack.
-    # The fallback token ensures that unknown syntax cannot disappear.
-    total = terms = depth = 0
-    need_operand = True
-    for token in re.findall(r"[0-9][a-zA-Z0-9_]*|\S", expression):
-        if need_operand:
-            if token == "(":
-                depth += 1
-                if depth > _MAX_DEPTH:
-                    return None
-                continue
-            value = _integer_value(path, token)
-            if value is None:
+    def parse(minimum: int, depth: int) -> int | None:
+        nonlocal token, terms
+        if token == "(":
+            if depth >= _MAX_DEPTH:
                 return None
-            total += value
-            terms += 1
-            if terms > _MAX_TERMS or total > _MAX_VALUE:
+            token = next(tokens, "")
+            value = parse(1, depth + 1)
+            if token != ")":
                 return None
-            need_operand = False
-        elif token == ")" and depth:
-            depth -= 1
-        elif token == "+":
-            need_operand = True
         else:
+            terms += 1
+            value = _integer_value(path, token)
+        if value is None or terms > _MAX_TERMS:
             return None
-    return total if not need_operand and depth == 0 else None
+        token = next(tokens, "")
+        while (precedence := _PRECEDENCE.get(token, 0)) >= minimum:
+            op = token
+            if op not in ("+", "*") and not path.endswith(".py"):
+                return None
+            token = next(tokens, "")
+            # Operators at the same precedence associate left to right.
+            right = parse(precedence + 1, depth)
+            if right is None:
+                return None
+            if op == "+":
+                value += right
+            elif op == "*":
+                value *= right
+            elif op == "//":
+                if not right:
+                    return None
+                value //= right
+            else:
+                if right > 29:
+                    return None
+                value = value << right if op == "<<" else value >> right
+            if value > _MAX_VALUE:
+                return None
+        return value
+
+    result = parse(1, 0)
+    return result if not token else None
 
 
 def _nesting(line: str) -> int:
@@ -141,5 +162,5 @@ def assignments(path: str, lines: list[str]) -> Iterator[Assignment]:
         constant = path.endswith(".py") or bool(re.search(r"\b(?:const|final|val)\b", modifiers))
         value = None
         if expression.endswith(";") or not path.endswith((".java", ".php")):
-            value = _assignment_value(path, expression.removesuffix(";").strip())
+            value = integer_expression(path, expression.removesuffix(";").strip())
         yield Assignment(name, value, locations, constant, expression)

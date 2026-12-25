@@ -128,20 +128,30 @@ recognizes more claims about missing declarations in English and
 Portuguese. The inputs, labels and baseline are unchanged. These
 numbers measure progress on known cases.
 
-| Measure | First run | After the context change |
-|---|---:|---:|
-| Strict detections | 19/40 | 26/40 |
-| Including advisories | 21/40 | 28/40 |
-| Symbol risks flagged | 3/10 | 10/10 |
-| Pairs separated including advisories | 18/40 | 25/40 |
-| False alarms including advisories | 0/40 | 0/40 |
-| Inconclusive controls | 15/40 | 15/40 |
-| Assessed | 51/80 | 51/80 |
+| Measure | First run | After the context change | After the limit changes |
+|---|---:|---:|---:|
+| Strict detections | 19/40 | 26/40 | 32/40 |
+| Including advisories | 21/40 | 28/40 | 34/40 |
+| Symbol risks flagged | 3/10 | 10/10 | 10/10 |
+| Pairs separated including advisories | 18/40 | 25/40 | 31/40 |
+| False alarms including advisories | 0/40 | 0/40 | 0/40 |
+| Inconclusive controls | 15/40 | 15/40 | 9/40 |
+| Assessed | 51/80 | 51/80 | 63/80 |
 
 In seven cases a bare link became a possible contradiction. That explains
 why detection improved while coverage stayed constant. All ten compatible
-symbol mentions still link to their declarations. The remaining 12 misses
-including advisories are four drafts and eight PRs with inconclusive checks.
+symbol mentions still link to their declarations.
+
+The [integer limit checks](../docs/pull-requests.md#integer-limits) then
+resolved both sides of six more pairs. Drafts now distinguish products
+and floor division. PR checks cover shifts, literal `max` calls, a final
+assignment before use and a Java return that replaces the referenced
+constant with a number. All six violations triggered strict alerts.
+
+Six risks still lack a signal. Two involve draft wording or incomplete
+citations, three involve quantities in proposals, and one combines a
+rename with a local alias. The two specific advisories and one strict alert
+still have inconclusive controls.
 
 ### Comparing future changes
 

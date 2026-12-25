@@ -361,11 +361,11 @@ Run `python -m scripts.benchmark` from an installed source checkout to
 reproduce the results.
 
 The first run on the separate [generalization benchmark](benchmarks/README.md#generalization-v1)
-flagged **21 of 40 risks** including advisories. After improving how the
-engine recognizes claims about missing declarations, the development
-checkout flags **26 of 40** directly and **28 of 40** including advisories
+flagged **21 of 40 risks** including advisories. After improving declaration
+and limit checks, the development checkout flags **32 of 40** directly
+and **34 of 40** including advisories
 on those same cases. There were no false alarms on the 40 compatible
-examples, though 15 checks were inconclusive. Run
+examples, though nine checks were inconclusive. Run
 `python -m scripts.benchmark --dataset generalization` to inspect the misses.
 
 ## Spec-driven development
@@ -444,8 +444,8 @@ Review changes against the destination version of docs/contracts/catalog.md
   Potential conflict  src/catalog.py:1  MAX_PAGE_ROWS  500 -> 1000  docs/contracts/catalog.md:15
 ```
 
-This comparison requires a changed integer constant named in a linked
-decision. The check also evaluates [contract obligations](docs/obligations-model.md),
+This comparison requires an integer constant named in a linked decision.
+The check also evaluates [contract obligations](docs/obligations-model.md),
 lists required reviews, and validates changed proposals. It uses a temporary
 index built with the destination's committed `contractmesh.yml`.
 
@@ -469,9 +469,12 @@ Partial coverage requests `review` even when every completed check passes.
 [See CI setup and exit codes](docs/pull-requests.md).
 
 **In the development checkout**, a Java or Python change from `MAX_ITEMS = 80`
-to `MAX_ITEMS = 100 + 25` triggers a conflict with a linked maximum of 80,
-even when the accompanying proposal stays within the limit. For expressions
-such as `MAX_ITEMS = 5 * 25`, ask the IDE agent to compare the change with
+to `MAX_ITEMS = 5 * 25` triggers a conflict with a linked maximum of 80,
+even when the accompanying proposal stays within the limit. A Java PR can
+also leave the field unchanged and replace its only use in
+`return Math.min(count, MAX_ITEMS);` with a literal. The
+[limit check](docs/pull-requests.md#integer-limits) reports the return line.
+For expressions such as `MAX_ITEMS = 5 * batch_size`, ask the IDE agent to compare the change with
 the decision and cite both lines. Its opinion can request review while
 coverage stays unchanged.
 

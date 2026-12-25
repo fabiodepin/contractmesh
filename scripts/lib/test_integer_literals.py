@@ -40,15 +40,15 @@ class IntegerLiteralTests(unittest.TestCase):
         self.assertEqual(len(masked), len(source))
         self.assertEqual([line.rstrip() for line in masked.splitlines()],
                          ["", "", "", "label =", "MAX_SIZE = 60 // 2 + 95"])
-        self.check_readers("py", source, None, 60, lines=(5,))
-        self.check_readers("py", "MAX_SIZE = 120 // 2", None, 120)
-        self.check_readers("py", "MAX_SIZE = 120\f // 2", None, 120)
+        self.check_readers("py", source, 125, 125, lines=(5,))
+        self.check_readers("py", "MAX_SIZE = 120 // 2", 60, 60)
+        self.check_readers("py", "MAX_SIZE = 120\f // 2", 60, 60)
         self.check_readers("py", "MAX_SIZE = 60 \\\n    + 95", None, 60)
         self.check_readers("py", "MAX_SIZE: int = 60 # // 2 + 95", 60, 60)
 
     def test_terminators_comments_and_continuations(self):
         for right, prefix in (("75\n + getLimit();", 75), ("120 // explanation\n\n /* comment */ - 60;", 120),
-                              ("80\n * 2;", 80), ("80", 80), ("80.5;", 80)):
+                              ("80\n * factor;", 80), ("80", 80), ("80.5;", 80)):
             with self.subTest(right=right):
                 self.check_readers("java", "static final int MAX_SIZE = " + right, None, prefix)
         self.check_readers("java", "static final int MAX_SIZE = 75 /* note */\n ;", 75, 75)
@@ -69,16 +69,28 @@ class IntegerLiteralTests(unittest.TestCase):
         self.check_readers("java", "final int MAX_SIZE = 75\n + 50;", 125, 125, lines=(1, 2))
         self.check_readers("java", "final long MAX_SIZE = 0100L /* + 90 */ + 0x10;", 80, 80)
 
-    def test_addition_never_executes_or_ignores_unsupported_terms(self):
+    def test_precedence_intermediate_values_and_language_specific_operators(self):
+        for expression, value in (("2 * 15", 30), ("95 // 4", 23), ("100 // 7 * 2", 28),
+                                  ("3 + 5 * 2", 13), ("(3 + 5) * 2", 16), ("2 << 1 + 3", 32),
+                                  ("1 + 3 << 3 >> 1", 16), ("0b11 * 0x20 // 0o10", 12),
+                                  ("1 << 29", 536870912), ("0 * 100", 0)):
+            with self.subTest(expression=expression):
+                self.check_readers("py", f"MAX_SIZE = {expression}", value, value)
+        self.check_readers("py", "MAX_SIZE = (7 *\n 10 // 3)", 23, 23, lines=(1, 2))
+        self.check_readers("java", "final long MAX_SIZE = 010L +\n 2 * 3;", 14, 14, lines=(1, 2))
+        self.check_readers("java", "final int MAX_SIZE = 60 // 2\n ;", 60, 60)
+
+    def test_arithmetic_never_executes_or_ignores_unsupported_terms(self):
         for expr in ("1 + fn()", "1 + OTHER", "1 + True", "1 + '40'", "1 + 2 + 'x'",
-                     "1 + 2 * 3", "1 + 2 // 3", "1 + 2 - 3", "1 + -2", "1 ++ 2", "+1 + 2",
+                     "1 // 0", "1 // (2 * 0)", "1 << 999999999", "1 ** 2", "1 / 2", "1 < < 3",
+                     "1 << 30 >> 1", "500000000 * 2 // 10", "1 << -2", "1 + 2 - 3", "1 + -2", "1 ++ 2", "+1 + 2",
                      "1 + 0.5", "1 + 2e3", "1 + 0100", "1 + 0x", "1 +", "1 + ()",
                      "1 + (2", "1 + 2)", "1 + 2(3)", "1 + 2; OTHER = 1", "1 + 2 if ok else 3",
                      "999999999 + 1", "1+" * 8 + "1", "(" * 5 + "1 + 2" + ")" * 5,
                      "1" + " " * 260 + "+ 2"):
             with self.subTest(expr=expr):
                 self.check_readers("py", f"MAX_SIZE = {expr}", None, 1)
-        for rhs in ("1 + 2", "1 + 2\n * 3;", "1 + 08;", "1 + 2.0;", "1 + 2 + 0xffffffff;"):
+        for rhs in ("1 + 2", "1 + 2\n * n;", "1 << 2;", "1 + 08;", "1 + 2.0;", "1 + 2 + 0xffffffff;"):
             with self.subTest(rhs=rhs):
                 self.check_readers("java", "final int MAX_SIZE = " + rhs, None, 1)
 

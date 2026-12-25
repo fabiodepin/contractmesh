@@ -301,7 +301,7 @@ includes a reason, the primary lines used and `unchecked_citations`.
 
 | Example claim | Required citations |
 | --- | --- |
-| `MAX_SIZE = 40` | Unique constant declaration with a literal or supported sum |
+| `MAX_SIZE = 40` | Unique constant declaration with a literal or supported arithmetic expression |
 | `size > 40 triggers BatchException` | Matching guard, adjacent throw and any named limit declaration |
 | `Reject size above 40.` or `Rejeitar size acima de 40.` | Matching operand, comparison, throw and any named limit declaration |
 | `Never reject size above 40.` or `Nunca rejeitar size acima de 40.` | A matching rejection contradicts the claim |
@@ -325,10 +325,11 @@ that the service accepts a request.
 Only simple, complete statements with matching source identifiers qualify.
 For a Java declaration split after `=`, cite both the line naming the
 constant and the line with its value. For example, `MAX_SIZE =` followed
-by `1_000;` can support `MAX_SIZE = 1000`. For a [bounded Java or Python sum](pull-requests.md),
+by `1_000;` can support `MAX_SIZE = 1000`. For [bounded arithmetic](pull-requests.md#integer-limits),
 cite the declaration and every line containing an operand. The verifier
-reads the source again. Python `120 // 2` and Java `120 - 60` leave
-the value unknown, even when the first number matches a proposed rule.
+reads the source again. Python `95 // 4` yields 23 and `2 * 15` yields 30.
+Java `120 - 60` and Python `120 / 2` leave the value unknown. Drafts
+still require a unique declaration and do not resolve calls or reassignments.
 Keep exceptions and business context in the draft even when they need
 manual review. These checks cannot establish runtime behavior, test coverage
 or business intent. The generated Markdown records the result next to the

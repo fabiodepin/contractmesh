@@ -13,6 +13,7 @@ from pathlib import Path
 
 from contractmesh.cli.main import main
 from contractmesh.engine.limit_renames import infer_rename
+from contractmesh.engine.limit_values import inlined_java_limit
 from contractmesh.engine.pr_check import _literals, check_pull_request
 from contractmesh.engine.pr_report import markdown_report
 from contractmesh.paths import templates_dir
@@ -36,6 +37,33 @@ OBLIGATION = """obligations:
     severity: block
     evidence_mode: structural
 """
+
+
+class InlineLimitTests(unittest.TestCase):
+    def test_verify_upper_and_lower_direction_and_reject_unrelated_changes(self):
+        path = "Fetch.java"
+        original = ("class Fetch {\n    private static final int MIN_COUNT = 16;\n"
+                    "    int fetch(int count) {\n        return Math.max(count, MIN_COUNT);\n    }\n}\n")
+
+        def change(source, value="8"):
+            updated = source.replace("count, MIN_COUNT", "count, " + value)
+            return inlined_java_limit(path, source, updated, _literals(path, source))
+
+        item = change(original)
+        self.assertEqual((item["rule"], item["value"]), ("lower_bound", 8))
+        for source in (
+            "import other.Math;\n" + original,
+            original.replace("static final", "static"),
+            original.replace("int count", "int other"),
+            original.replace("int fetch", "int copy = MIN_COUNT;\n    int fetch"),
+            original.replace("return", "/* return").replace("COUNT);", "COUNT); */"),
+            original.replace("int fetch", "Object Math;\n    int fetch"),
+        ):
+            with self.subTest(source=source):
+                self.assertIsNone(change(source))
+        for token in ("16", "count", "1_000_000_000", "08", "8L + 10", "Other.MIN_COUNT"):
+            with self.subTest(token=token):
+                self.assertIsNone(change(original, token))
 
 
 class RenameEvidenceTests(unittest.TestCase):
@@ -132,7 +160,7 @@ class PullRequestTests(unittest.TestCase):
         return code, output.getvalue()
 
     def test_agent_verifies_citations_and_never_promotes_or_blocks(self):
-        self.write(CODE, self.read(CODE).replace("= 80", "= 5 * 25"))
+        self.write(CODE, self.read(CODE).replace("= 80", "= 5 * batch_size"))
         self.write(RULE, self.read(RULE).replace("Maximum 80", "Maximum 9000"))
         self.write("secrets/private.txt", "PRIVATE DATA")
         self.commit()
@@ -142,7 +170,7 @@ class PullRequestTests(unittest.TestCase):
         packet = result["semantic_review"]
         for hidden in ("PRIVATE DATA", "private.txt", "UNCOMMITTED", "Maximum 9000"):
             self.assertNotIn(hidden, json.dumps(packet))
-        change = next(row for row in packet["changes"] if "5 * 25" in row["text"])
+        change = next(row for row in packet["changes"] if "5 * batch_size" in row["text"])
         rule = next(row for row in packet["decisions"] if "Maximum 80" in row["text"])
         finding = {"change_id": change["id"], "decision_id": rule["id"],
                    "verdict": "potential_conflict", "explanation": "private rationale"}
@@ -155,7 +183,7 @@ class PullRequestTests(unittest.TestCase):
         markdown = markdown_report(advised)
         self.assertIn(RULE, markdown)
         self.assertNotIn("private rationale", markdown)
-        self.assertNotIn("5 * 25", markdown)
+        self.assertNotIn("5 * batch_size", markdown)
         with patch("sys.stdin", io.StringIO(json.dumps(feedback))):
             self.assertEqual(self.cli("--agent-review", "-", "--markdown"), (0, markdown))
         for invalid in ({"snapshot": "old"}, {"findings": []}, {"findings": [finding, finding]},
@@ -171,7 +199,8 @@ class PullRequestTests(unittest.TestCase):
         for value, verdict, expected in (("120", "no_conflict_detected", "blocked"),
                                          ("40", "uncertain", "review"),
                                          ("100+25", "no_conflict_detected", "blocked"),
-                                         ("40*2", "no_conflict_detected", "not_assessed")):
+                                         ("45*2", "no_conflict_detected", "blocked"),
+                                         ("40*factor", "no_conflict_detected", "not_assessed")):
             self.write(CODE, "MAX_ITEMS = " + value + "\nclass ExampleService: pass\n")
             self.commit()
             packet = self.check(agent=True)["semantic_review"]
@@ -263,7 +292,7 @@ class PullRequestTests(unittest.TestCase):
             ("src/ex.py", "'''\nMAX_ITEMS = 900\n'''\n"),
             ("src/ex.java", "/*\nstatic final int MAX_ITEMS = 900;\n*/\n"),
             ("src/ex.ts", "const s = `\nMAX_ITEMS = 900\n`;\n"),
-            ("src/ex.java", "static final int MAX_ITEMS = 9 * 100;"),
+            ("src/ex.java", "static final int MAX_ITEMS = 9 * factor;"),
             ("src/ex.py", "MAX_ITEMS = 900\nMAX_ITEMS = 800"),
         ):
             with self.subTest(path=path, text=text):
@@ -271,9 +300,77 @@ class PullRequestTests(unittest.TestCase):
         value = _literals("src/ex.java", "// comment\nstatic final int MAX_ITEMS = 900; // rows\n")
         self.assertEqual(value["MAX_ITEMS"], (900, 2))
 
+    def test_python_min_max_require_literal_arguments_and_unshadowed_builtins(self):
+        for rhs, result in (("max(16, 0x64)", 100), ("min(80, 90, 70)", 70)):
+            self.assertEqual(_literals(CODE, f"MAX_ITEMS = {rhs}"), {"MAX_ITEMS": (result, 1)})
+        for prefix in ("max = helper", "from custom import max", "from custom import *",
+                       "def max(a, b): return a", "import utils as max", "globals()['max'] = custom"):
+            with self.subTest(prefix=prefix):
+                self.assertNotIn("MAX_ITEMS", _literals(CODE, prefix + "\nMAX_ITEMS = max(1, 120)"))
+        for rhs in ("max(100)", "min(limit, 20)", "max(True, 80)", "max(80, 100, key=rank)",
+                    "max(10, '120')", "max(10, 30, 'x')", "max(1, read())", "obj.max(10, 30)",
+                    "max(80, 1000000000)", "max(10, 30) + 10", "max(1,2,3,4,5,6,7,8,9)"):
+            with self.subTest(rhs=rhs):
+                self.assertEqual(_literals(CODE, "MAX_ITEMS = " + rhs), {})
+
+    def test_python_reassignment_requires_an_unambiguous_later_read(self):
+        reader = "\ndef page(count):\n    return min(count, MAX_ITEMS)\n"
+        writes = "MAX_ITEMS = 80\n# final bound\nMAX_ITEMS = 30 * 4"
+        self.assertEqual(_literals(CODE, writes + reader), {"MAX_ITEMS": (120, 3)})
+        for source in (writes, writes + "\nMAX_ITEMS += 10" + reader, writes + "\ndel MAX_ITEMS" + reader,
+                       "MAX_ITEMS = 80\nif active:\n    MAX_ITEMS = 120" + reader,
+                       "MAX_ITEMS = 80\nsend(MAX_ITEMS)\nMAX_ITEMS = 125" + reader,
+                       "MAX_ITEMS = 80\ndef reset():\n    MAX_ITEMS = 120" + reader,
+                       "MAX_ITEMS = 80\nMAX_ITEMS = load()" + reader,
+                       writes + reader.replace("page(count)", "page(count, MAX_ITEMS)"),
+                       writes + "\nfrom settings import MAX_ITEMS" + reader):
+            with self.subTest(source=source):
+                skipped = {}
+                self.assertNotIn("MAX_ITEMS", _literals(CODE, source, skipped=skipped))
+                self.assertEqual(skipped["MAX_ITEMS"].reason, "multiple_assignments")
+
+    def test_python_limit_calls_and_reassignment_report_effective_lines(self):
+        reader = "\nclass ExampleService:\n    def page(self, count):\n        return min(count, MAX_ITEMS)\n"
+        for source, value, line in (("MAX_ITEMS = max(10, 121)", 121, 1),
+                                    ("MAX_ITEMS = 80\nMAX_ITEMS = 2 << 6", 128, 2),
+                                    ("MAX_ITEMS = 120\nMAX_ITEMS = 40", 40, 2)):
+            self.write(CODE, source + reader)
+            self.commit()
+            result = self.check(fail_on_conflict=True)
+            comparison, = result["code_limits"]
+            self.assertEqual((comparison["value"], comparison["line"]), (value, line))
+            self.assertEqual(result["status"], "blocked" if value > 80 else "passed")
+
+    def test_java_inlined_clamp_compares_the_actual_return(self):
+        path = "src/main/java/ExampleService.java"
+        (self.root / CODE).unlink()
+        source = ("public class ExampleService {\n    private static final int MAX_ITEMS = 80;\n"
+                  "    int page(int count) {\n        return Math.min(count, MAX_ITEMS);\n    }\n}\n")
+        self.write(path, source)
+        base = self.commit()
+        for argument, value in (("125", 125), ("0x40", 64)):
+            self.write(path, source.replace("count, MAX_ITEMS", "count, " + argument))
+            self.commit()
+            for strict in (False, True):
+                report = check_pull_request(self.root, base, fail_on_conflict=strict)
+                item, = report["code_limits"]
+                self.assertEqual((item["name"], item["previous"], item["value"]), ("MAX_ITEMS", 80, value))
+                self.assertEqual((item["clamp"], item["line"], item["declaration_line"]), ("Math.min", 4, 2))
+                self.assertEqual(report["status"], "passed" if value < 80 else "blocked" if strict else "review")
+                self.assertEqual(report["coverage"]["status"], "assessed")
+                if value > 80:
+                    self.assertIn("Math.min", markdown_report(report))
+        for replacement in ("Math.max(count, 125)", "Math.min(other, 125)", "Math.min(count, size())",
+                            "Math.min(count, 125) - 80", "Math.min(count, 125 + unknown)"):
+            self.write(path, source.replace("Math.min(count, MAX_ITEMS)", replacement))
+            self.commit()
+            report = check_pull_request(self.root, base, fail_on_conflict=True)
+            self.assertFalse(report["code_limits"])
+            self.assertEqual(report["status"], "not_assessed")
+
     def test_complete_assignments_in_both_revisions_and_modes(self):
         java = "src/main/java/ExampleService.java"
-        supported = {"0100": 64, "0x60": 96, "75\n + 50": 125, "80\n + 20": 100}
+        supported = {"0100": 64, "0x60": 96, "60 // 2 + 95": 125, "120 // 2": 60, "75\n + 50": 125, "80\n + 20": 100}
         for path, template, values in (
             (CODE, "MAX_ITEMS = {}\nclass ExampleService: pass\n", ("60 // 2 + 95", "120 // 2")),
             (java, "public class ExampleService {{\n static final int MAX_ITEMS = {};\n}}\n",
@@ -293,7 +390,7 @@ class PullRequestTests(unittest.TestCase):
                             comparison, = report["code_limits"]
                             self.assertEqual(comparison["previous"], 80)
                             self.assertEqual(comparison["value"], supported[expr])
-                            self.assertEqual(report["status"], "passed" if expr == "0100" else
+                            self.assertEqual(report["status"], "passed" if supported[expr] <= 80 else
                                              ("blocked" if strict else "review"))
                         else:
                             self.assertEqual(report["status"], "not_assessed")
@@ -330,12 +427,12 @@ class PullRequestTests(unittest.TestCase):
 
     def test_unsupported_baseline_only_leaves_a_gap_for_a_changed_assignment(self):
         self.write(RULE, self.read(RULE) + "| `pages` | Maximum 10 (`MAX_PAGES`) |\n")
-        self.write(CODE, "MAX_PAGES = 10\nMAX_ITEMS = (\n    80 // 2\n)\nclass ExampleService: pass\n")
+        self.write(CODE, "MAX_PAGES = 10\nMAX_ITEMS = (\n    80 / 2\n)\nclass ExampleService: pass\n")
         base = self.commit()
         self.write(CODE, self.read(CODE).replace("= 10", "= 7"))
         self.commit()
         self.assertEqual(check_pull_request(self.root, base)["status"], "passed")
-        self.write(CODE, self.read(CODE).replace("80 // 2", "80 // 3"))
+        self.write(CODE, self.read(CODE).replace("80 / 2", "80 / 3"))
         self.commit()
         result = check_pull_request(self.root, base, fail_on_conflict=True)
         self.assertEqual((result["status"], result["coverage"]["status"]), ("review", "partial"))
@@ -344,7 +441,7 @@ class PullRequestTests(unittest.TestCase):
                          ("MAX_ITEMS", "unsupported_baseline", 2))
 
     def test_unassessed_limit_is_visible_even_when_another_check_passes(self):
-        self.write(CODE, self.read(CODE).replace("MAX_ITEMS = 80", "MAX_ITEMS = 5 * 25"))
+        self.write(CODE, self.read(CODE).replace("MAX_ITEMS = 80", "MAX_ITEMS = 5 * batch_size"))
         self.commit()
         alone = self.check(fail_on_conflict=True)
         self.assertEqual(alone["status"], "not_assessed")

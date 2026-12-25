@@ -6,8 +6,8 @@ development checkout in a dedicated environment to try the new commands.
 
 ## Ask the IDE agent to review behavior
 
-Suppose a service replaces `MAX_ITEMS = 80` with `MAX_ITEMS = 5 * 25`.
-Multiplication is outside the automatic check. A developer can ask
+Suppose a service replaces `MAX_ITEMS = 80` with `MAX_ITEMS = 5 * batch_size`.
+The multiplier depends on another value. A developer can ask
 the IDE agent to read the diff and compare it to the approved limit.
 
 > Call `review_pull_request` with base `origin/main`. For each uncovered
@@ -36,7 +36,7 @@ as `feedback` with the same `base`, `head` and optional workspace `repo`.
       "change_id": "C1",
       "decision_id": "D1",
       "verdict": "potential_conflict",
-      "explanation": "The new expression yields 125 items, exceeding the approved maximum of 80."
+      "explanation": "A batch size above 16 would exceed the approved maximum of 80."
     }
   ]
 }

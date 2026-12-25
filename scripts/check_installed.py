@@ -253,6 +253,11 @@ async def check_changes(client):
     assert summed["status"] == "review" and summed["code_limits"] == blocked["code_limits"]
     write(SERVICE, service.replace("= 40", "= 40 * 2"))
     commit()
+    product = json.loads(cli(*pr, "--fail-on-conflict", exit_code=1))
+    assert product["code_limits"] == blocked["code_limits"]
+    assert (await call(client, "review_pull_request", base=base))["code_limits"] == product["code_limits"]
+    write(SERVICE, service.replace("= 40", "= 40 * factor()"))
+    commit()
     partial = json.loads(cli(*pr, "--fail-on-conflict"))
     assert partial["status"] == "review" and partial["coverage"]["status"] == "partial"
     assert any(g["reason"] == "unsupported_expression"
@@ -260,12 +265,12 @@ async def check_changes(client):
     brief = json.loads(cli(*pr, "--agent"))
     assert brief == await call(client, "review_pull_request", base=base)
     packet = brief["semantic_review"]
-    change = next(c for c in packet["changes"] if "40 * 2" in c["text"])
+    change = next(c for c in packet["changes"] if "40 * factor()" in c["text"])
     decision = next(d for d in packet["decisions"]
                     if d["id"] in change["decision_ids"] and "Maximum 40" in d["text"])
     feedback = {"snapshot": packet["snapshot"], "findings": [{
         "change_id": change["id"], "decision_id": decision["id"],
-        "verdict": "potential_conflict", "explanation": "The expression doubles the batch limit.",
+        "verdict": "potential_conflict", "explanation": "A factor above one could exceed the batch limit.",
     }]}
     advised = json.loads(cli(*pr, "--agent-review", "-", stdin=json.dumps(feedback)))
     assert advised == await call(client, "review_pull_request", base=base, feedback=feedback)
