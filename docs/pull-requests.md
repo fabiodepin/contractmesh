@@ -176,6 +176,22 @@ changes to control flow or missing reads leave the original gap unresolved.
 The scan skips files above 512,000 characters, files with 10,000 or more
 newlines and candidates with more than 32 read sites.
 
+For Python, the development checkout also recognizes a single local variable
+introduced during a rename. For example, a method returning
+`min(available, MAX_ITEMS)` might now contain only these two statements.
+
+```python
+limit = QUEUE_CAP
+return min(available, limit)
+```
+
+The checker compares the syntax trees after substituting the local read
+in memory. The rest of the tree must still match. The local must feed a
+direct return or a two-argument `min` or `max` with a parameter. Reassignment,
+shadowed builtins, extra uses and changed operations prevent inference.
+In `uses`, `baseline_line` identifies the original read, `alias_line` the
+new assignment and `line` the read in the return statement.
+
 An inferred rename requests `review`. It leaves an `inferred_rename` gap,
 adds no deterministic comparison and cannot block on its own, even with
 `--fail-on-conflict`. Other blocking checks still apply. Inspect the usage

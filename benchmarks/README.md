@@ -128,15 +128,15 @@ recognizes more claims about missing declarations in English and
 Portuguese. The inputs, labels and baseline are unchanged. These
 numbers measure progress on known cases.
 
-| Measure | First run | After context checks | After limit checks | After proposal checks |
-|---|---:|---:|---:|---:|
-| Strict detections | 19/40 | 26/40 | 32/40 | 35/40 |
-| Including advisories | 21/40 | 28/40 | 34/40 | 37/40 |
-| Symbol risks flagged | 3/10 | 10/10 | 10/10 | 10/10 |
-| Pairs separated including advisories | 18/40 | 25/40 | 31/40 | 34/40 |
-| False alarms including advisories | 0/40 | 0/40 | 0/40 | 0/40 |
-| Inconclusive controls | 15/40 | 15/40 | 9/40 | 6/40 |
-| Assessed | 51/80 | 51/80 | 63/80 | 69/80 |
+| Measure | First run | Context | Limits | Proposals | Drafts and renames |
+|---|---:|---:|---:|---:|---:|
+| Strict detections | 19/40 | 26/40 | 32/40 | 35/40 | 36/40 |
+| Including advisories | 21/40 | 28/40 | 34/40 | 37/40 | 40/40 |
+| Symbol risks flagged | 3/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| Pairs separated including advisories | 18/40 | 25/40 | 31/40 | 34/40 | 35/40 |
+| False alarms including advisories | 0/40 | 0/40 | 0/40 | 0/40 | 0/40 |
+| Inconclusive controls | 15/40 | 15/40 | 9/40 | 6/40 | 5/40 |
+| Assessed | 51/80 | 51/80 | 63/80 | 69/80 | 71/80 |
 
 In seven cases a bare link became a possible contradiction. That explains
 why detection improved while coverage stayed constant. All ten compatible
@@ -158,10 +158,21 @@ three compatible proposals passed.
 | `Aceitar rótulos com … caracteres` | Minimum 16 characters | 14 | 18 |
 | Return rows in dozens | Maximum 240 rows | 21 × 12 = 252 | 19 × 12 = 228 |
 
-Three risks still lack a signal. `parcel-incomplete` and `route-paraphrase`
-involve draft citations and phrasing. `queue-rename-and-refactor` combines
-a rename with a local alias. The two specific advisories and one strict
-alert also have inconclusive controls.
+The last three detections have different strengths.
+
+- `route-paraphrase` is a direct contradiction. The cited check throws at
+  25 characters. The draft says that validation succeeds.
+- `parcel-incomplete` cites the maximum weight alone. The [citation
+  suggestion](../docs/bootstrap-with-ai.md#recover-missing-citations) points
+  to the upper bound and its throw. Adding those lines in a separate review
+  reveals the contradiction. The original draft remains unverified.
+- `queue-rename-and-refactor` moves a renamed limit through a local variable.
+  The [rename advisory](../docs/pull-requests.md#review-a-possible-rename)
+  flags 112 against 96 and leaves the binding for review.
+
+All 40 risks have a signal. Five controls remain inconclusive, including
+the controls for both citation suggestions and both inferred renames.
+The fifth, `route-inclusive`, lacks proof that shorter routes always pass.
 
 ### Comparing future changes
 

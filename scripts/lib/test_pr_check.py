@@ -109,6 +109,47 @@ class RenameEvidenceTests(unittest.TestCase):
                          (before, after.replace("100 + 25", "other()"))):
             self.assertIsNone(self.infer(path, old, new))
 
+    def test_single_local_preserves_the_read_site(self):
+        for expression in ("min(n, MAX_ITEMS)", "max(MAX_ITEMS, n)", "MAX_ITEMS"):
+            with self.subTest(expression=expression):
+                before = f"MAX_ITEMS = 80\ndef take(n):\n    return {expression}\n"
+                after = ("BATCH_CAP = 24\ndef take(n):\n    cap = BATCH_CAP\n    return "
+                         + expression.replace("MAX_ITEMS", "cap") + "\n")
+                finding = self.infer(CODE, before, after)
+                self.assertEqual(finding["uses"], [{"baseline_line": 3, "alias_line": 3, "line": 4}])
+                self.assertEqual(finding["trust_level"], "inferred")
+
+    def test_multiline_alias_points_to_the_assignment_and_the_local_read(self):
+        before = "MAX_ITEMS = 80\ndef take(n):\n    return min(n, MAX_ITEMS)\n"
+        after = ("NEW_LIMIT = 96\ndef take(n):\n    cap = (\n        NEW_LIMIT\n    )\n"
+                 "    return min(n,\n               cap)\n")
+        self.assertEqual(self.infer(CODE, before, after)["uses"],
+                         [{"baseline_line": 3, "alias_line": 3, "line": 7}])
+
+    def test_local_does_not_hide_changes_or_ambiguous_bindings(self):
+        before = "MAX_ITEMS = 80\ndef take(n):\n    return min(n, MAX_ITEMS)\n"
+        after = "BATCH_CAP = 90\ndef take(n):\n    cap = BATCH_CAP\n    return min(n, cap)\n"
+        for original, changed in (
+            (before, after.replace("min(", "max(")),
+            (before, after.replace("n, cap", "n, cap + 1")),
+            (before, after.replace("= BATCH_CAP", "= BATCH_CAP * 2")),
+            (before, after.replace("    return", "    cap = 3\n    return")),
+            (before, after.replace("    return", "    print(cap)\n    return")),
+            (before, after.replace("    cap =", "    if n:\n        cap =")),
+            (before, after.replace("    cap =", "    global cap\n    cap =")),
+            (before.replace("(n):", "(n, cap):"), after.replace("(n):", "(n, cap):")),
+            (before.replace("(n):", "(n, min):"), after.replace("(n):", "(n, min):")),
+            ("from tools import min\n" + before, "from tools import min\n" + after),
+            ("from tools import cap\n" + before, "from tools import cap\n" + after),
+            ("min = other\n" + before, "min = other\n" + after),
+            ("from tools import *\n" + before, "from tools import *\n" + after),
+            (before.replace("n, MAX_ITEMS", "MAX_ITEMS, MAX_ITEMS"), after.replace("n, cap", "cap, cap")),
+            (before.replace("min(n,", "min(next_value(),"), after.replace("min(n,", "min(next_value(),")),
+            (before.replace("min(", "arbitrary("), after.replace("min(", "arbitrary(")),
+        ):
+            with self.subTest(changed=changed):
+                self.assertIsNone(self.infer(CODE, original, changed))
+
 
 @unittest.skipUnless(shutil.which("git"), "Git required")
 class PullRequestTests(unittest.TestCase):
@@ -516,6 +557,30 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual((blocked["status"], blocked["potential_conflicts"]), ("blocked", 1))
         self.assertEqual(blocked["coverage"]["status"], "partial")
         self.assertFalse(blocked["inferred_renames"][0]["potential_conflict"])
+
+    def test_renamed_limit_with_local_is_review_only_and_reports_both_lines(self):
+        original = ("MAX_ITEMS = 80\nclass ExampleService:\n    def collect(self, n):\n"
+                    "        return min(n, MAX_ITEMS)\n")
+        self.write(CODE, original)
+        self.commit()
+        self.git("branch", "-f", "main", "HEAD")
+        for value in (93, 72):
+            self.write(CODE, original.replace("MAX_ITEMS = 80", f"FETCH_CAP = {value}").replace(
+                "return min(n, MAX_ITEMS)", "bound = FETCH_CAP\n        return min(n, bound)"))
+            self.commit()
+            report = self.check(fail_on_conflict=True)
+            self.assertEqual((report["status"], report["comparisons"], report["potential_conflicts"]),
+                             ("review", 0, 0))
+            item, = report["inferred_renames"]
+            self.assertEqual(item["potential_conflict"], value > 80)
+            self.assertEqual(item["uses"], [{"baseline_line": 4, "alias_line": 4, "line": 5}])
+            self.assertEqual(self.check(agent=True)["inferred_renames"], [item])
+            self.assertEqual(report["coverage"]["paths"][0]["gaps"][0]["reason"], "inferred_rename")
+            code, text = self.cli("--fail-on-conflict")
+            self.assertEqual(code, 0)
+            for output in (text, markdown_report(report)):
+                self.assertIn("5 (via local at 4)", output)
+                self.assertNotIn("bound = FETCH_CAP", output)
 
     def test_renamed_limit_and_ambiguous_assignment_are_not_compared(self):
         for replacement, reason in (

@@ -16,6 +16,11 @@ def comparison_text(finding: dict) -> str:
     return f"{prefix}{finding['proposed']} {finding['operator']} {finding['limit']}"
 
 
+def rename_read_lines(item: dict) -> str:
+    return ", ".join(f"{use['line']} (via local at {use['alias_line']})" if "alias_line" in use
+                     else str(use["line"]) for use in item["uses"])
+
+
 def _code(value) -> str:
     # Keep repository-controlled names inside a single inline code span.
     clean = re.sub(r"[^\w ./+:=-]", "_", str(value))[:180]
@@ -39,7 +44,7 @@ def _evidence(report: dict):
                    f"{item['previous']} → {item['value']}, destination {_location(item['evidence'])}")
     for item in report.get("inferred_renames", []):
         risk = "possible conflict" if item["potential_conflict"] else "verify binding"
-        lines = ", ".join(str(use["line"]) for use in item["uses"])
+        lines = rename_read_lines(item)
         yield (f"Inferred rename ({risk}) at {_location(item)} — {_code(item['name'])} → "
                f"{_code(item['new_name'])}, {item['previous']} → {item['value']}, "
                f"reads at {lines}, destination {_location(item['evidence'])}")

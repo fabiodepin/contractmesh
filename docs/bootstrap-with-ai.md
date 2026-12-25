@@ -322,6 +322,17 @@ Missing evidence, a different comparison, exceptions in the wording and
 double negatives leave the claim unresolved. An absent guard cannot prove
 that the service accepts a request.
 
+The development checkout also checks concrete length examples such as
+`A route of 25 characters passes validation.` or `Uma rota de 25 caracteres
+falha na validação.` The identifier must match the Java `String` parameter.
+The checker looks for a direct `length()` comparison as the first statement
+of a simple single-parameter method. Cite the comparison, the adjacent throw
+and the declaration of any named bound. The length uses Java `String.length()`
+units. For `route.length() > 24`, a length of 25 triggers the throw. The
+checker contradicts a claim of success and supports a claim of failure.
+At 24 this condition alone cannot establish the outcome. Nested conditions,
+unrelated fields and qualified statements also require review.
+
 Only simple, complete statements with matching source identifiers qualify.
 For a Java declaration split after `=`, cite both the line naming the
 constant and the line with its value. For example, `MAX_SIZE =` followed
@@ -358,9 +369,13 @@ The same process can suggest a missing constant declaration. A suggestion
 that would support the claim carries no conflict warning.
 
 The search covers guard claims in primary implementation files of up to
-10,000 lines. It requires a unique subject match, an explicit throw and
-a resolvable bound. The existing primary citations must be part of that
-evidence. Ambiguous matches, unrelated lines and proposals that would exceed
+10,000 lines. It requires a unique match, an explicit throw and a resolvable
+bound. For a field with both minimum and maximum checks, the development
+checkout uses the direction of the comparison and the declaration actually
+cited. A citation of the minimum alone cannot contradict a claim about the
+maximum. A change from `>` to `>=` can still contradict a rule about the same
+bound. The existing primary citations must be part of the proposed evidence.
+Ambiguous matches, unrelated lines and proposals that would exceed
 ten citations receive no suggestion. The independent reviewer still sees
 only the submitted citations.
 

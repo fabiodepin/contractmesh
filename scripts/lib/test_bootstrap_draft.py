@@ -25,6 +25,88 @@ CODE = "api/src/main/java/pkg/BatchService.java"
 TEST = "api/src/test/java/pkg/BatchServiceTest.java"
 
 
+class GuardEvidenceTests(unittest.TestCase):
+    def check(self, lines, claim, refs=None):
+        refs = range(1, len(lines) + 1) if refs is None else refs
+        rule = {"text": claim, "citations": [f"S1:{n}" for n in refs]}
+        return verify_rules([rule], {"path": CODE, "kind": "code"}, lines)["rules"][0]
+
+    def test_only_the_cited_bound_can_supply_a_suggestion(self):
+        lines = ["static final int MIN_COST = 3;", "static final int MAX_COST = 20;",
+                 "if (cost < MIN_COST) throw new TooSmall();", "if (cost > MAX_COST) {",
+                 "    throw new TooBig();", "}"]
+        for claim, declaration, missing, expected in (
+            ("Reject cost above 19.", 2, [4, 5], "contradicted"),
+            ("Rejeitar cost acima de 20.", 2, [4, 5], "supported"),
+            ("Reject cost below 3.", 1, [3], "supported"),
+            ("Never reject cost below 3.", 1, [3], "contradicted"),
+        ):
+            with self.subTest(claim=claim):
+                check = self.check(lines, claim, [declaration])
+                self.assertEqual((check["status"], check["evidence"]), ("insufficient_evidence", []))
+                tip = check["citation_suggestion"]
+                self.assertEqual(tip["missing_citations"], [f"S1:{n}" for n in missing])
+                self.assertEqual((tip["trust_level"], tip["status_if_cited"]), ("inferred", expected))
+                self.assertEqual(self.check(lines, claim, [declaration, *missing])["status"], expected)
+        for refs in ([1], [1, 3], [1, 4], [1, 2]):
+            wrong = self.check(lines, "Reject cost above 20.", refs)
+            self.assertEqual(wrong["status"], "insufficient_evidence")
+            self.assertNotIn("citation_suggestion", wrong)
+        both = self.check(lines, "Reject cost above 20.")
+        self.assertEqual(both["evidence"], ["S1:2", "S1:4", "S1:5"])
+        self.assertEqual(both["unchecked_citations"], ["S1:1", "S1:3", "S1:6"])
+        inclusive = self.check(lines, "cost >= 20 triggers TooBig.", [2, 4, 5])
+        self.assertEqual(inclusive["reason"], "operator_mismatch")
+
+    def test_distinct_constants_can_disambiguate_but_repeated_uses_cannot(self):
+        lines = ["static final int MAX_COUNT = 7;", "static final int MAX_OTHER = 5;",
+                 "if (count > MAX_COUNT) throw new Invalid();",
+                 "if (count > MAX_OTHER) throw new Invalid();"]
+        claim = "Reject count above 7."
+        only = self.check(lines, claim, [1])
+        self.assertEqual(only["citation_suggestion"]["missing_citations"], ["S1:3"])
+        repeated = self.check([*lines, lines[2]], claim, [1])
+        self.assertNotIn("citation_suggestion", repeated)
+        self.assertEqual(self.check(lines, claim)["reason"], "ambiguous_evidence")
+
+    def test_length_examples_evaluate_a_point_against_the_guard(self):
+        for op, size in ((">", 9), (">=", 8), ("<", 7), ("<=", 8), ("==", 8), ("!=", 9)):
+            lines = ["static final int MAX_LENGTH = 0x8;", "void validate(String label) {",
+                     f"    if (label.length() {op} MAX_LENGTH) {{", "        throw new Invalid();", "    }", "}"]
+            for example, expected in (
+                (f"A label of {size} characters passes validation.", "contradicted"),
+                (f"A label with {size} characters fails validation.", "supported"),
+                (f"Um label com {size} caracteres passa na validação.", "contradicted"),
+                (f"Uma label de {size} caracteres falha na validação.", "supported"),
+            ):
+                with self.subTest(op=op, example=example):
+                    result = self.check(lines, example, [1, 3, 4])
+                    self.assertEqual(result["status"], expected)
+                    self.assertEqual(result["evidence"], ["S1:1", "S1:3", "S1:4"])
+
+    def test_length_needs_an_applicable_cited_throw(self):
+        lines = ["static final int MAX_LENGTH = 8;", "void validate(String name) {",
+                 "    if (name.length() > MAX_LENGTH) throw new Invalid();", "}"]
+        claim = "A name of 9 characters passes validation."
+        for text, refs in (
+            (claim, [1]), (claim, [3]), (claim.replace("name", "id"), [1, 3]),
+            (claim.replace("9", "8"), [1, 3]), (claim.replace("9", "7").replace("passes", "fails"), [1, 3]),
+            (claim.replace("characters", "bytes"), [1, 3]), (claim.replace("9", "9.5"), [1, 3]),
+            (claim[:-1] + " unless archived.", [1, 3]), (claim.replace("passes", "never passes"), [1, 3]),
+        ):
+            with self.subTest(text=text, refs=refs):
+                result = self.check(lines, text, refs)
+                self.assertEqual((result["status"], result["evidence"]), ("insufficient_evidence", []))
+        for changed in (
+            [*lines[:2], lines[2].replace("throw new Invalid()", "return"), "}"],
+            [*lines[:2], lines[2].replace("name.length()", "name.trim().length()"), "}"],
+            [*lines[:2], "    if (strict) {", lines[2], "    }", "}"],
+            [*lines[:2], "    try {", lines[2], "    } catch (Invalid ignored) {}", "}"],
+            [*lines[:2], lines[2], lines[2], "}"],
+        ):
+            self.assertEqual(self.check(changed, claim)["status"], "insufficient_evidence")
+
+
 class AssistedDraftTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

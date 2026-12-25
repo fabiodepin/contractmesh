@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 
 from .integer_literals import Assignment, integer_expression
-from .limit_renames import java_field_shape
+from .limit_renames import java_field_shape, python_binding
 from .referenced_anchors import masked_lines
 
 _MAX_CHARS = 512_000
@@ -64,17 +64,10 @@ def python_module_limits(text: str, groups: dict[str, list[Assignment]]) -> dict
                 writes[node.id].append(node)
             else:
                 shadowed.add(node.id)
-        elif isinstance(node, ast.alias):
-            if node.name == "*":
+        elif binding := python_binding(node):
+            if binding == "*":
                 return {}
-            shadowed.add(node.asname or node.name.split(".")[0])
-        elif isinstance(node, ast.arg):
-            shadowed.add(node.arg)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler,
-                               ast.MatchAs, ast.MatchStar)):
-            shadowed.add(node.name)
-        elif isinstance(node, ast.MatchMapping):
-            shadowed.add(node.rest)
+            shadowed.add(binding)
 
     resolved = {}
     for name in candidates - shadowed:

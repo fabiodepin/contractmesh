@@ -1,6 +1,7 @@
 """Check narrow factual claims against cited implementation lines, independently of draft generation."""
 from __future__ import annotations
 
+import operator
 import re
 
 from .integer_literals import assignments
@@ -16,6 +17,14 @@ _IF = re.compile(
 )
 _THROW = re.compile(rf"\s*throw\s+new\s+({_NAME})\s*\(")
 _DIRECTIONS = {"above": ">", "below": "<", "acima de": ">", "abaixo de": "<"}
+_PREDICATES = {">": operator.gt, ">=": operator.ge, "<": operator.lt,
+               "<=": operator.le, "==": operator.eq, "!=": operator.ne}
+_LENGTH_EXAMPLES = (
+    re.compile(rf"(?:(?:a|an|the) )?({_NAME}) (?:of|with) ({_NUMBER}) characters? "
+               r"(passes|fails) validation", re.I),
+    re.compile(rf"(?:(?:um|uma|o|a) )?({_NAME}) (?:de|com) ({_NUMBER}) caracteres? "
+               r"(passa|falha) na validação", re.I),
+)
 _UNKNOWN = "insufficient_evidence"
 
 
@@ -43,16 +52,35 @@ def _claim(text: str):
         return "annotation", m[1], m[2], None, None
     if m := re.fullmatch(rf"({_ACCESS}) (?:is capped at|tem teto de) ({_NUMBER})", text):
         return "clamp", m[1], "min", int(m[2]), None
+    for pattern in _LENGTH_EXAMPLES:
+        if m := pattern.fullmatch(text):
+            outcome = "pass" if m[3].lower() in ("passes", "passa") else "fail"
+            return "length_example", m[1] + ".length()", outcome, int(m[2]), None
     return None
+
+
+def _direct_string_guard(lines, n, subject):
+    """Restrict point examples to the first statement of a simple String validator."""
+    previous = n - 2
+    while previous >= 0 and not lines[previous].strip():
+        previous -= 1
+    if previous < 0:
+        return False
+    field = re.escape(subject.removesuffix(".length()"))
+    return re.search(rf"\b{_NAME}\s*\(\s*(?:final\s+)?(?:java\.lang\.)?String\s+{field}\s*\)\s*\{{\s*$",
+                     lines[previous]) is not None
 
 
 def _matches(kind, subject, op, lines, cited):
     """Yield the expression and lines needed to support this specific subject."""
     for n in sorted(cited):
         line = lines[n - 1]
-        if kind in ("guard", "negated_guard"):
+        if kind in ("guard", "negated_guard", "length_example"):
             match = _IF.fullmatch(line)
             if not match or match[1] != subject:
+                continue
+            if kind == "guard" and op[0] in "<>" and match[2][0] != op[0]:
+                # An upper bound says nothing about a lower bound. Keep > vs >= comparable.
                 continue
             throw_at = n if match[4] else n + 1
             if throw_at not in cited:
@@ -95,6 +123,8 @@ def _check(claim, lines, cited, definitions):
     if len(matches) != 1:
         return _UNKNOWN, "ambiguous_evidence" if matches else "missing_cited_behavior", []
     actual_op, value, thrown, used = matches[0]
+    if kind == "length_example" and not _direct_string_guard(lines, min(used), subject):
+        return _UNKNOWN, "unsupported_guard_context", []
     if value is not None and not value.isdecimal():
         candidates = definitions.get(value, [])
         if len(candidates) > 1:
@@ -107,6 +137,11 @@ def _check(claim, lines, cited, definitions):
         value = definition.value
         used.update(definition.lines)
     refs = [f"S1:{n}" for n in sorted(used)]
+    if kind == "length_example":
+        # The claimed length is an input, not a replacement for the threshold.
+        if not _PREDICATES[actual_op](expected, int(value)):
+            return _UNKNOWN, "no_matching_rejection", []
+        return ("contradicted" if op == "pass" else "supported"), "length_rejected", refs
     if kind == "negated_guard":
         # Only a rejection under the exact cited condition refutes a negative claim.
         # A different guard or the absence of a throw cannot establish acceptance.
@@ -126,24 +161,22 @@ def _suggest_citations(claim, lines, cited, definitions, citations):
     """Check a unique guard separately. Never add uncited lines to a rule's evidence."""
     if not claim or claim[0] not in ("guard", "negated_guard") or not cited or len(lines) > 10_000:
         return None
-    guards = [n for n, line in enumerate(lines, 1)
-              if (match := _IF.fullmatch(line)) and match[1] == claim[1]]
-    if len(guards) != 1:
-        return None
-    guard, = guards
-    locations = {guard}
-    if guard < len(lines):
-        locations.add(guard + 1)
-    matches = list(_matches(claim[0], claim[1], claim[2], lines, locations))
-    if len(matches) != 1:
-        return None
-    _, value, _, required = matches[0]
-    if not value.isdecimal():
-        entries = definitions.get(value, [])
-        if len(entries) != 1:
-            return None
-        required.update(entries[0].lines)
-    if not cited < required:
+    # Resolve each candidate's actual declaration before deciding uniqueness.
+    required = None
+    kind, subject, op = claim[:3]
+    for actual_op, value, _, locations in _matches(kind, subject, op, lines, range(1, len(lines) + 1)):
+        if kind == "negated_guard" and actual_op != op:
+            continue
+        if not value.isdecimal():
+            entries = definitions.get(value, [])
+            if len(entries) != 1:
+                continue
+            locations.update(entries[0].lines)
+        if cited < locations:
+            if required is not None:
+                return None
+            required = locations
+    if required is None:
         return None
     missing = [f"S1:{line}" for line in sorted(required - cited)]
     if len(citations) + len(missing) > 10:

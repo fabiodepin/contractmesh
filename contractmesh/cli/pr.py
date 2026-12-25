@@ -8,7 +8,7 @@ from pathlib import Path
 
 from contractmesh.engine.pr_check import check_pull_request
 from contractmesh.engine.pr_history import learn_from_reviews
-from contractmesh.engine.pr_report import comparison_text, markdown_report
+from contractmesh.engine.pr_report import comparison_text, markdown_report, rename_read_lines
 from contractmesh.engine.workspace_paths import find_workspace
 
 from .pr_remote import PullRequests
@@ -145,7 +145,7 @@ def _lines(report: dict):
     for item in report.get("inferred_renames", []):
         source = item["evidence"]
         risk = "possible conflict" if item["potential_conflict"] else "verify binding"
-        lines = ", ".join(str(use["line"]) for use in item["uses"])
+        lines = rename_read_lines(item)
         yield (f"  Inferred rename ({risk})  {item['path']}:{item['line']}  "
                f"{item['name']} -> {item['new_name']}  {item['previous']} -> {item['value']}  "
                f"reads at {lines}  destination {source['path']}:{source['line']}")
