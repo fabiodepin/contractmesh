@@ -14,6 +14,90 @@ def compare(proposal, constraint, artifact="spec"):
 
 
 class ConflictTests(unittest.TestCase):
+    def test_conditional_compares_only_the_response(self):
+        for request, limit, count in (
+            ("When clients send 5 items, return 13 items.", "Maximum 12 items.", 13),
+            ("If clients send 500 items, the service shall return 12 items.", "Maximum 12 items.", 12),
+            ("Quando pedirem 20 itens, retornar até 9 itens.", "Máximo 12 itens.", 9),
+            ("Given a session, when clients send 90 items, then return 12 items.", "Maximum 12 items.", 12),
+        ):
+            with self.subTest(request=request):
+                result = compare("FR-021: " + request, limit)
+                self.assertEqual(result["conflict_check"]["comparisons"], 1)
+                self.assertEqual([f["proposed"] for f in result["potential_conflicts"]],
+                                 [count] if count > 12 else [])
+
+    def test_conditional_inputs_and_unclear_outcomes_abstain(self):
+        for text in (
+            "When clients send 90 items", "When clients send 90 items, log the request",
+            "When ready, do not return 90 items", "If ready, return 90 items?",
+            "When ready, return 90 items or 10 items", "When ready, ask to return 90 items",
+            "If ready, send 90 items to the parser and return 10 items",
+        ):
+            with self.subTest(text=text):
+                result = compare("### Requirement 2: " + text, "Maximum 12 items.", "requirements")
+                self.assertFalse(result["behavior_checked"])
+
+    def test_delta_then_can_itself_start_with_a_condition(self):
+        delta = ("## ADDED Requirements\n### Requirement: Response\n#### Scenario: Batch\n"
+                 "- **THEN** when clients send 90 items, ")
+        rule = "Maximum 12 items."
+        safe = compare(delta + "return 10 items.", rule, "delta")
+        self.assertEqual(safe["conflict_check"]["status"], "no_conflict_detected")
+        self.assertFalse(compare(delta + "log the request.", rule, "delta")["behavior_checked"])
+
+    def test_character_length_aliases_and_competing_limits(self):
+        for text, limit in (
+            ("Aceitar nomes de usuário com 6 caracteres.", "| `characters` | Minimum 8 |"),
+            ("Accept display names with up to 6 characters.", "Mínimo 8 caracteres."),
+        ):
+            with self.subTest(text=text):
+                proposal = "### Requirement 7: " + text
+                result = compare(proposal, limit, "requirements")
+                finding, = result["potential_conflicts"]
+                self.assertEqual((finding["proposed"], finding["operator"], finding["limit"]), (6, "<", 8))
+                self.assertEqual(finding["proposal"][0]["requirement_id"], "7")
+                self.assertEqual(finding["evidence"][0]["text"], limit)
+                for length in ("8", "9"):
+                    ok = compare(proposal.replace("6", length), limit, "requirements")
+                    self.assertEqual(ok["conflict_check"]["status"], "no_conflict_detected")
+        ambiguous = compare("FR-001: Aceitar nomes com 6 caracteres.",
+                            "Minimum 8 characters.\nMínimo 4 caracteres.")
+        self.assertFalse(ambiguous["behavior_checked"])
+        self.assertEqual(ambiguous["coverage"]["paths"][0]["gaps"][0]["reason"], "ambiguous_constraint")
+
+    def test_dozen_conversion_keeps_each_original_citation(self):
+        result = compare("FR-001: Return 3 dozen records.\nFR-002: Return 36 records.", "Maximum 35 records.")
+        self.assertEqual(result["conflict_check"]["comparisons"], 1)
+        conflict, = result["potential_conflicts"]
+        self.assertEqual((conflict["proposed"], conflict["unit"]), (36, "records"))
+        scaled, direct = conflict["proposal"]
+        self.assertEqual(scaled["conversion"], {"count": 3, "multiplier": 12})
+        self.assertIn("3 dozen", scaled["text"])
+        self.assertNotIn("conversion", direct)
+        for limit in (35, 36, 37):
+            result = compare("FR-004: Retornar 3 dúzias de itens.", f"Máximo {limit} itens.")
+            self.assertTrue(result["behavior_checked"])
+            self.assertEqual(bool(result["potential_conflicts"]), limit < 36)
+
+    def test_unrelated_units_and_unclear_scales_abstain(self):
+        for request, limit in (
+            ("Accept names with 4 bytes.", "Minimum 8 characters."),
+            ("Accept orders with 5 items.", "Maximum 4 items."),
+            ("Accept no names with 4 characters.", "Minimum 8 characters."),
+            ("Não aceitar nomes com 4 caracteres.", "Minimum 8 characters."),
+            ("Return 3 dozen.", "Maximum 2 dozen."),
+            ("Return 3 dozen records or 2 dozen records.", "Maximum 35 records."),
+            ("Return 3 dozen records.", "| records | Maximum 4 dozen |"),
+            ("Return 3 dozen records.", "records must not exceed 4 dozen."),
+            ("Return dozens of records.", "Maximum 35 records."),
+            ("Return 3.5 dozen records.", "Maximum 35 records."),
+            ("Return 100000000 dozen records.", "Maximum 35 records."),
+            ("Return 3 dozen pages.", "Maximum 35 records."),
+        ):
+            with self.subTest(request=request):
+                self.assertFalse(compare("FR-001: " + request, limit)["behavior_checked"])
+
     def test_multiple_claims_in_one_file_have_separate_coverage(self):
         result = compare("FR-001: Allow 60 items.\nFR-002: Accept 3 records.", "Maximum 80 items.")
         self.assertTrue(result["behavior_checked"])

@@ -18,25 +18,33 @@ def is_authority(doc: dict) -> bool:
 
 _WORD = r"[^\W\d_]\w{0,63}"
 _INT = r"\d{1,9}(?!\w|[.,]\d)"
+_DOZEN = r"(?:dozens?|d[uú]zias?)"
+# A decision must state its bound in base units, even when the field precedes it.
+_BOUND = rf"{_INT}(?!\s+{_DOZEN}\b)"
 _VALUES = {"one": 1, "single": 1, "two": 2, "both": 2, "three": 3, "four": 4, "five": 5,
            "um": 1, "uma": 1, "dois": 2, "duas": 2, "ambos": 2, "ambas": 2}
 _NUM = rf"(?:{_INT}|{'|'.join(_VALUES)})"
 _MAX = r"(?:max(?:imum)?|máxim[oa]|máx|at most|no more than|no máximo|limit[e]?)\b\.?(?: of| de)?"
 _MIN = r"(?:min(?:imum)?|mínim[oa]|mín|at least|no mínimo|pelo menos)\b\.?(?: of| de)?"
-_TABLE_MAX = re.compile(rf"\b{_MAX}\s*[:=]?\s*({_INT})\b")
-_TABLE_MIN = re.compile(rf"\b{_MIN}\s*[:=]?\s*({_INT})\b")
-_PROSE_MAX = re.compile(rf"\b{_MAX}\s*[:=]?\s*({_INT})\s+({_WORD})")
-_PROSE_MIN = re.compile(rf"\b{_MIN}\s*[:=]?\s*({_INT})\s+({_WORD})")
-_FIELD_MAX = re.compile(rf"\b({_WORD})\s+(?:must not exceed|cannot exceed|não pode exceder|<=|≤)\s*({_INT})")
-_FIELD_MIN = re.compile(rf"\b({_WORD})\s+(?:must be at least|cannot be below|deve ser no mínimo|>=|≥)\s*({_INT})")
+_TABLE_MAX = re.compile(rf"\b{_MAX}\s*[:=]?\s*({_BOUND})\b")
+_TABLE_MIN = re.compile(rf"\b{_MIN}\s*[:=]?\s*({_BOUND})\b")
+_PROSE_MAX = re.compile(rf"\b{_MAX}\s*[:=]?\s*({_BOUND})\s+({_WORD})")
+_PROSE_MIN = re.compile(rf"\b{_MIN}\s*[:=]?\s*({_BOUND})\s+({_WORD})")
+_FIELD_MAX = re.compile(rf"\b({_WORD})\s+(?:must not exceed|cannot exceed|não pode exceder|<=|≤)\s*({_BOUND})")
+_FIELD_MIN = re.compile(rf"\b({_WORD})\s+(?:must be at least|cannot be below|deve ser no mínimo|>=|≥)\s*({_BOUND})")
 _COST = re.compile(
     rf"\b(?:creating (?:a|an)|each|every|cada|criar (?:um|uma))\s+({_WORD})"
     rf"(?:\s+with\s+{_WORD})?\s+(?:consumes|uses|requires|consome|requer)\s+({_NUM})\s+({_WORD})"
 )
+_CHARACTERS = {"character", "characters", "caractere", "caracteres"}
 _REQUEST = re.compile(
-    rf"\b(?:allow|permit|support|return|show|display|send|accept|permitir|retornar|exibir|aceitar|suportar)s?"
-    rf"\s+(?:(?:up to|at most|até|no máximo|at least|no mínimo|pelo menos)\s+)?({_INT})\s+({_WORD})"
+    rf"\b(?:allow|permit|support|return|show|display|send|accept|permitir|retornar|exibir|aceitar|suportar)s?\s+"
+    rf"(?:(?P<subject>(?:{_WORD}\s+){{1,4}})(?:with|com)\s+)?"
+    rf"(?:(?:up to|at most|até|no máximo|at least|no mínimo|pelo menos)\s+)?(?P<count>{_INT})\s+"
+    rf"(?:(?P<dozen>dozen|d[uú]zias?\s+de)\s+)?(?P<unit>{_WORD})\b"
 )
+_MODAL = re.compile(r"^(?:(?:the )?\w+ (?:must|shall)|(?:[oa] )?\w+ deve)\s+")
+_ALTERNATIVE = re.compile(r"\b(?:or|ou|unless|except|exceto|salvo)\b")
 _CREATE = re.compile(
     rf"\b({_NUM})\s+"
     rf"(?:(?:concurrent|simultaneous|parallel|simultâneos|simultâneas)\s+)?({_WORD})"
@@ -128,27 +136,59 @@ def constraints(text: str):
             yield Constraint("lower_bound", m[2], int(m[1])), source
 
 
+def _outcome(text: str) -> str:
+    """Isolate the response, including conditions inside Kiro headings and THEN steps."""
+    text = re.sub(r"^(?:requirement|requisito)\s+\d+\b\s*[:.–—-]?\s*", "", text)
+    text = re.split(r"\b(?:then|então)\b", text, maxsplit=1)[-1].strip()
+    if re.match(r"^(?:given|dad[oa]s?)\b", text):
+        return ""
+    if not re.match(r"^(?:when|if|quando|se)\b", text):
+        return text
+    # Without THEN, require one clearly separated, affirmative result.
+    clauses = re.split(r",\s+", text)
+    if len(clauses) != 2 or "?" in text:
+        return ""
+    response = clauses[1]
+    modal = _MODAL.match(response)
+    return response if _REQUEST.match(response, modal.end() if modal else 0) else ""
+
+
+def _comparison_unit(rule: str, unit: str) -> str:
+    return "characters" if rule != "capacity" and unit in _CHARACTERS else unit
+
+
 def _quantities(statement: dict, steps: list[dict]):
     text = _plain(statement["text"])
-    parts = re.split(r"\b(?:then|então)\b", text, maxsplit=1)
-    outcome = parts[-1].strip()
-    if (len(parts) == 1 and re.match(r"^(?:given|when|if|dado|quando)\b", text)
-            or _NEGATIVE.search(outcome) or "?" in outcome):
+    outcome = _outcome(text)
+    if not outcome or _NEGATIVE.search(outcome) or "?" in outcome:
         return
     if m := _REQUEST.search(outcome):
+        unit = m["unit"]
+        if _ALTERNATIVE.search(outcome) or _REQUEST.search(outcome, m.end()):
+            return
+        if m["subject"] and (unit not in _CHARACTERS or m["subject"].startswith("no ")):
+            return
+        if re.fullmatch(_DOZEN, unit) or unit in {"of", "de"}:
+            return
+        count = int(m["count"])
+        conversion = None
+        if m["dozen"]:
+            conversion = {"count": count, "multiplier": 12}
+            count *= conversion["multiplier"]
+            if count > 999_999_999:
+                return
         # The proposed endpoint must fit the documented range. A minimum
         # above the current maximum (or the reverse) leaves no overlap.
         for rule in ("upper_bound", "lower_bound"):
-            yield rule, m[2], int(m[1]), None
+            yield (rule, unit, count, None), conversion
     created = _CREATE.search(outcome) or _CREATE_DIRECT.search(outcome)
     if not created:
         return
     context = " ".join([*(_plain(s["text"]) for s in steps), text])
     remaining = _REMAINING.search(context) or _CONTENTION.search(context)
     if remaining:
-        yield "capacity", _singular(remaining[2]), _number(created[1]), (
-            _singular(created[2]), _number(remaining[1])
-        )
+        capacity = _singular(created[2]), _number(remaining[1])
+        yield ("capacity", _singular(remaining[2]), _number(created[1]), capacity), None
 
 
 def _closest(evidence: list[dict], proposal: list[dict]) -> list[dict]:
@@ -179,10 +219,11 @@ def decision_scopes(files: list[dict], refs: list[dict], decisions: set[str]) ->
 def _claims(files: list[dict]):
     for doc in files:
         for statement, req, context in proposed_statements(doc["change_spec"]):
-            for quantity in _quantities(statement, context):
+            for quantity, conversion in _quantities(statement, context):
                 yield quantity, {
                     "path": doc["path"], "line": statement["line"], "text": statement["text"],
                     "requirement_id": req, "context": context,
+                    **({"conversion": conversion} if conversion else {}),
                 }
 
 
@@ -195,7 +236,8 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         if not is_authority(doc):
             continue
         for constraint, source in constraints(texts[doc["path"]]):
-            key = constraint.rule, constraint.unit, constraint.item
+            unit = _comparison_unit(constraint.rule, constraint.unit)
+            key = constraint.rule, unit, constraint.item
             by_unit[key].append((constraint.value, {
                 "doc_id": doc["id"], "path": doc["path"], **source,
                 "kind": doc["kind"], "trust_level": doc["trust_level"],
@@ -215,7 +257,8 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         scope = scopes[claim["path"]]
         item = capacity[0] if capacity else ""
         limits = defaultdict(list)
-        for value, source in by_unit[rule, unit, item]:
+        match_unit = _comparison_unit(rule, unit)
+        for value, source in by_unit[rule, match_unit, item]:
             if source["doc_id"] in scope:
                 limits[value].append(source)
         # Different limits for the same field may describe separate operations.
@@ -228,7 +271,7 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         value, evidence = next(iter(limits.items()))
         proposed = count * value if capacity else count
         limit = capacity[1] if capacity else value
-        key = rule, unit, item, proposed, limit, value, frozenset(scope)
+        key = rule, match_unit, item, proposed, limit, value, frozenset(scope)
         comparisons.add(key)
         if not violates_bound(rule, proposed, limit):
             continue

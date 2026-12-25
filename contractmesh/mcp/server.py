@@ -402,7 +402,8 @@ def validate_change_spec(path: str) -> str:
     Supply a workspace-relative artifact path, e.g. specs/001-greeting/spec.md.
     Returns source locations, unresolved citations, preflight risk, contracts,
     ADRs, gaps, owners and suggested tests. Class matches do not verify methods.
-    Potential conflicts compare explicit upper bounds and capacity requirements.
+    Potential conflicts compare explicit minimums, maximums and capacity requirements.
+    For quantities in dozens, inspect the conversion on the proposal citation.
     Review the cited lines. An empty result does not establish compliance.
     Read-only. Does not run tests or rebuild the index.
     """

@@ -217,6 +217,22 @@ class SpecValidationTests(unittest.TestCase):
         self.put(CONTRACT, rule.replace("60", "120"))
         self.check_error(SPEC, "stale_evidence")
 
+    def test_conditional_dozen_conversion_in_cli_and_mcp(self):
+        self.put(SPEC, "FR-009: If clients send 8 messages, return 2 dozen messages.\nAPP-CONTRACT-001")
+        self.put(CONTRACT, (self.root / CONTRACT).read_text().replace("status: draft", "status: accepted")
+                 + "\n## Delivery\nMaximum 20 messages.\n")
+        result = self.review()
+        conflict, = result["potential_conflicts"]
+        self.assertEqual(conflict["proposal"][0]["conversion"], {"count": 2, "multiplier": 12})
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(main(["--workspace", str(self.root), "spec", "validate", SPEC]), 0)
+        self.assertIn("2 × 12 = 24 > 20 (messages)", output.getvalue())
+        if find_spec("mcp"):
+            from contractmesh.mcp import server
+            with patch.object(server, "_workspace", return_value=self.root):
+                self.assertEqual(json.loads(server.validate_change_spec(SPEC)), result)
+
     def test_two_capabilities_use_the_decisions_they_cite(self):
         adr = "docs/adrs/example-adr.md"
         self.put(adr, (self.root / adr).read_text().replace("status: proposed", "status: accepted")

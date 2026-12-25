@@ -361,11 +361,11 @@ Run `python -m scripts.benchmark` from an installed source checkout to
 reproduce the results.
 
 The first run on the separate [generalization benchmark](benchmarks/README.md#generalization-v1)
-flagged **21 of 40 risks** including advisories. After improving declaration
-and limit checks, the development checkout flags **32 of 40** directly
-and **34 of 40** including advisories
-on those same cases. There were no false alarms on the 40 compatible
-examples, though nine checks were inconclusive. Run
+flagged **21 of 40 risks** including advisories. After improving declaration,
+limit and proposal checks, the development checkout flags **35 of 40**
+directly and **37 of 40** including advisories on those same cases.
+There were no false alarms on the 40 compatible examples, though six
+checks were inconclusive. Run
 `python -m scripts.benchmark --dataset generalization` to inspect the misses.
 
 ## Spec-driven development

@@ -142,18 +142,27 @@ Repeated statements of the same change can share one finding. Review all
 conditions and exceptions on the cited lines before editing.
 
 - `upper_bound` matches explicit integer limits by field or unit in prose or
-  Markdown tables. For a request of 120 items with an expected response of
-  80, the comparison uses the response. If the same field has different
-  limits in scope, the detector skips it. Matching words help rank citations
-  only when the numeric limits agree.
+  Markdown tables. In `When clients send 120 items, return 80 items`,
+  the comparison uses 80. A condition alone supplies no result. If the same
+  field has different limits in scope, the detector skips it. Matching words
+  help rank citations only when the numeric limits agree.
 - `lower_bound` checks explicit minimums. For example, `Accept 4 characters`
   against `Minimum 8 characters` yields `4 < 8`. The JSON field `operator`
   records the direction of each conflict. A proposed endpoint is compared
   with both bounds when available. For example, a request to return at
-  least 120 items is incompatible with a maximum of 80.
+  least 120 items is incompatible with a maximum of 80. A length such as
+  `Aceitar nomes com 6 caracteres` can also match an English limit in
+  `characters`. Bytes and digits remain separate units.
 - `capacity` multiplies the number of successful creations by the documented
   cost per item. For example, creating three workspaces with five credits
   available would require six credits if each workspace consumes two.
+
+In the development checkout, `Return 3 dozen records` against `Maximum 35 records`
+yields `3 × 12 = 36 > 35`. The same conversion works for `3 dúzias de`
+followed by a unit. The decision must give the bound in base units.
+The CLI and PR report show the calculation. In JSON, `proposed` is the
+converted value. Each scaled citation in `proposal` keeps the original text
+and a `conversion` object with `count` and `multiplier`.
 
 The rules use a limited set of English and Portuguese phrases in extracted
 requirements and expected outcomes. They skip removed OpenSpec requirements,
@@ -161,7 +170,7 @@ fenced examples and untrusted sources. Only indexed, current confirmed
 contracts and accepted ADRs can supply constraints. Direct citations narrow
 the comparison to the named decisions. Code, tests and known gaps remain
 available as review context. Free-form language, exceptions, conditional
-limits and unit conversions require manual review. The checks are advisory
+limits and other unit conversions require manual review. The checks are advisory
 and leave the preflight score, confirmation policy and exit code unchanged.
 
 In the development checkout, `spec validate --json` and the MCP tool

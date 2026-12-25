@@ -6,6 +6,16 @@ import re
 MARKER = "## ContractMesh PR review\n"
 
 
+def comparison_text(finding: dict) -> str:
+    """Explain the first cited quantity without publishing proposal text."""
+    prefix = ""
+    if finding["rule"] == "capacity":
+        prefix = f"{finding['count']} × {finding['per_item']} = "
+    elif conversion := finding["proposal"][0].get("conversion"):
+        prefix = f"{conversion['count']} × {conversion['multiplier']} = "
+    return f"{prefix}{finding['proposed']} {finding['operator']} {finding['limit']}"
+
+
 def _code(value) -> str:
     # Keep repository-controlled names inside a single inline code span.
     clean = re.sub(r"[^\w ./+:=-]", "_", str(value))[:180]
@@ -36,7 +46,7 @@ def _evidence(report: dict):
     for spec in report["proposals"]:
         for item in spec["potential_conflicts"]:
             yield (f"Proposal {_location(item['proposal'][0])} — "
-                   f"{item['proposed']} {item['operator']} {item['limit']} {_code(item['unit'])}, "
+                   f"{comparison_text(item)} {_code(item['unit'])}, "
                    f"destination {_location(item['evidence'][0])}")
         if spec["status"] != "review":
             yield f"Proposal {_code(spec['scope'])} needs review ({spec['pending_references']} pending references)"

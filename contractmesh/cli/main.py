@@ -21,6 +21,7 @@ from contractmesh.engine.bootstrap_history import DEFAULT_HISTORY, validate_hist
 from contractmesh.engine.bootstrap_review import review_brief, validate_review_options
 from contractmesh.engine.bootstrap_suggest import suggest_bootstrap, write_bootstrap_suggestions
 from contractmesh.engine.export_workspace_graph import export_graph
+from contractmesh.engine.pr_report import comparison_text
 from contractmesh.engine.symbol_review import ORIGINS, REASONS, SOURCES
 from contractmesh.engine.workspace_manifest import load_workspace_manifest, repo_specs, validate_manifest
 from contractmesh.engine.workspace_paths import (
@@ -656,11 +657,7 @@ def cmd_spec_validate(args: argparse.Namespace) -> int:
         for line in coverage_lines(result["coverage"]):
             print(line)
         for conflict in result["potential_conflicts"]:
-            calculation = ""
-            if conflict["rule"] == "capacity":
-                calculation = f"{conflict['count']} × {conflict['per_item']} = "
-            print(f"Potential conflict [{conflict['rule']}]  {calculation}"
-                  f"{conflict['proposed']} {conflict['operator']} {conflict['limit']} ({conflict['unit']})")
+            print(f"Potential conflict [{conflict['rule']}]  {comparison_text(conflict)} ({conflict['unit']})")
             for key, label in (("proposal", "Proposed"), ("evidence", "Existing")):
                 for source in conflict[key]:
                     for step in source.get("context", []):
@@ -723,7 +720,7 @@ def cmd_spec_promotions(args: argparse.Namespace) -> int:
         for conflict in result["potential_conflicts"]:
             for source in conflict["evidence"]:
                 print(f"Conflict  {source['path']}:{source['line']}  "
-                      f"{conflict['proposed']} {conflict['operator']} {conflict['limit']} ({conflict['unit']})")
+                      f"{comparison_text(conflict)} ({conflict['unit']})")
         for key, label in (("suggestions", "Suggest"), ("review_actions", "Review")):
             for item in result[key]:
                 target = (item["target"] or {}).get("path", "")

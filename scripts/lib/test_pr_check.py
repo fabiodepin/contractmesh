@@ -266,6 +266,21 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual(self.git("status", "--porcelain"), before)
         self.assertFalse((self.root / ".contractmesh").exists())
 
+    def test_scaled_response_uses_destination_limit_and_keeps_condition_local(self):
+        self.write(SPEC, "FR-001: When private clients request 50 items, return 7 dozen items.\n"
+                   "APP-CONTRACT-001\n")
+        self.write(RULE, self.read(RULE).replace("Maximum 80", "Maximum 100"))
+        self.commit()
+        report = self.check(fail_on_conflict=True)
+        self.assertEqual(report["status"], "blocked")
+        self.assertEqual(report["comparisons"], 1)
+        code, output = self.cli("--fail-on-conflict")
+        self.assertEqual(code, 1)
+        self.assertIn("7 × 12 = 84 > 80", output)
+        preview = markdown_report(report)
+        self.assertIn("7 × 12 = 84 > 80", preview)
+        self.assertNotIn("private clients", preview)
+
     def test_changed_constant_uses_named_limit_and_exact_lines(self):
         self.write(CODE, self.read(CODE).replace("MAX_ITEMS = 80", "MAX_ITEMS = 125"))
         self.commit()

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from contractmesh.engine.pr_check import check_pull_request
 from contractmesh.engine.pr_history import learn_from_reviews
-from contractmesh.engine.pr_report import markdown_report
+from contractmesh.engine.pr_report import comparison_text, markdown_report
 from contractmesh.engine.workspace_paths import find_workspace
 
 from .pr_remote import PullRequests
@@ -133,7 +133,7 @@ def _lines(report: dict):
         for item in spec["potential_conflicts"]:
             loc = item["proposal"][0]
             yield (f"    {loc['path']}:{loc['line']}  {item['rule']}  "
-                   f"{item['proposed']} {item['operator']} {item['limit']} ({item['unit']})")
+                   f"{comparison_text(item)} ({item['unit']})")
             for source in item["evidence"]:
                 yield f"    Destination  {source['path']}:{source['line']}"
     for item in report["code_limits"]:

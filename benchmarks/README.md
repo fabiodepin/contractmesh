@@ -128,15 +128,15 @@ recognizes more claims about missing declarations in English and
 Portuguese. The inputs, labels and baseline are unchanged. These
 numbers measure progress on known cases.
 
-| Measure | First run | After the context change | After the limit changes |
-|---|---:|---:|---:|
-| Strict detections | 19/40 | 26/40 | 32/40 |
-| Including advisories | 21/40 | 28/40 | 34/40 |
-| Symbol risks flagged | 3/10 | 10/10 | 10/10 |
-| Pairs separated including advisories | 18/40 | 25/40 | 31/40 |
-| False alarms including advisories | 0/40 | 0/40 | 0/40 |
-| Inconclusive controls | 15/40 | 15/40 | 9/40 |
-| Assessed | 51/80 | 51/80 | 63/80 |
+| Measure | First run | After context checks | After limit checks | After proposal checks |
+|---|---:|---:|---:|---:|
+| Strict detections | 19/40 | 26/40 | 32/40 | 35/40 |
+| Including advisories | 21/40 | 28/40 | 34/40 | 37/40 |
+| Symbol risks flagged | 3/10 | 10/10 | 10/10 | 10/10 |
+| Pairs separated including advisories | 18/40 | 25/40 | 31/40 | 34/40 |
+| False alarms including advisories | 0/40 | 0/40 | 0/40 | 0/40 |
+| Inconclusive controls | 15/40 | 15/40 | 9/40 | 6/40 |
+| Assessed | 51/80 | 51/80 | 63/80 | 69/80 |
 
 In seven cases a bare link became a possible contradiction. That explains
 why detection improved while coverage stayed constant. All ten compatible
@@ -148,10 +148,20 @@ and floor division. PR checks cover shifts, literal `max` calls, a final
 assignment before use and a Java return that replaces the referenced
 constant with a number. All six violations triggered strict alerts.
 
-Six risks still lack a signal. Two involve draft wording or incomplete
-citations, three involve quantities in proposals, and one combines a
-rename with a local alias. The two specific advisories and one strict alert
-still have inconclusive controls.
+The [proposal checks](../docs/spec-driven.md) resolved three more pairs.
+All three violations blocked the PR under `--fail-on-conflict` and all
+three compatible proposals passed.
+
+| Proposed behavior | Documented bound | Blocked | Passed |
+|---|---|---|---|
+| Return rows when the client asks for 350 | Maximum 240 rows | 300 | 230 |
+| `Aceitar rótulos com … caracteres` | Minimum 16 characters | 14 | 18 |
+| Return rows in dozens | Maximum 240 rows | 21 × 12 = 252 | 19 × 12 = 228 |
+
+Three risks still lack a signal. `parcel-incomplete` and `route-paraphrase`
+involve draft citations and phrasing. `queue-rename-and-refactor` combines
+a rename with a local alias. The two specific advisories and one strict
+alert also have inconclusive controls.
 
 ### Comparing future changes
 
