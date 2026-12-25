@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Annotated
 
 from contractmesh.engine.bootstrap_history import validate_history_limit
 from contractmesh.engine.bootstrap_review import review_brief, validate_review_options
@@ -49,6 +50,26 @@ from contractmesh.engine.workspace_search import (
 )
 
 from mcp.server.fastmcp import FastMCP
+from pydantic import Field
+
+# Shared input descriptions appear in MCP tools/list alongside the tool docstrings.
+Rebuild = Annotated[bool, Field(description=(
+    "If the index is missing, build it locally (writes index files). "
+    "False returns index_not_found. An existing stale index is never refreshed by this flag."
+))]
+RepoFilter = Annotated[str | list[str] | None, Field(
+    description="Declared repository name or list of names, e.g. ['app', 'web']. Omit for all repositories."
+)]
+Worktree = Annotated[bool, Field(
+    description="True selects staged, unstaged and untracked files only, ignoring base and head. "
+                "False compares committed changes from the merge base to head."
+)]
+DiffBase = Annotated[str | None, Field(
+    description="Local base ref for committed changes. If omitted, try main, master, develop, then HEAD~1."
+)]
+DiffHead = Annotated[str, Field(description="Local Git ref or commit to compare with the base in committed mode.")]
+TestLimit = Annotated[int, Field(description="Maximum number of candidate test anchors to return. Use a positive integer.")]
+
 
 mcp = FastMCP("workspace-knowledge", log_level="WARNING")
 
@@ -71,7 +92,7 @@ def _load_or_error(rebuild_if_missing: bool = False) -> tuple[dict, dict[str, di
 @mcp.tool()
 def fetch_hits(
     query: str = "",
-    repo: str | list[str] | None = None,
+    repo: RepoFilter = None,
     kind: str | list[str] | None = None,
     gap: str | None = None,
     symbol: str | None = None,
@@ -81,7 +102,7 @@ def fetch_hits(
     include_related_anchors: bool = True,
     max_related_anchors_per_hit: int = FETCH_HITS_DEFAULT_MAX_RELATED_ANCHORS,
     max_total_chars: int = FETCH_HITS_DEFAULT_MAX_TOTAL_CHARS,
-    rebuild_if_missing: bool = False,
+    rebuild_if_missing: Rebuild = False,
 ) -> str:
     """Primary retrieval: search + chunk text in one call (replaces search_docs + many get_chunk).
 
@@ -129,12 +150,12 @@ def fetch_hits(
 @mcp.tool()
 def search_docs(
     query: str = "",
-    repo: str | list[str] | None = None,
+    repo: RepoFilter = None,
     kind: str | list[str] | None = None,
     gap: str | None = None,
     symbol: str | None = None,
     limit: int = 10,
-    rebuild_if_missing: bool = False,
+    rebuild_if_missing: Rebuild = False,
 ) -> str:
     """Locate documents only (metadata + snippets). Prefer fetch_hits for normal Q&A.
 
@@ -209,13 +230,24 @@ def get_chunk(chunk_id: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
 
 @mcp.tool()
 def get_doc_chunks(
-    doc_id: str,
-    max_chunks: int = 5,
-    max_chars: int = DEFAULT_MAX_CHARS,
+    doc_id: Annotated[str, Field(
+        description="Stable indexed document ID without a chunk suffix. Copy it from a search hit."
+    )],
+    max_chunks: Annotated[int, Field(
+        description="Maximum number of sections to read from the beginning. Use a positive integer."
+    )] = 5,
+    max_chars: Annotated[int, Field(
+        description="Total text character budget shared by all returned chunks. Use a positive integer."
+    )] = DEFAULT_MAX_CHARS,
 ) -> str:
-    """Load multiple sections of one document. Use when fetch_hits truncated and you need more ## sections.
+    """Read consecutive sections from the start of one indexed document.
 
-    Prefer stable doc_id (e.g. doc:app:docs:contracts:example-contract) over chunk suffix #n.
+    Copy the full doc_id from fetch_hits or search_docs, including the repository
+    name. For example, pass the first search hit's doc_id with max_chunks=3.
+    For one specific chunk_id ending in #n, use get_chunk instead. Returns JSON
+    with path and ordered chunks (heading, text, chunk_id, truncated). Increase
+    max_chars if the last chunk is truncated. On doc_not_found, repeat the search
+    for a current ID. Requires an existing index and reads it without changes.
     """
     try:
         manifest, local_by_id = load_index(_workspace())
@@ -250,13 +282,21 @@ def get_doc_chunks(
 
 @mcp.tool()
 def list_gaps(
-    gap_id: str | None = None,
-    prefix: str | None = None,
-    repo: str | list[str] | None = None,
+    gap_id: Annotated[str | None, Field(
+        description="Exact known-gap ID, e.g. APP-KG-001. Selects the single-gap response."
+    )] = None,
+    prefix: Annotated[str | None, Field(
+        description="Case-insensitive start of the gap ID, e.g. APP-KG."
+    )] = None,
+    repo: RepoFilter = None,
 ) -> str:
-    """List indexed known-gap IDs (from known-gaps.md and contracts).
+    """Find documented exceptions and the files that mention them before changing a rule.
 
-    Example: prefix="APP-KG" or gap_id="APP-KG-001"
+    Call list_gaps() for all indexed IDs or list_gaps(prefix="APP-KG") for a family.
+    Both return JSON with total and gaps, including document counts and references.
+    With gap_id="APP-KG-001", the response instead contains gap_id and documents.
+    Filters intersect. An empty list means no indexed match. Use fetch_hits with
+    the gap ID to read the evidence. Requires an existing index and never updates it.
     """
     try:
         manifest, _ = load_index(_workspace())
@@ -273,11 +313,11 @@ def list_gaps(
 @mcp.tool()
 def impact_analysis(
     query: str = "",
-    repo: str | list[str] | None = None,
+    repo: RepoFilter = None,
     gap: str | None = None,
     symbol: str | None = None,
     limit: int = 5,
-    rebuild_if_missing: bool = False,
+    rebuild_if_missing: Rebuild = False,
 ) -> str:
     """Build a deterministic Change Impact Graph for a rule or behavior.
 
@@ -343,9 +383,9 @@ def preflight_change(
     symbols: list[str] | None = None,
     paths: list[str] | None = None,
     contract_ids: list[str] | None = None,
-    repo: str | list[str] | None = None,
+    repo: RepoFilter = None,
     limit: int = 8,
-    rebuild_if_missing: bool = False,
+    rebuild_if_missing: Rebuild = False,
 ) -> str:
     """Preflight before editing — compact card + details JSON.
 
@@ -389,16 +429,23 @@ def preflight_change(
 
 @mcp.tool()
 def related_tests(
-    query: str = "",
-    repo: str | list[str] | None = None,
-    symbol: str | None = None,
-    limit: int = 8,
-    rebuild_if_missing: bool = False,
+    query: Annotated[str, Field(
+        description="Behavior keywords or contract ID. Supply query or symbol."
+    )] = "",
+    repo: RepoFilter = None,
+    symbol: Annotated[str | None, Field(
+        description="Require a test match for this code symbol, e.g. ExampleService."
+    )] = None,
+    limit: TestLimit = 8,
+    rebuild_if_missing: Rebuild = False,
 ) -> str:
-    """Find tests related to a contract, behavior query, or code symbol.
+    """Find candidate regression tests for a behavior or symbol before editing.
 
-    Uses indexed test anchors plus contract/code-anchor links. Includes owners
-    and services when available. Rebuild the index after adding tests.
+    Use related_tests(query="APP-CONTRACT-001") or related_tests(symbol="ExampleService").
+    For files already changed in Git, use suggest_tests_for_diff. Returns JSON with
+    related_tests, count, seed_sources, symbols_considered, owners and services.
+    A match suggests relevance only. No tests run. If new tests are missing,
+    refresh the workspace with contractmesh sync and retry.
     """
     try:
         manifest, local_by_id = _load_or_error(rebuild_if_missing)
@@ -423,14 +470,28 @@ def related_tests(
 
 
 @mcp.tool()
-def bootstrap_review(repo: str | None = None, focus: str | None = None, limit: int = 5,
-                     history_limit: int = 0) -> str:
-    """Start without contracts. Review ranked local drafts and evidence with the current agent.
+def bootstrap_review(
+    repo: Annotated[str | None, Field(
+        description="One repository name from contractmesh.yml. Omit to review all repositories."
+    )] = None,
+    focus: Annotated[str | None, Field(
+        description="Nonblank, case-insensitive fragment of a file path, symbol or related anchor."
+    )] = None,
+    limit: Annotated[int, Field(
+        description="Maximum groups to return, from 1 to 20."
+    )] = 5,
+    history_limit: Annotated[int, Field(
+        description="Local Git history depth from 0 to 500 commits. Zero skips Git history."
+    )] = 0,
+) -> str:
+    """Find evidence for drafting the first contracts in an indexed codebase.
 
-    Optionally select one declared repository or focus on a path or symbol fragment.
-    Set history_limit=200 to include inferred local Git changes (0 disables it, maximum 500).
-    Returns 1-20 groups at most. Reads the current index and permitted files without
-    rebuilding, writing suggestions, executing tests or confirming business rules.
+    Example: bootstrap_review(focus="ExampleService", limit=3). Returns JSON with
+    ranked groups, source examples, matching_groups and omitted_groups. Read the
+    cited implementation and test assertions before inferring a rule. Pass a
+    groups[].id to bootstrap_draft with the same repo and history_limit.
+    If no groups match, broaden focus. Git co-changes are inferred. This reads
+    permitted files without saving drafts, running tests or rebuilding the index.
     """
     try:
         validate_review_options(limit, focus)
@@ -475,12 +536,19 @@ def bootstrap_draft(group_id: str, repo: str | None = None, history_limit: int =
 
 @mcp.tool()
 def orient_workspace(
-    repo: str | list[str] | None = None,
-    rebuild_if_missing: bool = False,
+    repo: Annotated[str | list[str] | None, Field(
+        description="One declared repository name or a list. Filters structural edges only, leaving top_contracts global."
+    )] = None,
+    rebuild_if_missing: Rebuild = False,
 ) -> str:
-    """Workspace orientation: routes, controller/service/repository layers, top contracts.
+    """Map an unfamiliar workspace before choosing a symbol or rule to investigate.
 
-    Structural edges are inferred (trust_level: inferred). Prefer contracts for behavior.
+    Call orient_workspace() to discover the workspace before filtering by repo.
+    Returns JSON with structural_edge_count and up to 40 inferred edges per
+    category (routes, uses_service, uses_repository, imports). top_contracts
+    lists up to eight confirmed contracts across the whole
+    workspace even when repo filters the edges. Use fetch_hits to read a contract
+    before relying on a structural relationship as evidence of behavior.
     """
     try:
         manifest, _ = _load_or_error(rebuild_if_missing)
@@ -494,10 +562,14 @@ def orient_workspace(
 
 
 @mcp.tool()
-def list_drift(rebuild_if_missing: bool = False) -> str:
-    """List drift findings (contract vs code/openapi/client-server/anchors).
+def list_drift(rebuild_if_missing: Rebuild = False) -> str:
+    """Review possible mismatches recorded during the last index build.
 
-    Requires index.drift: true in contractmesh.yml and a fresh index build.
+    Enable index.drift in contractmesh.yml and run contractmesh sync --force first.
+    Call list_drift() for JSON with count, findings and trust_note across the workspace.
+    Inspect each reported mismatch against its sources before changing code or docs.
+    Zero findings can also mean drift detection was disabled. For documents affected
+    by a specific Git diff, use documentation_impact instead.
     """
     try:
         manifest, _ = _load_or_error(rebuild_if_missing)
@@ -511,13 +583,22 @@ def list_drift(rebuild_if_missing: bool = False) -> str:
 
 @mcp.tool()
 def evolution_trace(
-    contract_id: str | None = None,
-    symbol: str | None = None,
-    rebuild_if_missing: bool = False,
+    contract_id: Annotated[str | None, Field(
+        description="Exact external contract ID, e.g. APP-CONTRACT-001. Takes precedence over symbol."
+    )] = None,
+    symbol: Annotated[str | None, Field(
+        description="Exact source or target of an indexed link, e.g. a test symbol. Omit contract_id to use this filter."
+    )] = None,
+    rebuild_if_missing: Rebuild = False,
 ) -> str:
-    """Trace evolution links (git mining inferred; ADR/contract trusted).
+    """Trace indexed links between a contract, decisions, tests and Git commits.
 
-    Requires index.git_mining: true and index rebuild.
+    Enable index.git_mining in contractmesh.yml and run contractmesh sync --force.
+    Try evolution_trace(contract_id="APP-CONTRACT-001"). Omit both filters for
+    all links. Returns JSON with count, links, trusted_links and inferred_links.
+    Treat inferred matches as leads. File history samples at most five commits,
+    so introduced_in may not identify the original commit. If count is zero,
+    check the exact endpoint ID and indexing settings before inferring no history.
     """
     try:
         manifest, _ = _load_or_error(rebuild_if_missing)
@@ -616,18 +697,21 @@ def _run_pr_impact(
 
 @mcp.tool()
 def pr_impact(
-    base: str = "main",
-    head: str = "HEAD",
-    include_worktree: bool = False,
-    rebuild_if_missing: bool = False,
+    base: Annotated[str, Field(
+        description="Local destination ref or commit, e.g. origin/main. Ignored in worktree mode."
+    )] = "main",
+    head: DiffHead = "HEAD",
+    include_worktree: Worktree = False,
+    rebuild_if_missing: Rebuild = False,
 ) -> str:
-    """PR impact: map git diff to contracts, ADRs, anchors, tests, gaps and stale docs.
+    """Identify what a pull request may affect before requesting review.
 
-    Read-only git. Official tool for pre-PR / review workflows.
-    Example: pr_impact(base="main", head="HEAD")
-
-    Returns changed_files, contracts, adrs, code_anchors, test_anchors,
-    known_gaps, suggested_test_commands, docs_possibly_stale and provenance.
+    Example: pr_impact(base="origin/main", head="HEAD") compares local Git refs
+    from their merge base. Worktree mode replaces that comparison. For both sets
+    of paths together, use branch_context. Returns JSON with changed_files,
+    contracts, adrs, code_anchors, test_anchors, known_gaps, suggested_test_commands,
+    docs_possibly_stale and provenance. Check provenance.git for Git availability
+    and ref errors. No tests run and no comments are posted.
     """
     return _run_pr_impact(
         base=base,
@@ -639,13 +723,19 @@ def pr_impact(
 
 @mcp.tool()
 def branch_context(
-    base: str | None = None,
-    include_uncommitted: bool = True,
-    rebuild_if_missing: bool = False,
+    base: DiffBase = None,
+    include_uncommitted: Annotated[bool, Field(
+        description="Include staged, unstaged and untracked files alongside the committed branch diff."
+    )] = True,
+    rebuild_if_missing: Rebuild = False,
 ) -> str:
-    """Current branch, changed files and related contracts before commit/PR.
+    """Summarize the current branch and local edits before a commit or handoff.
 
-    Combines uncommitted worktree changes with diff against base (default main/master).
+    Example: branch_context(base="origin/main", include_uncommitted=False).
+    Returns JSON with branch, compare_base, uncommitted_files, committed_diff_files,
+    all_changed_files and linked contracts, ADRs and known gaps. Check git.git_error
+    before treating an empty committed diff as clean. Requires a Git workspace.
+    For a comparison between two explicit refs with test suggestions, use pr_impact.
     """
     try:
         manifest, local_by_id = _load_or_error(rebuild_if_missing)
@@ -669,15 +759,19 @@ def branch_context(
 
 @mcp.tool()
 def suggest_tests_for_diff(
-    base: str | None = None,
-    head: str = "HEAD",
-    include_worktree: bool = True,
-    limit: int = 12,
-    rebuild_if_missing: bool = False,
+    base: DiffBase = None,
+    head: DiffHead = "HEAD",
+    include_worktree: Worktree = True,
+    limit: TestLimit = 12,
+    rebuild_if_missing: Rebuild = False,
 ) -> str:
-    """Suggest indexed tests for files changed in git diff or worktree.
+    """Select regression tests for changed files without executing commands.
 
-    Returns related test anchors and example commands (mvn test / npm build).
+    Call suggest_tests_for_diff() for local edits only. For committed changes use
+    suggest_tests_for_diff(base="origin/main", head="HEAD", include_worktree=False).
+    Returns JSON with changed_files, symbols_considered, related_tests, count and
+    suggested_test_commands. Check git metadata when no files appear. Zero matches
+    do not establish coverage. For a named rule without a diff, use related_tests.
     """
     try:
         manifest, local_by_id = _load_or_error(rebuild_if_missing)
@@ -703,10 +797,10 @@ def suggest_tests_for_diff(
 
 @mcp.tool()
 def documentation_impact(
-    base: str | None = None,
-    head: str = "HEAD",
-    include_worktree: bool = True,
-    rebuild_if_missing: bool = False,
+    base: DiffBase = None,
+    head: DiffHead = "HEAD",
+    include_worktree: Worktree = True,
+    rebuild_if_missing: Rebuild = False,
 ) -> str:
     """Evidence-based documentation review targets for a git diff or worktree.
 
@@ -753,10 +847,10 @@ def completion_check(paths_changed: list[str] | None = None) -> str:
 
 @mcp.tool()
 def docs_drift_check(
-    base: str | None = None,
-    head: str = "HEAD",
-    include_worktree: bool = True,
-    rebuild_if_missing: bool = False,
+    base: DiffBase = None,
+    head: DiffHead = "HEAD",
+    include_worktree: Worktree = True,
+    rebuild_if_missing: Rebuild = False,
 ) -> str:
     """Deprecated alias of documentation_impact.
 

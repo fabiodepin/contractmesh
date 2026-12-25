@@ -103,6 +103,18 @@ async def call(client, tool, **args):
 
 
 async def check_basic(client):
+    # Check the metadata clients actually receive, including shared parameter types.
+    tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+    for name in (
+        "evolution_trace", "branch_context", "orient_workspace", "related_tests",
+        "suggest_tests_for_diff", "list_drift", "list_gaps", "pr_impact",
+        "bootstrap_review", "get_doc_chunks",
+    ):
+        tool = tools[name]
+        assert tool.description and tool.description.strip(), name
+        for param, field in tool.inputSchema["properties"].items():
+            assert field.get("description", "").strip(), f"{name}.{param}"
+
     status = await call(client, "index_status", deep=True)
     assert status["manifest_exists"] and not status["recommend_rebuild"]
     assert status["missing_chunks_count"] == status["chunk_path_collisions"] == 0
