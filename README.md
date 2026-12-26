@@ -369,11 +369,13 @@ though five were inconclusive.
 
 On the [second set of 40 pairs](benchmarks/README.md#generalization-v2),
 the first run flagged **15 risks directly and 17 including advisories**.
-On those same pairs the development checkout now flags **24 directly
-and 26 including advisories**. It distinguishes all ten symbol
-contradictions from their compatible controls, including a removal
-followed by a restoration. The 14 remaining risks were inconclusive.
-No compatible example raised an alarm, though 16 were inconclusive. Run
+On those same pairs the development checkout now flags **27 directly
+and 29 including advisories**. It distinguishes all ten symbol
+contradictions from their compatible controls and recognizes TypeScript
+multiplication, hexadecimal literals in TypeScript and single-line Java
+subtraction in [integer limits](docs/pull-requests.md#integer-limits).
+The remaining 11 risks were inconclusive. No compatible example raised
+an alarm, though 13 were inconclusive. Run
 `python -m scripts.benchmark --dataset generalization-v2` to see the
 breakdown by workflow and input.
 

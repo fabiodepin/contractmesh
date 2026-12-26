@@ -254,17 +254,24 @@ restoration. In `palette-correction`, the sentence following a retraction
 states whether the class was removed. The engine now distinguishes all
 ten symbol pairs.
 
+The [integer reader](../docs/pull-requests.md#integer-limits) now
+separates three more pairs. In `packing-cap-expression`, the TypeScript
+product `2 * 9` contradicts a draft cap of 19 and supports 18. In
+`mosaic-hexadecimal`, `0x50` exceeds the maximum of 64 and `0x30` stays
+below it. In `retention-subtraction`, Java `96 - 25` falls short of the
+minimum of 72 hours and `96 - 23` satisfies it.
+
 | Current results | Assessed | Strict detections | Including advisories | False alarms incl. advisories | Inconclusive controls | Pairs separated incl. advisories |
 |---|---:|---:|---:|---:|---:|---:|
-| Drafts | 12/28 | 6/14 | 7/14 | 0/14 | 8/14 | 6/14 |
-| Pull requests | 16/32 | 8/16 | 9/16 | 0/16 | 8/16 | 8/16 |
+| Drafts | 14/28 | 7/14 | 8/14 | 0/14 | 7/14 | 7/14 |
+| Pull requests | 20/32 | 10/16 | 11/16 | 0/16 | 6/16 | 10/16 |
 | Symbols | 20/20 | 10/10 | 10/10 | 0/10 | 0/10 | 10/10 |
-| Total | 48/80 | 24/40 | 26/40 | 0/40 | 16/40 | 24/40 |
+| Total | 54/80 | 27/40 | 29/40 | 0/40 | 13/40 | 27/40 |
 
-No control changed status across these revisions. The remaining 14
-unassessed risks split evenly between drafts and pull requests. These
-are repeat measurements on known examples. The baseline tables preserve
-the first run.
+Only these three violations and their compatible controls changed
+outcome with the arithmetic update. Six draft risks and five PR risks
+remain unassessed. These are repeat measurements on known examples.
+The baseline tables preserve the first run.
 
 ## Comparing future changes
 

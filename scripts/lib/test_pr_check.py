@@ -463,6 +463,21 @@ class PullRequestTests(unittest.TestCase):
                         self.assertEqual(gap["reason"], "baseline_mismatch" if expr in supported
                                          else "unsupported_baseline")
 
+    def test_numeric_expressions_in_both_pr_revisions(self):
+        (self.root / CODE).unlink()
+        path = "src/ExampleService.ts"
+        source = "const MAX_ITEMS: number = {};\nexport class ExampleService {{}}\n"
+        self.write(path, source.format("0x50"))
+        base = self.commit()
+        for expr, expected, status in (("9 * 10", 90, "blocked"), ("0X10 * 4", 64, "passed")):
+            with self.subTest(expr=expr):
+                self.write(path, source.format(expr))
+                self.commit()
+                report = check_pull_request(self.root, base, fail_on_conflict=True)
+                self.assertEqual(report["status"], status)
+                comparison, = report["code_limits"]
+                self.assertEqual((comparison["previous"], comparison["value"]), (80, expected))
+
     def test_sum_in_baseline_and_change_with_a_compatible_proposal(self):
         self.write(CODE, self.read(CODE).replace("= 80", "= 40 + 40"))
         base = self.commit()

@@ -69,15 +69,23 @@ contract, implementation and tests together.
 ### Integer limits
 
 In the development checkout, the engine checks both revisions without
-running project code. Java and Python support addition and multiplication.
-Python also supports floor division (`//`) and shifts (`<<` and `>>`) by
-0 through 29 bits. Standard precedence applies. For example, Python
-`60 // 2 + 95` yields 125. In Java `//` starts a comment.
+running project code. Operators follow the language's precedence rules.
+
+- In TypeScript `.ts` files, the reader accepts decimal and hexadecimal
+  integers and multiplication. For example, `0x10 * 3` yields 48. Numeric
+  separators, BigInt suffixes and other operators leave a gap.
+- Java supports addition and multiplication. Binary subtraction requires
+  the declaration name and all operands on the same line. For example,
+  `100 - 5 * 6` yields 70. In Java `//` starts a comment.
+- Python supports addition, multiplication, floor division (`//`) and
+  shifts (`<<` and `>>`) by 0 through 29 bits. For example, `60 // 2 + 95`
+  yields 125.
 
 Arithmetic is limited to eight nonnegative integer literals, four levels
 of parentheses and 256 characters in the normalized expression. Every
-intermediate and final value must fit in nine decimal digits. Division by
-zero, unsupported operators and incomplete expressions leave a gap.
+intermediate and final value must be between 0 and 999,999,999. A negative
+intermediate, division by zero, unsupported operators and incomplete
+expressions leave a gap.
 A Java `75` followed by `+ 50;` on the next line yields 125. If the linked
 maximum is 80, the PR gets `review` by default and `blocked` with
 `--fail-on-conflict`, even if the proposal asks for only 60.
@@ -97,7 +105,7 @@ The PR check also recognizes three narrow patterns.
   upper bound. `Math.max` works for lower bounds. The report includes
   `clamp` and `declaration_line` and points `line` at the return statement.
 
-Python `60 / 2`, Java `120 - 60` and expressions that depend on a variable
+Python `60 / 2`, Java `5 - 6 + 2` and expressions that depend on a variable
 or project function produce `unsupported_expression`. If the base assignment itself cannot
 be read, a changed limit gets `unsupported_baseline` with `baseline_reason`
 and `baseline_line`. Neither case contributes a comparison or blocks a PR

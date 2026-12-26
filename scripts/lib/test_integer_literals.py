@@ -80,6 +80,39 @@ class IntegerLiteralTests(unittest.TestCase):
         self.check_readers("java", "final long MAX_SIZE = 010L +\n 2 * 3;", 14, 14, lines=(1, 2))
         self.check_readers("java", "final int MAX_SIZE = 60 // 2\n ;", 60, 60)
 
+    def test_typescript_hex_and_products_are_shared_by_all_readers(self):
+        for expr, expected in (
+            ("0x50", 80), ("0X2f", 47), ("2 * 9", 18), ("0xa * (2 * 3)", 60),
+            ("7 /* items */ * 0", 0), ("0x3b9ac9ff", 999_999_999),
+        ):
+            with self.subTest(expr=expr):
+                self.check_readers("ts", f"export const MAX_SIZE: number = {expr};", expected, expected)
+        self.check_readers("ts", "const MAX_SIZE = 0xA\n * 7", 70, 70, lines=(1, 2))
+
+    def test_typescript_requires_a_complete_bounded_number_expression(self):
+        for expr in (
+            "0x", "0x10n", "0x10L", "0x1_0", "0x3b9aca00", "0x10 as number", "0x10\n + 5",
+            "0x10 ** 2", "1 << 2", "8 - 3", "2 * rate", "2 * getSize()", "2 * '9'",
+            "2 * 3.5", "2 * 3n", "2 * -3", "2 *", "2 * 9 + 1", "2 * 9\n * factor",
+            "500000000 * 2 * 0", "1*" * 8 + "1", "(((((2 * 9)))))",
+        ):
+            with self.subTest(expr=expr):
+                self.check_readers("ts", f"const MAX_SIZE = {expr};", None, 16)
+        self.check_readers("ts", "const MAX_SIZE = 0x10;\nconst MAX_SIZE = 2 * n;", None, 16)
+        self.check_readers("js", "const MAX_SIZE = 0x10 * 2;", None, 32)
+
+    def test_java_binary_subtraction_preserves_precedence_and_bounds(self):
+        for expr, expected in (
+            ("96 - 25", 71), ("100 - 10 - 2", 88), ("10 + 2 - 3 * 4", 0),
+            ("7 * (35 - 18)", 119), ("0x40L - 2", 62), ("999999999 - 0", 999_999_999),
+        ):
+            with self.subTest(expr=expr):
+                self.check_readers("java", f"final long MAX_SIZE = {expr};", expected, expected)
+        for expr in ("9 - 10", "9 - 10 + 1", "500000000 * 2 - 1", "4--3", "4 - -3",
+                     "10 - n", "10 - 1.5", "10 -", "10 -\n 2", "10 - 2\n * 3"):
+            with self.subTest(expr=expr):
+                self.check_readers("java", f"final int MAX_SIZE = {expr};", None, 10)
+
     def test_arithmetic_never_executes_or_ignores_unsupported_terms(self):
         for expr in ("1 + fn()", "1 + OTHER", "1 + True", "1 + '40'", "1 + 2 + 'x'",
                      "1 // 0", "1 // (2 * 0)", "1 << 999999999", "1 ** 2", "1 / 2", "1 < < 3",

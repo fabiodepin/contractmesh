@@ -28,7 +28,11 @@ _MAX_VALUE = 999_999_999
 _MAX_EXPRESSION = 256
 _MAX_TERMS = 8
 _MAX_DEPTH = 4
-_PRECEDENCE = {"<<": 1, ">>": 1, "+": 2, "*": 3, "//": 3}
+_PRECEDENCE = {
+    "py": {"<<": 1, ">>": 1, "+": 2, "*": 3, "//": 3},
+    "java": {"+": 2, "-": 2, "*": 3},
+    "ts": {"*": 3},
+}
 _TOKEN = re.compile(r"[0-9][a-zA-Z0-9_]*|<<|>>|//|\S")
 
 
@@ -45,6 +49,8 @@ def _integer_value(path: str, token: str) -> int | None:
             base = 8
     elif path.endswith(".py") and re.fullmatch("[0-9][a-zA-Z0-9_]*", token):
         digits = token
+    elif path.endswith(".ts") and re.fullmatch(r"0[xX][0-9a-fA-F]+", token):
+        digits = token
     elif path.endswith(".kt") and token.endswith("L") and _DECIMAL.fullmatch(token[:-1]):
         return int(token[:-1])
     else:
@@ -56,9 +62,10 @@ def _integer_value(path: str, token: str) -> int | None:
     return value if value <= _MAX_VALUE else None
 
 
-def integer_expression(path: str, expression: str) -> int | None:
+def integer_expression(path: str, expression: str, *, multiline: bool = False) -> int | None:
     """Parse complete, nonnegative integer expressions. Never execute source."""
-    if not path.endswith((".java", ".py")) or expression.isalnum():
+    operators = _PRECEDENCE.get(path.rpartition(".")[2])
+    if not operators or expression.isalnum():
         return _integer_value(path, expression)
     if len(expression) > _MAX_EXPRESSION:
         return None
@@ -81,9 +88,10 @@ def integer_expression(path: str, expression: str) -> int | None:
         if value is None or terms > _MAX_TERMS:
             return None
         token = next(tokens, "")
-        while (precedence := _PRECEDENCE.get(token, 0)) >= minimum:
+        while (precedence := operators.get(token, 0)) >= minimum:
             op = token
-            if op not in ("+", "*") and not path.endswith(".py"):
+            # Keep abstaining on Java subtraction across declaration/operand lines.
+            if op == "-" and multiline:
                 return None
             token = next(tokens, "")
             # Operators at the same precedence associate left to right.
@@ -92,6 +100,8 @@ def integer_expression(path: str, expression: str) -> int | None:
                 return None
             if op == "+":
                 value += right
+            elif op == "-":
+                value -= right
             elif op == "*":
                 value *= right
             elif op == "//":
@@ -102,7 +112,7 @@ def integer_expression(path: str, expression: str) -> int | None:
                 if right > 29:
                     return None
                 value = value << right if op == "<<" else value >> right
-            if value > _MAX_VALUE:
+            if not 0 <= value <= _MAX_VALUE:
                 return None
         return value
 
@@ -162,5 +172,5 @@ def assignments(path: str, lines: list[str]) -> Iterator[Assignment]:
         constant = path.endswith(".py") or bool(re.search(r"\b(?:const|final|val)\b", modifiers))
         value = None
         if expression.endswith(";") or not path.endswith((".java", ".php")):
-            value = integer_expression(path, expression.removesuffix(";").strip())
+            value = integer_expression(path, expression.removesuffix(";").strip(), multiline=len(locations) > 1)
         yield Assignment(name, value, locations, constant, expression)
