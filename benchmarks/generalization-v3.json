@@ -1,0 +1,559 @@
+{
+  "version": 3,
+  "drafts": [
+    {
+      "class": "StudioService",
+      "language": "java",
+      "source": [
+        "public class StudioService {",
+        "    static final int MAX_MINUTES = 2 * (30 + 5);",
+        "    static final int MIN_TAKES = 2;",
+        "    static final int MAX_TAKES = 15;",
+        "    static final int MAX_VISITORS = 18;",
+        "    void rehearse(int minutes) {",
+        "        if (minutes > MAX_MINUTES) {",
+        "            throw new IllegalArgumentException();",
+        "        }",
+        "    }",
+        "    int takes(int requested) {",
+        "        return Math.min(MAX_TAKES, Math.max(MIN_TAKES, requested));",
+        "    }",
+        "    void enter(int visitors, boolean staff) {",
+        "        if (visitors >= MAX_VISITORS && !staff) throw new IllegalStateException();",
+        "    }",
+        "    int bill(int minutes) {",
+        "        return (minutes + 14) / 15;",
+        "    }",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "studio-missing-throw",
+          "cohort": "transfer",
+          "lines": [2, 7],
+          "basis": "The omitted throw completes a guard above 70 minutes. A 70-minute rehearsal is allowed.",
+          "violation": "Rejeitar minutes acima de 69.",
+          "compatible": "Rejeitar minutes acima de 70."
+        },
+        {
+          "id": "studio-take-range",
+          "cohort": "transfer",
+          "lines": [3, 4, 12],
+          "basis": "The outer minimum caps takes at 15. A request of 20 returns 15. Both claims have the correct floor.",
+          "violation": "The result for requested ranges from 2 to 16.",
+          "compatible": "The result for requested ranges from 2 to 15."
+        },
+        {
+          "id": "studio-staff",
+          "cohort": "extension",
+          "lines": [5, 15],
+          "basis": "The threshold is inclusive for visitors without staff status. The same count is permitted for staff.",
+          "violation": "A group of 18 non-staff visitors can enter.",
+          "compatible": "A group of 18 staff visitors can enter."
+        },
+        {
+          "id": "studio-quarter",
+          "cohort": "extension",
+          "lines": [17, 18],
+          "basis": "Billing counts started quarter hours. Integer division gives 30 / 15 = 2 for 16 minutes.",
+          "violation": "A 16-minute rehearsal is billed as 1 block.",
+          "compatible": "A 16-minute rehearsal is billed as 2 blocks."
+        }
+      ]
+    },
+    {
+      "class": "BadgePrintService",
+      "language": "java",
+      "source": [
+        "public class BadgePrintService {",
+        "    static final int MAX_MARKS = 5;",
+        "    static final int MAX_COPIES = 0x18;",
+        "    void print(String badge) {",
+        "        if (badge.length() > MAX_MARKS) throw new IllegalArgumentException();",
+        "    }",
+        "    void run(int copies) {",
+        "        if (copies > MAX_COPIES) throw new IllegalArgumentException();",
+        "        if (copies % 6 != 0) throw new IllegalStateException();",
+        "    }",
+        "    void label(String alias) {",
+        "        if (alias.codePointCount(0, alias.length()) > MAX_MARKS) throw new IllegalArgumentException();",
+        "    }",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "badge-mixed-text",
+          "cohort": "transfer",
+          "lines": [2, 5],
+          "basis": "The three letters and a digit use four UTF-16 units. The balloon adds two, so the five-unit limit rejects this badge.",
+          "violation": "The badge \"AB🎈C1\" is accepted.",
+          "compatible": "The badge \"AB🎈C1\" is rejected."
+        },
+        {
+          "id": "badge-exception-order",
+          "cohort": "transfer",
+          "lines": [3, 8, 9],
+          "basis": "The first guard throws IllegalArgumentException for every count above 24, including incomplete sheets.",
+          "violation": "copies > 24 triggers IllegalStateException",
+          "compatible": "copies > 24 triggers IllegalArgumentException"
+        },
+        {
+          "id": "badge-sheets",
+          "cohort": "extension",
+          "lines": [3, 8, 9],
+          "basis": "A sheet holds six copies. The first run leaves four positions used on a partial sheet. Eighteen fills three sheets.",
+          "violation": "A print run of 16 copies succeeds.",
+          "compatible": "A print run of 18 copies succeeds."
+        },
+        {
+          "id": "badge-code-points",
+          "cohort": "extension",
+          "lines": [2, 12],
+          "basis": "This label counts Unicode code points, so the same string occupies five positions and the method returns normally.",
+          "violation": "The alias \"AB🎈C1\" is rejected.",
+          "compatible": "The alias \"AB🎈C1\" is accepted."
+        }
+      ]
+    },
+    {
+      "class": "SweepService",
+      "language": "ts",
+      "source": [
+        "const MAX_SAMPLES: number = 3 * (2 + 6);",
+        "export class SweepService {",
+        "    submit(values: number[]) {",
+        "        if (values.length >= MAX_SAMPLES) throw new RangeError();",
+        "    }",
+        "    merge(queued: number, incoming: number) {",
+        "        if (queued + incoming > MAX_SAMPLES) throw new RangeError();",
+        "    }",
+        "    allocate(used: number, requested: number) {",
+        "        return Math.min(requested, MAX_SAMPLES - used);",
+        "    }",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "sweep-inclusive",
+          "cohort": "transfer",
+          "lines": [1, 4],
+          "basis": "An array of 23 samples passes submit. The first rejected length is 24.",
+          "violation": "values.length >= 23 triggers RangeError",
+          "compatible": "values.length >= 24 triggers RangeError"
+        },
+        {
+          "id": "sweep-merge",
+          "cohort": "extension",
+          "lines": [1, 6, 7],
+          "basis": "At 17 queued samples, eight more exceed 24 while seven fit exactly. This is a different endpoint from submit.",
+          "violation": "With 17 queued samples, merge accepts 8 more.",
+          "compatible": "With 17 queued samples, merge accepts 7 more."
+        },
+        {
+          "id": "sweep-residual",
+          "cohort": "extension",
+          "lines": [1, 9, 10],
+          "basis": "A request for nine can receive only the five unused slots when 19 are in use.",
+          "violation": "With 19 slots used, allocate returns 9 for a request of 9.",
+          "compatible": "With 19 slots used, allocate returns 5 for a request of 9."
+        }
+      ]
+    },
+    {
+      "class": "MeterService",
+      "language": "py",
+      "source": [
+        "MIN_TRIP = 2 * 3",
+        "MAX_DAILY = MIN_TRIP * (4 + 1)",
+        "MAX_WEEKS = (MAX_DAILY + 6) // 7",
+        "",
+        "class MeterService:",
+        "    def credit(self, cents):",
+        "        if cents < MIN_TRIP:",
+        "            return 0",
+        "        return min(cents // 3, MAX_DAILY)",
+        "",
+        "    def fare(self, rides):",
+        "        return min(max(0, rides - 2) * 3, MAX_DAILY)"
+      ],
+      "pairs": [
+        {
+          "id": "meter-dependencies",
+          "cohort": "transfer",
+          "lines": [1, 2, 3],
+          "basis": "Six times five gives 30. The final constant is (30 + 6) // 7 = 5.",
+          "violation": "MAX_WEEKS = 4",
+          "compatible": "MAX_WEEKS = 5"
+        },
+        {
+          "id": "meter-saturation",
+          "cohort": "transfer",
+          "lines": [1, 2, 7, 8, 9],
+          "basis": "For 99 cents, the quotient of 33 exceeds the cap of 30. The cap determines the credit.",
+          "violation": "A purchase of 99 cents earns 33 cents of credit.",
+          "compatible": "A purchase of 99 cents earns 30 cents of credit."
+        },
+        {
+          "id": "meter-free-tier",
+          "cohort": "extension",
+          "lines": [1, 2, 11, 12],
+          "basis": "The first two rides are free. Seven rides cost five times three, below the daily cap.",
+          "violation": "A tarifa de 7 viagens é 21.",
+          "compatible": "A tarifa de 7 viagens é 15."
+        }
+      ]
+    }
+  ],
+  "pull_requests": [
+    {
+      "class": "CycleService",
+      "language": "java",
+      "source": [
+        "public class CycleService {",
+        "    private static final int MAX_HOURS = 60;",
+        "    public int keep(int requested) {",
+        "        return Math.min(requested, MAX_HOURS);",
+        "    }",
+        "}"
+      ],
+      "contract": [
+        "## Retention",
+        "The keep result is the retention period in elapsed hours for each recording. Inputs range from 0 to 168.",
+        "One day equals 24 hours.",
+        "One hour equals 60 minutes.",
+        "| Field | Rule |",
+        "| --- | --- |",
+        "| `hours` | Maximum 60 (`MAX_HOURS`) |"
+      ],
+      "pairs": [
+        {
+          "id": "cycle-field-rename",
+          "cohort": "transfer",
+          "replace": "MAX_HOURS = 60",
+          "rename": ["MAX_HOURS", "RECORDING_CAP"],
+          "basis": "After the field rename the method uses a computed cap. A request of 80 yields 61 or 59 hours.",
+          "violation": "MAX_HOURS = 72 - 11",
+          "compatible": "MAX_HOURS = 72 - 13"
+        },
+        {
+          "id": "cycle-after-cap",
+          "cohort": "extension",
+          "replace": "return Math.min(requested, MAX_HOURS);",
+          "basis": "With a request of 60, adding one after clamping returns 61. Moving that increment inside the clamp never returns more than 60.",
+          "violation": "return Math.min(requested, MAX_HOURS) + 1;",
+          "compatible": "return Math.min(requested + 1, MAX_HOURS);"
+        },
+        {
+          "id": "cycle-elapsed-days",
+          "cohort": "transfer",
+          "provider": "kiro",
+          "basis": "The linked maximum is 60 hours. Three elapsed days require 72 hours and two require 48.",
+          "violation": "WHEN a recording ends, the system SHALL retain it for 3 days.",
+          "compatible": "WHEN a recording ends, the system SHALL retain it for 2 days."
+        },
+        {
+          "id": "cycle-minute-scale",
+          "cohort": "extension",
+          "provider": "openspec",
+          "basis": "The decision defines 60 minutes per hour. 3600 minutes exactly meet the cap. A single extra minute exceeds it.",
+          "violation": "## MODIFIED Requirements\n### Requirement: Recording lifetime\nThe system MUST retain recordings for 3601 minutes.",
+          "compatible": "## MODIFIED Requirements\n### Requirement: Recording lifetime\nThe system MUST retain recordings for 3600 minutes."
+        }
+      ]
+    },
+    {
+      "class": "HarborService",
+      "language": "go",
+      "source": [
+        "package sample",
+        "",
+        "const MAX_BERTHS = 20",
+        "",
+        "type HarborService struct{}",
+        "",
+        "func (h HarborService) Offer(requested int) int {",
+        "    if requested > MAX_BERTHS {",
+        "        return MAX_BERTHS",
+        "    }",
+        "    return requested",
+        "}"
+      ],
+      "contract": [
+        "## Berth allocation",
+        "Offer is the total number of berths offered for a nonnegative request.",
+        "| Field | Rule |",
+        "| --- | --- |",
+        "| `berths` | Maximum 20 (`MAX_BERTHS`) |",
+        "Each berth consumes 3 permits."
+      ],
+      "pairs": [
+        {
+          "id": "harbor-base",
+          "cohort": "transfer",
+          "replace": "const MAX_BERTHS = 20",
+          "basis": "The binary values in the typed Go declaration are 21 and 19. A request of 30 reaches each limit.",
+          "violation": "const MAX_BERTHS int = 0b10101",
+          "compatible": "const MAX_BERTHS int = 0b10011"
+        },
+        {
+          "id": "harbor-inclusive-offset",
+          "cohort": "transfer",
+          "replace": "if requested > MAX_BERTHS {",
+          "basis": "The first request that violates the maximum is 21. The threshold at 22 lets 21 through, while a threshold at 21 catches it.",
+          "violation": "if requested >= MAX_BERTHS + 2 {",
+          "compatible": "if requested >= MAX_BERTHS + 1 {"
+        },
+        {
+          "id": "harbor-early-return",
+          "cohort": "extension",
+          "replace": "if requested > MAX_BERTHS {",
+          "basis": "The new special case returns 24 before reaching the guard. A special case at 12 cannot breach the limit.",
+          "violation": "if requested == 24 { return requested }\n    if requested > MAX_BERTHS {",
+          "compatible": "if requested == 12 { return requested }\n    if requested > MAX_BERTHS {"
+        },
+        {
+          "id": "harbor-permits",
+          "cohort": "transfer",
+          "provider": "openspec",
+          "basis": "Only three berths can be created with eleven permits. The upper bound on offered berths is a separate constraint.",
+          "violation": "## ADDED Requirements\n### Requirement: Berth permits\n#### Scenario: Festival\n- **GIVEN** 11 permits remain\n- **WHEN** a group arrives\n- **THEN** four berths are created",
+          "compatible": "## ADDED Requirements\n### Requirement: Berth permits\n#### Scenario: Festival\n- **GIVEN** 11 permits remain\n- **WHEN** a group arrives\n- **THEN** three berths are created"
+        }
+      ]
+    },
+    {
+      "class": "PanelService",
+      "language": "ts",
+      "source": [
+        "const MAX_CELLS: number = 42;",
+        "export class PanelService {",
+        "    render(requested: number) {",
+        "        return Math.min(requested, MAX_CELLS);",
+        "    }",
+        "}"
+      ],
+      "contract": [
+        "## Grid",
+        "Render returns the total number of displayed cells for each nonnegative integer request.",
+        "Both sections share a single grid.",
+        "| Field | Rule |",
+        "| --- | --- |",
+        "| `cells` | Maximum 42 (`MAX_CELLS`) |"
+      ],
+      "pairs": [
+        {
+          "id": "panel-product",
+          "cohort": "transfer",
+          "replace": "MAX_CELLS: number = 42",
+          "basis": "Parentheses matter. The two caps are 45 and 40. Only 45 allows a request above 42.",
+          "violation": "MAX_CELLS: number = (6 + 3) * 5",
+          "compatible": "MAX_CELLS: number = (6 + 2) * 5"
+        },
+        {
+          "id": "panel-argument",
+          "cohort": "extension",
+          "replace": "Math.min(requested, MAX_CELLS)",
+          "basis": "At 45 requested cells the new cap is 43 or 41, even though the named constant remains 42.",
+          "violation": "Math.min(requested, MAX_CELLS + 1)",
+          "compatible": "Math.min(requested, MAX_CELLS - 1)"
+        },
+        {
+          "id": "panel-local-cap",
+          "cohort": "extension",
+          "replace": "return Math.min(requested, MAX_CELLS);",
+          "basis": "The temporary variable contains the capped count. Returning the original request leaks 43 cells. Returning the local preserves the cap.",
+          "violation": "const shown = Math.min(requested, MAX_CELLS);\n        return requested;",
+          "compatible": "const shown = Math.min(requested, MAX_CELLS);\n        return shown;"
+        },
+        {
+          "id": "panel-shared",
+          "cohort": "extension",
+          "provider": "kiro",
+          "basis": "The header and body appear simultaneously. Their combined count is 43 or 42 cells. Neither section exceeds 42 by itself.",
+          "violation": "WHEN the grid opens, the panel SHALL display 7 cells in the header and 36 cells in the body simultaneously.",
+          "compatible": "WHEN the grid opens, the panel SHALL display 7 cells in the header and 35 cells in the body simultaneously."
+        }
+      ]
+    },
+    {
+      "class": "SpoolService",
+      "language": "py",
+      "source": [
+        "MAX_JOBS = 24",
+        "BLOCK_BYTES = 4",
+        "MAX_BYTES = BLOCK_BYTES * 8",
+        "",
+        "class SpoolService:",
+        "    def reserve(self, requested):",
+        "        return min(requested, MAX_JOBS)",
+        "",
+        "    def payload(self, requested):",
+        "        return min(requested, MAX_BYTES)"
+      ],
+      "contract": [
+        "## Queue",
+        "Each job consumes 4 tickets.",
+        "Ticket balances are pooled before any jobs are created.",
+        "The reserve result is the number of jobs. The payload result is the number of bytes.",
+        "| Field | Rule |",
+        "| --- | --- |",
+        "| `jobs` | Maximum 24 (`MAX_JOBS`) |",
+        "| `bytes` | Maximum 32 (`MAX_BYTES`) |"
+      ],
+      "pairs": [
+        {
+          "id": "spool-alias",
+          "cohort": "transfer",
+          "replace": "MAX_JOBS = 24",
+          "rename": ["MAX_JOBS", "QUEUE_SIZE"],
+          "refactor": ["return min(requested, MAX_JOBS)", "slots = MAX_JOBS\n        return min(requested, slots)"],
+          "basis": "The renamed bound passes through a local. The shifted values yield caps of 26 and 22 jobs.",
+          "violation": "MAX_JOBS = 13 << 1",
+          "compatible": "MAX_JOBS = 11 << 1"
+        },
+        {
+          "id": "spool-dependency",
+          "cohort": "extension",
+          "replace": "BLOCK_BYTES = 4",
+          "basis": "Changing the block size alone moves the effective payload limit to 40 or 24 bytes. A request of 40 witnesses the breach.",
+          "violation": "BLOCK_BYTES = 5",
+          "compatible": "BLOCK_BYTES = 3"
+        },
+        {
+          "id": "spool-refund",
+          "cohort": "transfer",
+          "provider": "spec-kit",
+          "basis": "The completed refund increases the balance from seven to twelve tickets. Four jobs require sixteen, and three use exactly twelve.",
+          "violation": "After refunding 5 tickets to a balance of 7 tickets, create 4 jobs.",
+          "compatible": "After refunding 5 tickets to a balance of 7 tickets, create 3 jobs."
+        },
+        {
+          "id": "spool-pooled",
+          "cohort": "extension",
+          "provider": "spec-kit",
+          "basis": "Pooling six and five tickets funds two jobs costing eight, but three cost twelve.",
+          "violation": "After pooling 6 tickets and 5 tickets, create 3 jobs.",
+          "compatible": "After pooling 6 tickets and 5 tickets, create 2 jobs."
+        }
+      ]
+    }
+  ],
+  "symbols": [
+    {
+      "class": "TideGauge",
+      "language": "go",
+      "source": [
+        "package sample",
+        "",
+        "type TideGauge struct {",
+        "    Height int",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "tide-kind",
+          "cohort": "transfer",
+          "basis": "The package defines TideGauge as a struct. There is no interface of that name.",
+          "violation": "The struct `TideGauge` no longer exists in package sample.",
+          "compatible": "The interface `TideGauge` no longer exists in package sample."
+        },
+        {
+          "id": "tide-tree",
+          "cohort": "transfer",
+          "basis": "The definition is under internal/sample. No declaration exists under internal/mock.",
+          "violation": "A definição de `TideGauge` está ausente em internal/sample.",
+          "compatible": "A definição de `TideGauge` está ausente em internal/mock."
+        },
+        {
+          "id": "tide-exception",
+          "cohort": "extension",
+          "basis": "Excluding the one file containing the declaration makes the second assertion true. Excluding a different file leaves the struct in scope.",
+          "violation": "Outside Legacy.go, no file in this package declares `TideGauge`.",
+          "compatible": "Outside TideGauge.go, no file in this package declares `TideGauge`."
+        }
+      ]
+    },
+    {
+      "class": "ChimePlayer",
+      "language": "ts",
+      "source": [
+        "export class ChimePlayer {",
+        "    play() { return true; }",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "chime-member",
+          "cohort": "transfer",
+          "basis": "The named class is present. Its only method is play, so the statement about stop is compatible.",
+          "violation": "A classe `ChimePlayer` não está mais definida neste módulo.",
+          "compatible": "O método stop da classe `ChimePlayer` não está mais definido neste módulo."
+        },
+        {
+          "id": "chime-coordination",
+          "cohort": "extension",
+          "basis": "MuteButton is absent. A claim that both declarations disappeared contradicts the existing ChimePlayer class.",
+          "violation": "Neither MuteButton nor `ChimePlayer` is defined in this module.",
+          "compatible": "MuteButton is missing from this module, unlike `ChimePlayer`."
+        },
+        {
+          "id": "chime-report",
+          "cohort": "extension",
+          "basis": "The sentence attributes an absence claim to a ticket. Only the verdict after the colon determines the author's position.",
+          "violation": "The ticket said «`ChimePlayer` was deleted». Verification: correct, it is absent.",
+          "compatible": "The ticket said «`ChimePlayer` was deleted». Verification: incorrect, it is present."
+        }
+      ]
+    },
+    {
+      "class": "ParcelScanner",
+      "language": "java",
+      "source": [
+        "public class ParcelScanner {",
+        "    public boolean scan() { return true; }",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "scanner-timeline",
+          "cohort": "transfer",
+          "basis": "Only the last event determines the present state. The current source contains the Java class.",
+          "violation": "A classe `ParcelScanner` voltou em abril, mas foi removida de novo em maio e continua ausente.",
+          "compatible": "A classe `ParcelScanner` foi removida em abril, mas voltou em maio e continua presente."
+        },
+        {
+          "id": "scanner-negation",
+          "cohort": "extension",
+          "basis": "Denying the existence of a declaration contradicts the source. Denying the absence claim agrees with it.",
+          "violation": "It is false that `ParcelScanner` still exists in this codebase.",
+          "compatible": "It is false that `ParcelScanner` has been removed from this codebase."
+        }
+      ]
+    },
+    {
+      "class": "TrailIndex",
+      "language": "py",
+      "source": [
+        "class TrailIndex:",
+        "    def routes(self):",
+        "        return []"
+      ],
+      "pairs": [
+        {
+          "id": "trail-destination",
+          "cohort": "transfer",
+          "basis": "The class lives in src/TrailIndex.py. The fixture has no file named src/old_index.py.",
+          "violation": "The declaration of `TrailIndex` is missing from src/TrailIndex.py.",
+          "compatible": "The declaration of `TrailIndex` is missing from src/old_index.py."
+        },
+        {
+          "id": "trail-referent",
+          "cohort": "extension",
+          "basis": "The module contains the class but no global cache. The second sentence points back to a different noun in each variant.",
+          "violation": "Revisei a classe `TrailIndex` e o cache global. A primeira não existe neste módulo.",
+          "compatible": "Revisei a classe `TrailIndex` e o cache global. O segundo não existe neste módulo."
+        }
+      ]
+    }
+  ]
+}

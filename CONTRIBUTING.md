@@ -19,6 +19,8 @@ contractmesh self check
 contractmesh check --release   # source checkout / CI only
 python -m scripts.benchmark    # offline regression cases
 python -m scripts.benchmark --dataset generalization
+python -m scripts.benchmark --dataset generalization-v2
+python -m scripts.benchmark --dataset generalization-v3
 ```
 
 The [benchmark guide](benchmarks/README.md) explains the labels, results

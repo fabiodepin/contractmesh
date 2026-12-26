@@ -28,6 +28,8 @@ jobs:
         run: python -m scripts.benchmark --dataset generalization
       - name: Offline generalization benchmark v2
         run: python -m scripts.benchmark --dataset generalization-v2
+      - name: Offline generalization benchmark v3
+        run: python -m scripts.benchmark --dataset generalization-v3
       - name: CLI and MCP smoke tests
         run: |
           python -m unittest -v scripts.lib.test_cli

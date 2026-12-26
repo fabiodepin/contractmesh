@@ -1,10 +1,11 @@
 # ContractMesh offline benchmarks
 
-Three datasets exercise the same workflows on fictional inputs. The
+Four datasets exercise the same workflows on fictional inputs. The
 regression cases guided development. The [first challenge](#generalization-v1)
 was written against `6394750`. The [second challenge](#generalization-v2)
 was written after the first 40 pairs had guided engine changes through
-`e7f9915`. Keep the scores separate. An expected abstention can still
+`e7f9915`. The [third challenge](#generalization-v3) measures transfer
+after the next round of changes through `cd0d41a`. Keep the scores separate. An expected abstention can still
 be a missed risk.
 
 ## Reproduce the results
@@ -23,9 +24,11 @@ python -m scripts.benchmark --dataset generalization
 python -m scripts.benchmark --dataset generalization --json
 python -m scripts.benchmark --dataset generalization-v2
 python -m scripts.benchmark --dataset generalization-v2 --json
+python -m scripts.benchmark --dataset generalization-v3
+python -m scripts.benchmark --dataset generalization-v3 --json
 ```
 
-All three runs use temporary workspaces and local Git repositories. They
+All four runs use temporary workspaces and local Git repositories. They
 work offline without a model, API token or project data. The runner never
 executes the example application. GitHub Actions checks each dataset.
 
@@ -313,13 +316,88 @@ and inferred renames (`locker-renamed-floor` and `locker-second-hop`).
 Their controls remain inconclusive. These are repeat measurements on known
 examples. The baseline tables preserve the first run.
 
+## Generalization v3
+
+The [third challenge](generalization-v3.json) uses 12 new fictional
+projects and the same mix of workflows and input languages as v2. Each
+of its 40 pairs changes just the claim or the proposed change against a
+shared source or destination. The labels, rationale, cohort and rendered
+inputs were fixed before the first run on `cd0d41a`. The
+[first observations](generalization-v3-baseline.json) store the results
+separately. The default regression dataset `cases-v3.json` is unchanged.
+
+| Workflow | Assessed | Strict detections | Including advisories | False alarms incl. advisories | Inconclusive controls | Pairs separated incl. advisories |
+|---|---:|---:|---:|---:|---:|---:|
+| Drafts | 10/28 | 5/14 | 6/14 | 0/14 | 9/14 | 5/14 |
+| Pull requests | 12/32 | 5/16 | 7/16 | 0/16 | 10/16 | 5/16 |
+| Symbols | 20/20 | 0/10 | 0/10 | 0/10 | 0/10 | 0/10 |
+| Total | 42/80 | 10/40 | 13/40 | 0/40 | 19/40 | 10/40 |
+
+The same revision signals all 40 known risks in each earlier challenge.
+On v3 strict recall was **25%** and recall including advisories was
+**32.5%**. Replaying a missing throw in `studio-missing-throw` and
+inferring the renames in `cycle-field-rename` and `spool-alias` added
+three signals. Their controls remained inconclusive. Ten pairs had both
+a signal on the risk and a decisive, alarm-free control.
+
+### How far did earlier checks transfer?
+
+Each cohort has seven draft, eight PR and five symbol pairs. The
+`transfer` cases change inputs, phrasing or code structure within a
+previously tested type of check. The `extension` cases add a reasoning
+step such as combining two quantities, following an early return or
+identifying which noun a sentence refers to. These are design labels.
+The runner reports them in `by_cohort` and keeps them out of engine inputs.
+
+| Cohort | Assessed | Strict | Including advisories | Inconclusive controls | Separated pairs |
+|---|---:|---:|---:|---:|---:|
+| Transfer | 28/40 | 9/20 | 12/20 | 6/20 | 9/20 |
+| Extension | 14/40 | 1/20 | 1/20 | 13/20 | 1/20 |
+
+For example, `badge-mixed-text` tests a Java string with letters, a digit
+and a balloon. The checker correctly counted six UTF-16 units. In
+`badge-code-points` the same string passes a five-code-point limit,
+and the checker abstained. The one extension detected was
+`spool-dependency`. Editing a block size alone raised the derived byte
+cap from 32 to 40.
+
+### What went undetected?
+
+Of the 27 missed risks, 16 received no decisive assessment. The other
+11 received a result that can hide the problem.
+
+- In `panel-shared` a Kiro proposal displays seven cells in the header
+  and 36 in the body at once. The PR passed with one comparison, even
+  though the shared maximum is 42. The control displays 7 and 35.
+- All ten symbol violations received ordinary links, as did their
+  controls. For example, `scanner-negation` negates either the existence
+  or the removal of a Java class. Both sentences resolve to the class.
+  Each declaration was independently located before scoring its documents.
+- Abstentions include a typed binary Go constant, parenthesized TypeScript
+  products, billing by started quarter hours and a pooled ticket balance.
+  The JSON diagnostics retain the reason for each outcome.
+
+| Input | Assessed | Strict | Including advisories | Inconclusive controls |
+|---|---:|---:|---:|---:|
+| Java | 10/24 | 3/12 | 5/12 | 7/12 |
+| Python | 10/14 | 3/7 | 4/7 | 2/7 |
+| TypeScript | 6/18 | 0/9 | 0/9 | 6/9 |
+| Go | 8/12 | 1/6 | 1/6 | 2/6 |
+| Specifications | 8/12 | 3/6 | 3/6 | 2/6 |
+
+The tables regroup the same cases. Each spec provider contributes two
+pairs. The hand-authored cases probe particular failure modes, so the
+scores cannot estimate performance across all repositories. Future
+runs on these inputs measure progress against this first observation.
+
 ## Comparing future changes
 
-Each baseline ([v1](generalization-v1-baseline.json), [v2](generalization-v2-baseline.json))
+Each baseline ([v1](generalization-v1-baseline.json), [v2](generalization-v2-baseline.json),
+[v3](generalization-v3-baseline.json))
 stores the first observed status and advisory per case separately from the labels. The SHA-256
 digest covers the UTF-8 input file with LF line endings. The runner
 rejects a changed digest or mismatched case IDs. Version new inputs
-separately and retain the original observations. For v2, a regression test
+separately and retain the original observations. For v2 and v3, a regression test
 also checks the rendered inputs, including the final paths, code edits
 and specification templates.
 

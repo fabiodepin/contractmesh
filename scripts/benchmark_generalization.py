@@ -10,6 +10,8 @@ DATA = Path(__file__).resolve().parents[1] / "benchmarks" / "generalization-v1.j
 BASELINE = DATA.with_name("generalization-v1-baseline.json")
 DATA_V2 = DATA.with_name("generalization-v2.json")
 BASELINE_V2 = DATA.with_name("generalization-v2-baseline.json")
+DATA_V3 = DATA.with_name("generalization-v3.json")
+BASELINE_V3 = DATA.with_name("generalization-v3-baseline.json")
 LANGUAGES = {"java": "Java", "py": "Python", "ts": "TypeScript", "go": "Go"}
 SUITES = ("drafts", "pull_requests", "symbols")
 ALERTS = {"contradicted", "blocked", "contradiction"}
@@ -74,6 +76,8 @@ def _paths(version):
         return DATA, BASELINE
     if version == 2:
         return DATA_V2, BASELINE_V2
+    if version == 3:
+        return DATA_V3, BASELINE_V3
     raise ValueError("Unknown generalization version")
 
 
@@ -97,11 +101,15 @@ def load_groups(version=1):
                 key = pair["id"]
                 if key in seen or not re.fullmatch(r"[a-z0-9-]+", key) or not pair["basis"].strip():
                     raise ValueError(f"Invalid or duplicate pair: {key}")
+                if version == 3 and pair.get("cohort") not in {"transfer", "extension"}:
+                    raise ValueError(f"Invalid cohort: {key}")
                 seen.add(key)
                 for variant in ("violation", "compatible"):
                     inputs = _input(suite, fixture, pair, variant, version)
                     cases.append({"id": f"{key}/{variant}", "pair": key, "risk": variant == "violation",
                                   "basis": pair["basis"], "input": inputs})
+                    if version == 3:
+                        cases[-1]["cohort"] = pair["cohort"]
                 if cases[-1]["input"] == cases[-2]["input"]:
                     raise ValueError(f"Identical pair inputs: {key}")
             if not cases:

@@ -386,6 +386,14 @@ example raised an alarm, though three were inconclusive. Run
 `python -m scripts.benchmark --dataset generalization-v2` to see the
 breakdown by workflow and input.
 
+On the [third set of 40 new pairs](benchmarks/README.md#generalization-v3),
+the same engine flagged **10 risks directly and 13 including advisories**.
+It signaled 12 of 20 risks that varied familiar checks and 1 of 20
+that required additional reasoning. No compatible example raised an alarm,
+but 19 were inconclusive. One missed proposal split 43 cells between a
+header and a body sharing a 42-cell limit. Run
+`python -m scripts.benchmark --dataset generalization-v3` to inspect the misses.
+
 ## Spec-driven development
 
 A spec asks for **1,000 rows** per page. The contract allows **500**.

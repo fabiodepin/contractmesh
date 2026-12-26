@@ -252,6 +252,7 @@ def measure_generalization(version=1):
     groups, digest = challenge.load_groups(version)
     results = {}
     by_input = {}
+    by_cohort = {}
     with tempfile.TemporaryDirectory(prefix="contractmesh-generalization-") as folder:
         for name, suite in SUITES.items():
             rows = []
@@ -264,7 +265,10 @@ def measure_generalization(version=1):
                         "basis": case["basis"], "source": fixture["path"],
                         "actual": actual, "advisory": advisory, "diagnostic": diagnostic,
                     }
-                    if version == 2:
+                    if version == 3:
+                        row["cohort"] = case["cohort"]
+                        by_cohort.setdefault(row["cohort"], []).append(row)
+                    if version >= 2:
                         kind = challenge.LANGUAGES[fixture["language"]]
                         if name == "pull_requests" and fixture["path"] not in case["input"]["files"]:
                             kind = "Specifications"
@@ -277,6 +281,8 @@ def measure_generalization(version=1):
     overall = metrics(all_rows, paired=True)
     report = {"dataset": "generalization", "version": version, "dataset_sha256": digest,
               "suites": results, "overall": overall, "comparison": challenge.compare(all_rows, digest, version)}
+    if by_cohort:
+        report["by_cohort"] = {key: metrics(rows, paired=True) for key, rows in by_cohort.items()}
     if by_input:
         report["by_input"] = {key: metrics(rows, paired=True) for key, rows in by_input.items()}
     return report
@@ -299,13 +305,12 @@ def _print_scores(scores, paired):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", choices=("regression", "generalization", "generalization-v2"),
-                        default="regression")
+    challenges = {"generalization": 1, "generalization-v2": 2, "generalization-v3": 3}
+    parser.add_argument("--dataset", choices=("regression", *challenges), default="regression")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     paired = args.dataset != "regression"
-    version = 2 if args.dataset == "generalization-v2" else 1
-    report = measure_generalization(version) if paired else run()
+    report = measure_generalization(challenges[args.dataset]) if paired else run()
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
@@ -317,6 +322,9 @@ def main():
         if "by_input" in report:
             print("By input (same cases)")
             _print_scores(report["by_input"], paired)
+        if "by_cohort" in report:
+            print("By cohort (same cases)")
+            _print_scores(report["by_cohort"], paired)
         if paired:
             pairs = report["overall"]["paired"]
             for key in ("missed_with_advisories", "missed_despite_assessment", "false_alarms",

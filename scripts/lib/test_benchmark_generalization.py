@@ -16,6 +16,83 @@ def row(pair, risk, actual, advisory=None):
 
 
 class GeneralizationTests(unittest.TestCase):
+    def test_v3_freezes_an_independent_set_and_its_first_measurement(self):
+        groups, digest = challenge.load_groups(3)
+        baseline = json.loads(challenge.BASELINE_V3.read_text(encoding="utf-8"))
+        self.assertEqual((digest, baseline["revision"]), (baseline["dataset_sha256"], "cd0d41a"))
+        frozen = challenge.BASELINE_V3.read_text(encoding="utf-8").encode()
+        self.assertEqual(hashlib.sha256(frozen).hexdigest(),
+                         "675bf3a5d78b9db6ec4487f82f46b2fdf37df2154f32558ac016027568734a5c")
+        # Pin the rendered changes as well as the raw input. Templates affect spec paths and text.
+        rendered = json.dumps(groups, sort_keys=True).encode()
+        self.assertEqual(hashlib.sha256(rendered).hexdigest(),
+                         "011bc76b6653721c5c23d7546252bf561873f643cb6e56b4c8352cd7f5beccf1")
+        old = [challenge.load_groups(version)[0] for version in (1, 2)]
+        prior = [(f, c) for dataset in old for suite in dataset.values() for f, cases in suite for c in cases]
+        history = json.loads(benchmark.CASES.read_text(encoding="utf-8"))
+        ids = {case["pair"] for _, case in prior}
+        ids.update(c["id"] for suite in challenge.SUITES for c in history[suite])
+        rows = []
+        for name, per_cohort in (("drafts", 7), ("pull_requests", 8), ("symbols", 5)):
+            counts = {"transfer": 0, "extension": 0}
+            for fixture, cases in groups[name]:
+                self.assertNotIn(fixture["class"], {f["class"] for f, _ in prior})
+                for case in cases:
+                    self.assertNotIn(case["pair"], ids)
+                    self.assertNotIn(case["input"], [old_case["input"] for _, old_case in prior])
+                    counts[case["cohort"]] += 1
+                    rows.append(row(case["pair"], case["risk"], *baseline["outcomes"][case["id"]]))
+            self.assertEqual(counts, dict.fromkeys(counts, 2 * per_cohort))
+        self.assertEqual(challenge.compare(rows, digest, 3), {
+            "revision": "cd0d41a", "regressions": [], "improvements": [], "other_changes": [],
+        })
+        for version in (1, 2):
+            with self.assertRaisesRegex(ValueError, "baseline"):
+                challenge.compare(rows, digest, version)
+        scores = benchmark.metrics(rows, paired=True)
+        self.assertEqual((scores["assessed"], scores["flagged_risks"]), (42, 10))
+        self.assertEqual(scores["with_advisories"]["flagged_risks"], 13)
+        self.assertEqual(scores["paired"]["separated_with_advisories"], 10)
+        self.assertEqual(len(scores["paired"]["missed_despite_assessment"]), 11)
+        self.assertEqual(len(scores["paired"]["inconclusive_controls"]), 19)
+        self.assertEqual(scores["paired"]["false_alarms"], [])
+
+    def test_v3_cohorts_are_reporting_only_and_have_both_controls(self):
+        def abstain(root, inputs, fixture):
+            self.assertNotIn("pairs", fixture)
+            for case in inputs:
+                self.assertFalse({"cohort", "basis", "risk", "expected", "advisory"} & case.keys())
+                self.assertNotIn("/", case["id"])
+                yield "not_assessed", None, {}
+
+        with patch.dict(benchmark.SUITES, dict.fromkeys(challenge.SUITES, abstain)):
+            report = benchmark.measure_generalization(3)
+        self.assertEqual(report["version"], 3)
+        self.assertEqual({k: v["paired"]["pairs"] for k, v in report["by_cohort"].items()},
+                         {"transfer": 20, "extension": 20})
+        self.assertEqual({k: v["labeled_risks"] for k, v in report["by_input"].items()},
+                         {"Java": 12, "TypeScript": 9, "Python": 7, "Go": 6, "Specifications": 6})
+        proposals = [r for r in report["suites"]["pull_requests"]["results"] if r["input_kind"] == "Specifications"]
+        for prefix in ("specs/", ".kiro/", "openspec/"):
+            self.assertEqual(sum(r["source"].startswith(prefix) for r in proposals), 4)
+        with patch.object(benchmark, "measure_generalization", return_value=report) as run, \
+                patch("sys.argv", ["benchmark", "--dataset", "generalization-v3"]), patch("builtins.print"):
+            self.assertEqual(benchmark.main(), 1)
+            run.assert_called_once_with(3)
+
+    def test_v3_rejects_missing_or_invalid_cohorts(self):
+        data = json.loads(challenge.DATA_V3.read_text(encoding="utf-8"))
+        pair = data["drafts"][0]["pairs"][0]
+        for missing in (True, False):
+            if missing:
+                del pair["cohort"]
+            else:
+                pair["cohort"] = "unexpected"
+            with patch.object(challenge, "DATA_V3") as path:
+                path.read_text.return_value = json.dumps(data)
+                with self.assertRaisesRegex(ValueError, "cohort"):
+                    challenge.load_groups(3)
+
     def test_v2_freezes_fresh_pairs_and_the_files_supplied_to_the_engine(self):
         groups, digest = challenge.load_groups(2)
         baseline = json.loads(challenge.BASELINE_V2.read_text(encoding="utf-8"))
@@ -46,7 +123,7 @@ class GeneralizationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "baseline"):
             challenge.compare(rows, "modified", 2)
         with self.assertRaisesRegex(ValueError, "version"):
-            challenge.load_groups(3)
+            challenge.load_groups(4)
         scores = benchmark.metrics(rows, paired=True)
         self.assertEqual((scores["assessed"], scores["flagged_risks"]), (48, 15))
         self.assertEqual(scores["with_advisories"]["flagged_risks"], 17)
