@@ -244,14 +244,27 @@ Checking source paths raised the score to **22/40 directly** and **24/40
 including advisories**. In `manifest-file` the struct appears in
 `ManifestService.go`. The filename qualifies the claim without adding a
 second reference. In `receipt-path` the declaration is under `src/main/java`.
-The control refers to `src/test/java` and retains its link. This brings
-symbols to 8/10. The two remaining misses involve restoration history and
-a correction across sentences.
+The control refers to `src/test/java` and retains its link. The symbol
+score reached 8/10.
 
-Coverage remains 48/80. The engine separated 22/40 pairs. No control
-changed status, so 16 are still inconclusive and none raised an alarm.
-These are repeat measurements on known examples. The tables above
-preserve the first run.
+Checking the next clause or sentence raised the score to **24/40
+directly** and **26/40 including advisories**. In `receipt-reinstated`,
+the document either says the class is still missing or describes its
+restoration. In `palette-correction`, the sentence following a retraction
+states whether the class was removed. The engine now distinguishes all
+ten symbol pairs.
+
+| Current results | Assessed | Strict detections | Including advisories | False alarms incl. advisories | Inconclusive controls | Pairs separated incl. advisories |
+|---|---:|---:|---:|---:|---:|---:|
+| Drafts | 12/28 | 6/14 | 7/14 | 0/14 | 8/14 | 6/14 |
+| Pull requests | 16/32 | 8/16 | 9/16 | 0/16 | 8/16 | 8/16 |
+| Symbols | 20/20 | 10/10 | 10/10 | 0/10 | 0/10 | 10/10 |
+| Total | 48/80 | 24/40 | 26/40 | 0/40 | 16/40 | 24/40 |
+
+No control changed status across these revisions. The remaining 14
+unassessed risks split evenly between drafts and pull requests. These
+are repeat measurements on known examples. The baseline tables preserve
+the first run.
 
 ## Comparing future changes
 

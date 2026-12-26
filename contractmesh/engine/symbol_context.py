@@ -61,11 +61,16 @@ _DECL_SUBJECT = re.compile(
     rf"(?:(?:the )?(?:{_KIND_EN}|service|component|{_DECL_EN})|"
     rf"(?:[ao] )?(?:{_KIND_PT}|serviço|componente|{_DECL_PT}))", re.I
 )
+_STILL_ABSENT = (
+    r"(?:is (?:still|now) (?:missing|absent)|remains (?:missing|absent))(?: today)?|is missing today|"
+    r"(?:ainda não existe|(?:continua|permanece|segue|ainda está) ausente)(?: hoje)?"
+)
 _MISSING_AFTER = re.compile(
     r"(?:no longer exists|does not exist(?: anymore)?|is absent|(?:has (?:already )?been|was|is) (?:deleted|removed)|"
+    rf"{_STILL_ABSENT}|"
     r"não existe(?: mais)?|(?:já )?deixou de existir|(?:já )?foi (?:removid|excluíd|apagad)[ao])\b", re.I
 )
-_REMOVAL_BEFORE = re.compile(r"\b(?:removed|deleted)\s+" + _LIST + r"$", re.I)
+_REMOVAL_BEFORE = re.compile(r"\b(?:removed|deleted)\s+(?P<others>" + _LIST + r")$", re.I)
 _LIST_TAIL = re.compile(rf"(?:{_SEPARATOR}`[\w.]+`)+", re.I)
 _NON_ASSERTION = re.compile(r"\b(?:if|whether|unless|when|se|caso|quando)\b", re.I)
 _NEGATION = re.compile(r"\b(?:not|never)\b|n['’]t\b", re.I)
@@ -220,6 +225,17 @@ def _header(name: str, left: str, right: str, before: str, host_route: bool) -> 
     return False
 
 
+def _left_clause(before: str) -> str:
+    return " ".join(_CLAUSE.split(before)[-1].lstrip(" \t#>*-").split())
+
+
+def _subject_kind(subject: str) -> str | None:
+    if match := _SUBJECT_KIND.search(subject):
+        word = match[1].lower()
+        return _KIND_NAMES.get(word, word)
+    return None
+
+
 def _declaration_absence(before: str, after: str, details: dict | None) -> bool:
     """Bind a completed removal or a missing definition to this particular mention."""
     # Keep the verb's negation across the commas of an inline list.
@@ -228,7 +244,7 @@ def _declaration_absence(before: str, after: str, details: dict | None) -> bool:
         before = before[:removal.start()]
         if tail := _LIST_TAIL.match(after):
             after = after[tail.end():]
-    left = " ".join(_CLAUSE.split(before)[-1].lstrip(" \t#>*-").split())
+    left = _left_clause(before)
     right = " ".join(_CLAUSE.split(after, maxsplit=1)[0].split())
     if removal:
         if _NEGATION.search(left) or _NON_ASSERTION.search(left):
@@ -248,14 +264,104 @@ def _declaration_absence(before: str, after: str, details: dict | None) -> bool:
     if (local or path) and _CONTRAST.search(after):
         return False
     if details is not None:
-        if not removal and (subject := _SUBJECT_KIND.search(left)):
-            kind = subject[1].lower()
-            details["declaration_kind"] = _KIND_NAMES.get(kind, kind)
+        if not removal and (kind := _subject_kind(left)):
+            details["declaration_kind"] = kind
         if local:
             details["local_scope"] = True
         if path:
             details["source_path"] = path
     return True
+
+
+# Only a completed event or an explicit statement of the current state can
+# supersede a removal. A date by itself never establishes present absence.
+_MONTH = re.compile(
+    r" (?:in|em) (?:January|February|March|April|May|June|July|August|September|October|November|December|"
+    r"janeiro|fevereiro|março|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)"
+    r"(?: (?:de )?\d{4})?$", re.I
+)
+_PRESENT = re.compile(
+    r"(?:(?:was (?:later )?|has (?:since )?been |(?:then|later) )(?:restored|reintroduced|reinstated)|"
+    r"foi (?:restaurad|reintroduzid|repost)[ao])"
+    rf"(?: {_VERSION.pattern}| na versão \d+(?:\.\d+)*)?|"
+    r"(?:is (?:still |now )?(?:present|defined)|(?:still |now )?exists)(?: today| again)?|"
+    r"(?:ainda |já )?(?:existe|está (?:presente|definid[ao]))(?: hoje| novamente)?|voltou a existir", re.I
+)
+_CLAIM = re.compile(r"(?:the )?(?:claim|statement|assertion) that|(?:a )?(?:afirmação|alegação) de que", re.I)
+_RETRACTED = re.compile(
+    r"(?:survived|(?:still )?exists|is still defined|was (?:removed|deleted)) "
+    r"(?:was|is) (?:incorrect|wrong|false)|"
+    r"(?:sobreviveu|(?:ainda )?existe|foi (?:removid|excluíd)[ao]) "
+    r"(?:era|estava|é) (?:incorreta|errada|falsa)", re.I
+)
+_TRANSITION = re.compile(r"(?P<stop>[.;])\s+|,?\s+(?:but|and|yet|mas|porém|e)\s+|,\s+(?=then )", re.I)
+_RESUMPTION = re.compile(rf"(?:(?P<kind>the {_KIND_EN}|[ao] {_KIND_PT})|it|ele|ela) ", re.I)
+_END_OF_FACT = re.compile(r"[.!](?=\s|$)|\n")
+
+
+def _declaration_update(name: str, before: str, after: str, details: dict | None) -> str | None:
+    """Resolve a single adjacent update about the same named declaration."""
+    transition = _TRANSITION.search(after)
+    if not transition:
+        return None
+    first = " ".join(after[:transition.start()].split())
+    wrapped = after[:transition.end()].count("\n")
+    # Do not borrow an update across a paragraph or an intervening clause.
+    if wrapped > 1 or _CLAUSE.search(first):
+        return None
+    prior = {}
+    if _CLAIM.fullmatch(_left_clause(before)):
+        # A retraction alone does not assert the opposite. Require a conclusion.
+        if not transition["stop"] or not _RETRACTED.fullmatch(first):
+            return None
+    else:
+        active = _REMOVAL_BEFORE.search(before)
+        if not _MISSING_AFTER.match(first) and not (active and not active["others"]):
+            return None
+        if not _declaration_absence(before, _MONTH.sub("", first), prior):
+            return None
+
+    follow = after[transition.end():]
+    end = _END_OF_FACT.search(follow)
+    if not end and len(after) >= MENTION_SUFFIX_LIMIT:
+        return None
+    fact = " ".join((follow[:end.start()] if end else follow).split())
+    if _CLAUSE.search(fact):
+        return None
+    # Do not infer a final state from a chain of multiple reversals.
+    if end:
+        rest = follow[end.end():].lstrip(" \t")
+        if more := _RESUMPTION.match(rest):
+            if _MISSING_AFTER.match(rest[more.end():]) or _PRESENT.match(rest[more.end():]):
+                return None
+
+    subject = ""
+    if resume := _RESUMPTION.match(fact):
+        subject = resume["kind"] or ""
+        fact = fact[resume.end():]
+    # A repeated identifier must match exactly, including case.
+    named = fact.startswith((f"`{name}` ", f"{name} "))
+    if named:
+        fact = fact.partition(" ")[2]
+    if transition["stop"] and not (resume or named):
+        return None
+    if kind := _subject_kind(subject):
+        if prior.get("declaration_kind", kind) != kind:
+            return None
+    if _PRESENT.fullmatch(_MONTH.sub("", fact)):
+        if details is not None and "source_path" in prior:
+            details["source_path"] = prior["source_path"]
+        return "reference"
+
+    current = {}
+    if not _declaration_absence(subject, fact, current):
+        return None
+    if details is not None:
+        details.update(prior)
+        details.update(current)
+        if wrapped:
+            details["continued"] = True
+    return "absence"
 
 
 def mention_category(name: str, before: str, after: str, *, host_route: bool = False,
@@ -266,6 +372,7 @@ def mention_category(name: str, before: str, after: str, *, host_route: bool = F
     after = after.replace("**", "")
     if _REMOVED_LIST.match(after):
         return "absence"
+    continuation = after
     line = after.partition("\n")[0]
     after = line[:90]
     if _SENTINEL.search(before) and _DISCARDED.match(after):
@@ -273,6 +380,8 @@ def mention_category(name: str, before: str, after: str, *, host_route: bool = F
     if re.search(r"\bnão (?:entra|inclui)\s+$", before, re.I) and re.match(
             r"\s*\(campo inexistente na UI\b", after, re.I):
         return "absence"
+    if update := _declaration_update(name, before, continuation, details):
+        return update
     # Avoid accepting the first part of a longer path at the suffix window boundary.
     complete = len(line) < MENTION_SUFFIX_LIMIT or _CLAUSE.search(line) is not None
     if complete and _declaration_absence(before, line, details):
@@ -392,6 +501,8 @@ def context_issue(doc: dict, name: str, category: str, matches: list[Candidate],
             if not expected or actual == expected or (expected == "type" and actual in _TYPE_KINDS):
                 paths.add(candidate.display_path)
                 lines.add(mention["line"])
+                if mention.get("continued"):
+                    lines.add(mention["line"] + 1)
     if paths:
         issue.update(candidates=sorted(paths), possible_contradiction=True, claim_lines=sorted(lines))
     elif len(exact) == 1 and exact[0].declaration_kind and exact[0].repo == doc["repo"]:

@@ -258,8 +258,33 @@ The check compares known declarations only. It never opens a path from
 prose, expands wildcards or follows `..`. A link outside the named path
 cannot establish that the file exists or that the absence claim is true.
 
-These checks use short, local phrases. They do not validate a migration
-timeline or prove that a particular implementation satisfies an interface.
+### Removals, restorations and corrections
+
+ContractMesh compares the document's statement about the current state
+with the indexed declaration. Suppose the repository still defines
+`ArchiveService` as a class.
+
+| Document text | Result |
+|---|---|
+| `ArchiveService` was removed in March. | Eligible for linking |
+| `ArchiveService` was removed in March and is still missing today. | Possible contradiction |
+| `ArchiveService` was removed in v2, but was restored in v3. | Eligible for linking |
+| `ArchiveService` was removed. It was restored in June. | Eligible for linking |
+| `ArchiveService` was removed. It may be restored next month. | Possible contradiction |
+| A afirmação de que `ArchiveService` ainda existe estava incorreta. A classe foi removida. | Possible contradiction |
+
+A retraction needs an explicit conclusion to establish absence. A
+planned or hypothetical restoration cannot cancel a removal. A bare
+removal or a removal tied to a version still triggers the existing
+absence check when no qualifying update follows.
+
+These rules recognize selected English and Portuguese phrases in the
+next clause or sentence, within 256 characters of the symbol. They allow
+one soft line break. A paragraph break or a different named subject ends
+the association. When an absence spans two lines, the diagnostic cites
+both. Review longer histories manually. This check reads the document
+and the current index without reconstructing events from Git.
+
 Run `contractmesh sync` after updating. The first sync refreshes an older
 index even if no workspace files changed.
 

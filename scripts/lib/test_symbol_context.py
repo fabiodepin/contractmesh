@@ -323,6 +323,94 @@ The class `EmptyService` is absent from this module.""")
         self.assertEqual({i["path"] for i in self.conflicts}, {"apps/orders/docs/contracts/local.md"})
         self.assertFalse(self.doc["code_anchors"])
 
+    def test_history_present_absence_requires_a_current_assertion(self):
+        path = "src/main/java/ArchiveService.java"
+        self.write(path, "public class ArchiveService {}")
+        for text in (
+            "`ArchiveService` was removed in March and is still missing today.",
+            "The class `ArchiveService` was deleted in v1.4, and remains absent.",
+            "`ArchiveService` is still missing today.",
+            "A classe `ArchiveService` foi removida em agosto e continua ausente hoje.",
+            "`ArchiveService` foi excluído em maio. Ele ainda não existe.",
+            "`ArchiveService` was removed. It was not restored.",
+            "`ArchiveService` was removed. It was restored, if enabled.",
+            "`ArchiveService` was removed, `LegacyStore` was removed. It was restored.",
+            "`ArchiveService` was removed, but will be restored in v4.",
+            "`ArchiveService` was removed. Another class was restored in June.",
+            "The class `ArchiveService` was removed. The interface was restored.",
+            "`ArchiveService` was removed. It was restored in the registry.",
+            "`ArchiveService` was removed.\n\nIt was restored in June.",
+        ):
+            with self.subTest(text=text):
+                issue = self.build(text)["ArchiveService"]
+                self.assertTrue(issue["possible_contradiction"])
+                self.assertEqual(issue["candidates"], [path])
+                self.assertFalse(self.doc["code_anchors"])
+
+    def test_history_restoration_overrides_only_a_related_removal(self):
+        self.write("src/main/java/ArchiveService.java", "public class ArchiveService {}")
+        for text in (
+            "`ArchiveService` was removed in v2, but was restored in v3.",
+            "`ArchiveService` was removed in v2 but was restored in v3.",
+            "`ArchiveService` was removed. It was restored in June.",
+            "`ArchiveService` was removed. It has since been restored.",
+            "We removed `ArchiveService`. It was restored in June.",
+            "`ArchiveService` was removed, then restored in July.",
+            "`ArchiveService` was removed, but is present today.",
+            "The class `ArchiveService` was deleted. The class is still defined.",
+            "A classe `ArchiveService` foi removida, mas foi restaurada em junho.",
+            "`ArchiveService` foi removido em v1.\nEle foi reintroduzido na versão 2.",
+            "`ArchiveService` was removed in March.",
+            "`ArchiveService` was removed in March and is still missing today?",
+            "If `ArchiveService` was removed in March and is still missing today, investigate.",
+            "The session copy of `ArchiveService` was removed in March and remains absent.",
+            "`ArchiveService` was removed from the registry and is still missing today.",
+            "`ArchiveService` was removed in March and is still missing from the session.",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(self.build(text))
+                self.assertFalse(self.conflicts)
+                self.assertEqual(self.impacted("ArchiveService"), [self.doc["path"]])
+
+    def test_history_correction_uses_the_explicit_conclusion_and_kind(self):
+        self.write("src/ViewStore.ts", "export class ViewStore {}")
+        for text in (
+            "The claim that `ViewStore` survived was incorrect. The class has been removed.",
+            "The statement that `ViewStore` still exists was wrong. It no longer exists.",
+            "The claim that `ViewStore` survived was incorrect. The class `ViewStore` was deleted.",
+            "A afirmação de que `ViewStore` ainda existe estava incorreta. A classe foi removida.",
+        ):
+            with self.subTest(text=text):
+                issue = self.build(text)["ViewStore"]
+                self.assertTrue(issue["possible_contradiction"])
+                self.assertEqual(issue["candidates"], ["src/ViewStore.ts"])
+        text = "The claim that `ViewStore` survived was incorrect.\nThe class was removed."
+        issue = self.build(text)["ViewStore"]
+        self.assertEqual(issue["evidence"], "absence on document lines 1, 2")
+        self.assertEqual(self.doc["symbol_mentions"]["ViewStore"][0]["line"], 1)
+
+    def test_history_does_not_invert_a_retraction_or_cross_subjects(self):
+        self.write("src/ViewStore.ts", "export class ViewStore {}")
+        lead = "The claim that `ViewStore` survived was incorrect."
+        for text in (
+            "The claim that `ViewStore` was removed was incorrect. The class is still defined.",
+            "A afirmação de que `ViewStore` foi removida era falsa. A classe ainda existe.",
+            lead, lead + " The interface has been removed.", lead + " The class was not deleted.",
+            lead + " The class will be deleted.", lead + " Has the class been removed?",
+            lead + " The class was removed from the registry.",
+            lead + " The class was removed. It was restored in June.",
+            lead + " The class `OtherStore` was removed.",
+            lead + " The class was removed from src/test/ViewStore.ts.",
+            lead + "\n\nThe class was removed.", lead + "\n- The class was removed.",
+            lead + " See the release notes. The class was removed.",
+            "The claim that `ViewStore` and `OtherStore` survived was incorrect. The class was removed.",
+            "Use `ViewStore` here. " + lead + " The class was removed.",
+        ):
+            with self.subTest(text=text):
+                self.assertNotIn("ViewStore", self.build(text))
+                self.assertFalse(self.conflicts)
+                self.assertEqual(self.impacted("ViewStore"), [self.doc["path"]])
+
     def test_other_subjects_and_non_assertions_keep_the_link(self):
         self.write("src/service.py", "class AuditService:\n    pass")
         for text in (
