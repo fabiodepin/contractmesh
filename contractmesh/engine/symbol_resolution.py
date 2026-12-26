@@ -18,6 +18,20 @@ class Candidate(NamedTuple):
     line: int
     kind: str
     qualified: str
+    declaration_kind: str = ""
+
+    @property
+    def is_go_method(self) -> bool:
+        return self.kind in {"go_method", "go_interface_method"}
+
+    @property
+    def display_path(self) -> str:
+        return f"{self.path}:{self.line} ({self.qualified})" if self.is_go_method else self.path
+
+    @classmethod
+    def from_anchor(cls, anchor: dict) -> Candidate:
+        return cls(anchor["repo"], anchor["path"], anchor.get("line_start", 1),
+                   anchor.get("anchor_type", ""), anchor["symbol"], anchor.get("declaration_kind", ""))
 
 
 class LocalImports:

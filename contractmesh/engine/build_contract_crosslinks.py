@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .symbol_resolution import Candidate
 from .symbol_context import (
     context_issue, context_only, display_mentions, has_host_route, mention_category,
 )
@@ -122,12 +123,13 @@ def iter_document_mentions(text: str) -> Iterator[tuple[str, int, int, dict]]:
         line = bisect_right(starts, start)
         prefix = text[max(starts[line - 1], start - 120):start]
         suffix = text[end:end + 256]
-        category = mention_category(name, prefix, suffix, host_route=host_route)
+        details = {}
+        category = mention_category(name, prefix, suffix, host_route=host_route, details=details)
         if category == "reference":
             category = display.get(start, category)
         yield name, start, end, {
             "line": line, "column": start - starts[line - 1] + 1,
-            "category": category,
+            "category": category, **details,
         }
 
 
@@ -331,10 +333,8 @@ def apply_contract_crosslinks(
             if decision:
                 resolved = [decision["anchor_id"]]
             elif not issue and (category := context_only(doc, sym, symbols[sym])):
-                # Only an exact code declaration can contradict an absence.
-                # Exclude tests, ServiceImpl fallbacks and unqualified method aliases.
-                paths = [by_id[aid]["path"] for aid in resolved if by_id[aid]["symbol"] == sym]
-                issue = context_issue(category, paths)
+                matches = [Candidate.from_anchor(by_id[aid]) for aid in resolved]
+                issue = context_issue(doc, sym, category, matches)
             # Test evidence is separate from implementation. Never pick between homonyms.
             if not resolved and not issue and sym in tests:
                 matches = [t for t in tests[sym] if t["repo"] == repo] or tests[sym]

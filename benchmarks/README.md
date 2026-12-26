@@ -230,6 +230,22 @@ and sample sizes, so their scores cannot rank language support.
 | Go | 10/12 | 2/6 | 2/6 | 1/6 |
 | Specifications | 8/12 | 4/6 | 4/6 | 2/6 |
 
+### Follow-up on the same v2 pairs
+
+After adding package and module vocabulary and checking declaration
+kinds, the development checkout detects **20/40 directly** and
+**22/40 including advisories**. The five changes are all symbol risks.
+`manifest-type` and `manifest-pt` describe a Go package. `palette-export`
+distinguishes a declaration from a default export. `planner-question` and
+`planner-example` distinguish deletion from a question or a documentation
+edit. The symbol score rose from 1/10 to 6/10.
+
+Coverage remains 48/80. The engine separated 20/40 pairs. No control
+changed status, so 16 are still inconclusive and none raised an alarm.
+The remaining four symbol misses involve file or directory scope,
+restoration history and a correction across sentences. These are repeat
+measurements on known examples. The tables above preserve the first run.
+
 ## Comparing future changes
 
 Each baseline ([v1](generalization-v1-baseline.json), [v2](generalization-v2-baseline.json))

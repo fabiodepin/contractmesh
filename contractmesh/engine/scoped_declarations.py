@@ -70,8 +70,9 @@ def _members(text: str, start: int) -> dict[str, int]:
             if _direct(text, start, m.start(1))}
 
 
-def _candidate(repo: str, path: str, text: str, name: str, offset: int, kind: str) -> Candidate:
-    return Candidate(repo, path, text.count("\n", 0, offset) + 1, kind, name)
+def _candidate(repo: str, path: str, text: str, name: str, offset: int, kind: str,
+               declaration: str = "") -> Candidate:
+    return Candidate(repo, path, text.count("\n", 0, offset) + 1, kind, name, declaration)
 
 
 class ScopedDeclarations:
@@ -124,7 +125,7 @@ class ScopedDeclarations:
             if end is None:
                 continue
             if struct[2] and owner in self.wanted:
-                self.names[owner].append(_candidate(repo, path, text, owner, struct.start(1), "go_type"))
+                self.names[owner].append(_candidate(repo, path, text, owner, struct.start(1), "go_type", "struct"))
             for field in _FIELD.finditer(text[struct.end():end]):
                 name = f"{owner}.{field[1]}"
                 pos = struct.end() + field.start(1)
@@ -138,7 +139,8 @@ class ScopedDeclarations:
                 continue
             if kind != "class" and not exported and len(re.findall(r"\b" + name + r"\b", text)) < 2:
                 continue
-            item = _candidate(repo, path, text, name, decl.start(3), "ts_class" if kind == "class" else "ts_type")
+            item = _candidate(repo, path, text, name, decl.start(3),
+                              "ts_class" if kind == "class" else "ts_type", kind)
             self.names[name].append(item)
             if exported and kind == "interface":
                 body = re.match(r"\s*\{", text[decl.end():])
@@ -158,7 +160,7 @@ class ScopedDeclarations:
             if not _direct(text, 0, export.start()):
                 continue
             if export[1] == "function":
-                self.exports[stem].append(_candidate(repo, path, text, export[2], export.start(2), "ts_function"))
+                self.exports[stem].append(_candidate(repo, path, text, export[2], export.start(2), "ts_function", "function"))
             elif export[2] == "use" + stem:
                 store = re.match(r"\s*=\s*defineStore\s*\([^{};]*\{", text[export.end():])
                 if not store:

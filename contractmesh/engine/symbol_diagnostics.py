@@ -167,7 +167,9 @@ def classify(
             else:
                 if issue["reason"] == "context_only":
                     category = issue["context"]
-                    lines = sorted({m["line"] for m in doc["symbol_mentions"][name]})
+                    lines = issue.pop("claim_lines", None) or sorted(
+                        {m["line"] for m in doc["symbol_mentions"][name]}
+                    )
                     location = ", ".join(map(str, lines))
                     unit = "line" if len(lines) == 1 else "lines"
                     inference = {"category": category, "evidence": f"{category} on document {unit} {location}"}

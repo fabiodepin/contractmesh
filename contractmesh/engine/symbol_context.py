@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from .symbol_resolution import Candidate
+
 _DIRECTIVES = frozenset("""
 PrivateTmp BindReadOnlyPaths CapabilityBoundingSet ProtectSystem ProtectHome
 NoNewPrivileges ReadWritePaths ReadOnlyPaths RestrictAddressFamilies
@@ -36,20 +38,26 @@ _REMOVAL_MARKER = re.compile(
 # of the mention, bounded by the current clause, to distinguish e.g. deleting
 # a class from deleting a registry entry for it.
 _CLAUSE = re.compile(r"[|;,]|[.!:](?=\s|$)")
-_CODE_EN = r"(?:repository|repo|codebase|project|source tree|source code|code)"
-_CODE_PT = r"(?:repositório|projeto|código(?:-fonte)?|base de código|sistema)"
+_CODE_EN = r"(?:repository|repo|codebase|project|source tree|source code|code|package|module)"
+_CODE_PT = r"(?:repositório|projeto|código(?:-fonte)?|base de código|sistema|pacote|módulo)"
 _DECL_EN = r"(?:definition|declaration|implementation) (?:of|for)"
 _DECL_PT = r"(?:definição|declaração|implementação) (?:de|da|do)"
+_KIND_EN = r"(?:class|interface|type|function|struct)"
+_KIND_PT = r"(?:classe|interface|tipo|função|struct)"
+_SUBJECT_KIND = re.compile(rf"\b({_KIND_EN}|{_KIND_PT})(?: called| named)?$", re.I)
+_KIND_NAMES = {"classe": "class", "tipo": "type", "função": "function"}
+_LOCAL_SCOPE = re.compile(r"\b(?:package|module|pacote|módulo)\b", re.I)
 _MISSING_BEFORE = re.compile(
-    rf"(?:(?:there is |there's )?no (?:{_DECL_EN}|class|interface|type)|"
-    rf"não (?:há|existe)(?: mais)? (?:uma? |[ao] )?(?:{_DECL_PT}|classe|interface|tipo)|"
+    rf"(?:(?:there is |there's )?no (?:{_DECL_EN}|{_KIND_EN}(?: called| named)?)|"
+    rf"não (?:há|existe)(?: mais)? (?:uma? |[ao] )?(?:{_DECL_PT}|{_KIND_PT})|"
     rf"(?:(?:the|this|our) )?{_CODE_EN} (?:(?:does not|doesn't) (?:declare|define|implement)|"
     r"no longer (?:declares|defines|implements))|"
-    rf"(?:(?:o|este|esse|nosso) )?{_CODE_PT} não (?:declara|define|implementa)(?: mais)?)", re.I
+    rf"(?:(?:o|este|esse|nosso) )?{_CODE_PT} (?:não (?:declara|define|implementa)(?: mais)?|"
+    rf"(?:já não contém|não contém mais) [ao] {_KIND_PT}))", re.I
 )
 _DECL_SUBJECT = re.compile(
-    rf"(?:(?:the )?(?:class|interface|type|service|function|component|{_DECL_EN})|"
-    rf"(?:[ao] )?(?:classe|interface|tipo|serviço|função|componente|{_DECL_PT}))", re.I
+    rf"(?:(?:the )?(?:{_KIND_EN}|service|component|{_DECL_EN})|"
+    rf"(?:[ao] )?(?:{_KIND_PT}|serviço|componente|{_DECL_PT}))", re.I
 )
 _MISSING_AFTER = re.compile(
     r"(?:no longer exists|does not exist(?: anymore)?|is absent|(?:has (?:already )?been|was|is) (?:deleted|removed)|"
@@ -180,7 +188,7 @@ def _header(name: str, left: str, right: str, before: str, host_route: bool) -> 
     return False
 
 
-def _declaration_absence(before: str, after: str) -> bool:
+def _declaration_absence(before: str, after: str, details: dict | None) -> bool:
     """Bind a completed removal or a missing definition to this particular mention."""
     # Keep the verb's negation across the commas of an inline list.
     removal = _REMOVAL_BEFORE.search(before)
@@ -200,10 +208,23 @@ def _declaration_absence(before: str, after: str) -> bool:
     elif not _MISSING_BEFORE.fullmatch(left):
         return False
     # A session, registry or request can lose an instance while the type survives.
-    return not right or bool(_SOURCE_SCOPE.fullmatch(right) or _VERSION.fullmatch(right))
+    if right and not (_SOURCE_SCOPE.fullmatch(right) or _VERSION.fullmatch(right)):
+        return False
+    local = _LOCAL_SCOPE.search(right) or (not removal and _LOCAL_SCOPE.search(left))
+    # A qualification after a comma may reverse a local removal claim.
+    if local and re.search(r",\s*(?:but|however|mas|porém)\b", after, re.I):
+        return False
+    if details is not None:
+        if not removal and (subject := _SUBJECT_KIND.search(left)):
+            kind = subject[1].lower()
+            details["declaration_kind"] = _KIND_NAMES.get(kind, kind)
+        if local:
+            details["local_scope"] = True
+    return True
 
 
-def mention_category(name: str, before: str, after: str, *, host_route: bool = False) -> str:
+def mention_category(name: str, before: str, after: str, *, host_route: bool = False,
+                     details: dict | None = None) -> str:
     # Keep the emphasis signal in **no** before normalizing Markdown for other cues.
     emphasized_absence = "**" in before and _ABSENCE.search(before)
     before = before.replace("**", "")
@@ -216,7 +237,7 @@ def mention_category(name: str, before: str, after: str, *, host_route: bool = F
     if re.search(r"\bnão (?:entra|inclui)\s+$", before, re.I) and re.match(
             r"\s*\(campo inexistente na UI\b", after, re.I):
         return "absence"
-    if _declaration_absence(before, after):
+    if _declaration_absence(before, after, details):
         return "absence"
     if _REMOVAL_MARKER.match(after) or (before.lstrip().startswith("|") and _REMOVED_CELL.match(after)):
         return "absence"
@@ -266,10 +287,36 @@ def context_only(doc: dict, name: str, origin: str) -> str | None:
     return next(iter(categories)) if len(categories) == 1 else "mixed"
 
 
-def context_issue(category: str, paths: list[str]) -> dict:
+_TYPE_KINDS = {"class", "struct", "interface", "type", "enum", "record", "trait"}
+
+
+def context_issue(doc: dict, name: str, category: str, matches: list[Candidate]) -> dict | None:
+    """Check the actual declaration, never a test, alias or ServiceImpl fallback."""
     issue = {"reason": "context_only", "context": category}
+    exact = [c for c in matches if c.qualified == name and c.kind != "test"]
+    if category != "absence":
+        if exact:
+            issue["candidates"] = sorted({c.display_path for c in exact})
+        return issue
+
+    paths = set()
+    lines = set()
+    for mention in doc["symbol_mentions"][name]:
+        # "This module" cannot choose between homonyms or borrow another repository.
+        local = mention.get("local_scope")
+        if local and (len(exact) != 1 or exact[0].repo != doc["repo"]):
+            continue
+        expected = mention.get("declaration_kind")
+        for candidate in exact:
+            actual = candidate.declaration_kind
+            if (expected or local) and not actual:
+                continue
+            if not expected or actual == expected or (expected == "type" and actual in _TYPE_KINDS):
+                paths.add(candidate.display_path)
+                lines.add(mention["line"])
     if paths:
-        issue["candidates"] = sorted(set(paths))
-        if category == "absence":
-            issue["possible_contradiction"] = True
+        issue.update(candidates=sorted(paths), possible_contradiction=True, claim_lines=sorted(lines))
+    elif len(exact) == 1 and exact[0].declaration_kind and exact[0].repo == doc["repo"]:
+        # A different kind can coexist with the stated absence. Keep the reference.
+        return None
     return issue

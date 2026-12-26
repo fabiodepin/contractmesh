@@ -9,8 +9,7 @@ from pathlib import Path
 
 from .build_code_anchors import (
     extract_java_classes,
-    TS_EXPORT_CLASS_RE,
-    TS_EXPORT_CONST_RE,
+    extract_ts_values,
     GO_FUNC_RE,
 )
 from .build_search_index import is_known_gap_id, parse_front_matter
@@ -63,8 +62,7 @@ def collect_anchor_symbols(workspace: Path, repo_path: str) -> set[str]:
         if not visible(path):
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
-        symbols.update(m.group(1) for m in TS_EXPORT_CLASS_RE.finditer(text))
-        symbols.update(m.group(1) for m in TS_EXPORT_CONST_RE.finditer(text))
+        symbols.update(extract_ts_values(text))
         if not symbols and path.stem.endswith("Service"):
             symbols.add(path.stem)
     for root_name in ("internal", "cmd"):

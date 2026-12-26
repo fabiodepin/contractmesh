@@ -102,7 +102,7 @@ Sem `OldContext`. Não reintroduzir `OldContext`.""")
             "Não existe uma implementação de `OldPanel`.",
             "We deleted `OldPanel` from our codebase.",
         )
-        self.write("src/view.tsx", "export function OldPanel() {}")
+        self.write("src/view.tsx", "export class OldPanel {}")
         for claim in claims:
             with self.subTest(claim=claim):
                 issue = self.build("## Inventory\n" + claim).get("OldPanel")
@@ -113,6 +113,105 @@ Sem `OldContext`. Não reintroduzir `OldContext`.""")
                 self.assertEqual([c["symbol"] for c in self.conflicts], ["OldPanel"])
                 self.assertEqual(self.report["symbol_review"]["pending"], 1)
                 self.assertFalse(self.doc["code_anchors"])
+
+    def test_module_and_package_claims_require_a_matching_declaration(self):
+        self.write("contractmesh.yml", CONFIG.replace("    - src/**", "    - src/**\n    - internal/**"))
+        self.write("internal/orders/records.go", "package orders\ntype Parcel struct {}\nfunc Ship() {}")
+        self.write("src/ColorStore.ts", "export class ColorStore {}")
+        self.write("src/Queue.py", "class JobQueue:\n    pass")
+        for claim, name in (
+            ("The type `Parcel` has been removed from this package.", "Parcel"),
+            ("A definição de `Parcel` não existe mais neste pacote.", "Parcel"),
+            ("There is no function called `Ship` in this package.", "Ship"),
+            ("This module no longer declares `ColorStore`.", "ColorStore"),
+            ("`JobQueue` has been deleted from this module.", "JobQueue"),
+            ("O módulo já não contém a classe `JobQueue`.", "JobQueue"),
+            ("Este pacote não contém mais o tipo `Parcel`.", "Parcel"),
+        ):
+            with self.subTest(claim=claim):
+                issue = self.build(claim)[name]
+                self.assertTrue(issue["possible_contradiction"])
+                self.assertEqual([c["symbol"] for c in self.conflicts], [name])
+                self.assertFalse(self.doc["code_anchors"])
+        for claim, name in (
+            ("The function `Parcel` does not exist in this repository.", "Parcel"),
+            ("There is no function called `Parcel` in this package.", "Parcel"),
+            ("The interface `Parcel` is absent from this package.", "Parcel"),
+            ("O pacote já não contém a classe `Parcel`.", "Parcel"),
+            ("The type `Ship` no longer exists.", "Ship"),
+            ("The interface `ColorStore` no longer exists.", "ColorStore"),
+            ("A interface `ColorStore` foi excluída deste módulo.", "ColorStore"),
+            ("This module no longer uses `ColorStore` as its default export.", "ColorStore"),
+            ("Has `JobQueue` been deleted from this module?", "JobQueue"),
+            ("O exemplo da documentação já não contém a classe `JobQueue`.", "JobQueue"),
+            ("If `JobQueue` was removed from this module, stop.", "JobQueue"),
+            ("`JobQueue` was removed from this module, but was restored.", "JobQueue"),
+        ):
+            with self.subTest(claim=claim):
+                self.assertNotIn(name, self.build(claim))
+                self.assertFalse(self.conflicts)
+                self.assertEqual(self.impacted(name), [self.doc["path"]])
+
+    def test_declaration_kind_is_independent_of_anchor_ranking_and_discovery(self):
+        self.write("src/main/java/OrderService.java", "public interface OrderService {}")
+        self.write("src/Auth.java", "public class SessionKey {}")
+        self.write("src/view.tsx", "export function HeaderPanel() {}\nexport class FooterPanel {}")
+        self.write("src/types/Model.ts", "export type WindowMode = string;\nexport interface Frame {}")
+        self.write("src/Cache.php", "<?php\ninterface CachePort {}")
+        self.write("src/QueueService.ts", "export function QueueService() {}")
+        self.build("""The class `OrderService` was removed.
+The interface `SessionKey` does not exist.
+A classe `HeaderPanel` não existe mais.
+A função `FooterPanel` não existe mais.
+The interface `WindowMode` is absent.
+The class `Frame` has been deleted.
+A classe `CachePort` foi removida.
+The class `QueueService` is absent.""")
+        self.assertFalse(self.conflicts)
+        self.assertEqual(len(self.doc["code_anchors"]), 8)
+        self.build("""The interface `OrderService` was removed.
+The class `SessionKey` does not exist.
+A função `HeaderPanel` não existe mais.
+A classe `FooterPanel` não existe mais.
+The type `WindowMode` is absent.
+The interface `Frame` has been deleted.
+A interface `CachePort` foi removida.
+The function `QueueService` is absent.""")
+        self.assertEqual({i["symbol"] for i in self.conflicts}, {
+            "OrderService", "SessionKey", "HeaderPanel", "FooterPanel",
+            "WindowMode", "Frame", "CachePort", "QueueService",
+        })
+        self.assertFalse(self.doc["code_anchors"])
+
+    def test_local_scope_cannot_choose_between_modules_or_use_a_filename(self):
+        self.write("src/left/CommonStore.ts", "export class CommonStore {}")
+        self.write("src/right/CommonStore.ts", "export class CommonStore {}")
+        self.write("src/EmptyService.ts", '// export class EmptyService {}\n"export class EmptyService {}";')
+        self.build("""This module no longer defines `CommonStore`.
+The class `EmptyService` is absent from this module.""")
+        self.assertFalse(self.conflicts)
+        self.assertFalse(self.doc["code_anchors"])
+
+    def test_only_compatible_declarations_are_listed_as_evidence(self):
+        self.write("src/first.tsx", "export interface SidePanel {}")
+        self.write("src/second.tsx", "export class SidePanel {}")
+        issue = self.build("The class `SidePanel` no longer exists.")["SidePanel"]
+        self.assertEqual(issue["candidates"], ["src/second.tsx"])
+        self.assertTrue(issue["possible_contradiction"])
+
+    def test_a_kind_mismatch_does_not_supply_evidence_for_another_claim(self):
+        self.write("src/HintStore.ts", "export class HintStore {}")
+        issues = self.build("The interface `HintStore` does not exist.\nThe class `HintStore` is absent.")
+        self.assertEqual(issues["HintStore"]["evidence"], "absence on document line 2")
+
+    def test_local_scope_does_not_borrow_a_declaration_from_another_repo(self):
+        self.write("contractmesh.yml", CONFIG.replace("  - path: .\n    name: demo",
+                   "  - path: worker\n    name: worker").replace("    - src/**", "    - worker/src/**"))
+        self.write("worker/src/WorkerService.ts", "export class WorkerService {}")
+        self.build("This module no longer declares `WorkerService`.")
+        self.assertTrue(any(d.get("symbol") == "WorkerService" for d in self.manifest["documents"]))
+        self.assertFalse(self.conflicts)
+        self.assertFalse(self.doc["code_anchors"])
 
     def test_other_subjects_and_non_assertions_keep_the_link(self):
         self.write("src/service.py", "class AuditService:\n    pass")

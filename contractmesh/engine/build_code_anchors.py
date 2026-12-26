@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .chunk_ids import chunk_id_for
+from .source_mask import mask_source
 from .workspace_paths import chunk_rel_path
 from .index_policy import IndexPolicy, load_index_policy
 
@@ -67,21 +68,14 @@ VUE_COMPONENT_GLOBS = (
 
 JAVA_CLASS_RE = re.compile(
     r"^\s*(?:(?:public|protected|private|static|final|abstract|sealed|non-sealed)\s+)*"
-    r"(?:class|@?interface|enum|record)\s+(\w+)",
+    r"(class|@?interface|enum|record)\s+(\w+)",
     re.MULTILINE,
 )
-TS_EXPORT_CLASS_RE = re.compile(
-    r"export\s+(?:default\s+)?class\s+(\w+)",
+TS_EXPORT_VALUE_RE = re.compile(
+    r"export\s+(?:(?:default\s+)?(class)|(?:async\s+)?(const|function))\s+(\w+)",
     re.MULTILINE,
 )
-TS_EXPORT_CONST_RE = re.compile(
-    r"export\s+(?:async\s+)?(?:const|function)\s+(\w+)",
-    re.MULTILINE,
-)
-TS_EXPORT_TYPE_RE = re.compile(
-    r"export\s+(?:type|interface)\s+(\w+)",
-    re.MULTILINE,
-)
+TS_EXPORT_TYPE_RE = re.compile(r"export\s+(type|interface)\s+(\w+)", re.MULTILINE)
 GO_TYPE_RE = re.compile(r"^type\s+(\w+)\s+struct", re.MULTILINE)
 GO_FUNC_RE = re.compile(r"^func\s+(\w+)\s*\(", re.MULTILINE)
 PYTHON_CLASS_RE = re.compile(r"^class\s+(\w+)", re.MULTILINE)
@@ -247,13 +241,17 @@ def should_index_java(path: Path) -> bool:
     return any(hint in norm for hint in JAVA_PATH_HINTS)
 
 
+def extract_java_declarations(text: str) -> list[tuple[str, int, str]]:
+    return [(m[2], text.count("\n", 0, m.start(2)) + 1, m[1].lstrip("@"))
+            for m in JAVA_CLASS_RE.finditer(text)]
+
+
 def extract_java_classes(text: str) -> list[tuple[str, int]]:
-    found: list[tuple[str, int]] = []
-    for m in JAVA_CLASS_RE.finditer(text):
-        name = m.group(1)
-        line = text[: m.start(1)].count("\n") + 1
-        found.append((name, line))
-    return found
+    return [(name, line) for name, line, _ in extract_java_declarations(text)]
+
+
+def extract_ts_values(text: str) -> dict[str, str]:
+    return {m[3]: m[1] or m[2] for m in TS_EXPORT_VALUE_RE.finditer(text)}
 
 
 def excerpt_from_line(text: str, start_line: int, max_bytes: int = ANCHOR_MAX_BYTES) -> tuple[str, int]:
@@ -310,6 +308,7 @@ def write_anchor(
     roles: dict[str, str],
     weight: int,
     kind: str = "code_anchor",
+    *, declaration_kind: str = "",
 ) -> tuple[dict, dict, int]:
     doc_id = anchor_id_for(repo, rel_path, symbol)
     keywords = curated_anchor_keywords(repo, symbol, anchor_type, language)
@@ -346,6 +345,8 @@ def write_anchor(
         "chunking": {"strategy": CHUNK_STRATEGY},
         "embedding": {"status": "pending", "model": None, "dimensions": None},
     }
+    if declaration_kind:
+        manifest["declaration_kind"] = declaration_kind
     if line_start is not None:
         manifest["line_start"] = line_start
     if line_end is not None:
@@ -377,7 +378,7 @@ def index_java_file(
         return []
     text = abs_path.read_text(encoding="utf-8", errors="replace")
     out: list[tuple[dict, dict, int]] = []
-    for class_name, line_no in extract_java_classes(text):
+    for class_name, line_no, declaration in extract_java_declarations(mask_source(rel_path, text)):
         excerpt, end_line = excerpt_from_line(text, line_no)
         atype = infer_java_anchor_type(rel_path, class_name)
         title = f"{class_name} ({repo})"
@@ -396,6 +397,7 @@ def index_java_file(
                 end_line,
                 roles,
                 weight,
+                declaration_kind=declaration,
             )
         )
     return out
@@ -511,10 +513,13 @@ def index_typescript_file(
     weight: int,
 ) -> list[tuple[dict, dict, int]]:
     text = abs_path.read_text(encoding="utf-8", errors="replace")
-    type_symbols = {m.group(1) for m in TS_EXPORT_TYPE_RE.finditer(text)}
-    symbols: list[str] = []
-    for pat in (TS_EXPORT_CLASS_RE, TS_EXPORT_CONST_RE, TS_EXPORT_TYPE_RE):
-        symbols.extend(m.group(1) for m in pat.finditer(text))
+    code = mask_source(rel_path, text)
+    declarations = extract_ts_values(code)
+    type_symbols = set()
+    for kind, name in TS_EXPORT_TYPE_RE.findall(code):
+        type_symbols.add(name)
+        declarations[name] = kind
+    symbols = list(declarations)
     if not symbols:
         symbols = _typescript_stem_fallback(abs_path.stem)
     if not symbols:
@@ -543,6 +548,7 @@ def index_typescript_file(
                 min(len(text.splitlines()), 120),
                 roles,
                 weight,
+                declaration_kind=declarations.get(sym, ""),
             )
         )
     return out
@@ -559,7 +565,8 @@ def index_go_file(
 ) -> list[tuple[dict, dict, int]]:
     text = abs_path.read_text(encoding="utf-8", errors="replace")
     out: list[tuple[dict, dict, int]] = []
-    for m in GO_TYPE_RE.finditer(text):
+    code = mask_source(rel_path, text)
+    for m in GO_TYPE_RE.finditer(code):
         name = m.group(1)
         line = text[: m.start()].count("\n") + 1
         excerpt, end_line = excerpt_from_line(text, line)
@@ -578,9 +585,10 @@ def index_go_file(
                 end_line,
                 roles,
                 weight,
+                declaration_kind="struct",
             )
         )
-    for m in GO_FUNC_RE.finditer(text):
+    for m in GO_FUNC_RE.finditer(code):
         name = m.group(1)
         if not name[0].isupper():
             continue
@@ -601,6 +609,7 @@ def index_go_file(
                 end_line,
                 roles,
                 weight,
+                declaration_kind="function",
             )
         )
     return out
@@ -814,7 +823,7 @@ def index_python_file(
 ) -> list[tuple[dict, dict, int]]:
     text = abs_path.read_text(encoding="utf-8", errors="replace")
     out: list[tuple[dict, dict, int]] = []
-    for m in PYTHON_CLASS_RE.finditer(text):
+    for m in PYTHON_CLASS_RE.finditer(mask_source(rel_path, text)):
         name = m.group(1)
         if name.startswith("_"):
             continue
@@ -835,6 +844,7 @@ def index_python_file(
                 end_line,
                 roles,
                 weight,
+                declaration_kind="class",
             )
         )
     return out
@@ -855,8 +865,7 @@ def index_test_file(
     if suffix in (".java", ".kt"):
         symbols = [name for name, _ in extract_java_classes(text)]
     elif suffix == ".ts":
-        for pat in (TS_EXPORT_CLASS_RE, TS_EXPORT_CONST_RE):
-            symbols.extend(m.group(1) for m in pat.finditer(text))
+        symbols.extend(extract_ts_values(text))
     elif suffix == ".go":
         symbols.extend(m.group(1) for m in GO_FUNC_RE.finditer(text))
     elif suffix == ".py":

@@ -4,12 +4,11 @@ from __future__ import annotations
 import os
 import re
 from collections import defaultdict
-from collections.abc import Callable
 from pathlib import Path
 
 from .build_code_anchors import (
     AnchorEntry, DeferredAnchors,
-    excerpt_from_line, extract_java_classes, infer_java_anchor_type, normalize_cap_by_repo,
+    excerpt_from_line, extract_java_declarations, infer_java_anchor_type, normalize_cap_by_repo,
     resolve_cap_per_repo, resolve_repo_cap, write_anchor,
 )
 from .build_contract_crosslinks import build_anchor_registry
@@ -20,27 +19,9 @@ from .scoped_declarations import ScopedDeclarations, consumer_heading
 from .symbol_diagnostics import ImportEvidence
 from .symbol_resolution import Candidate, explicit_sources
 from .symbol_context import context_issue, context_only
-from .php_go_symbols import go_methods, mask_php, php_declarations
+from .php_go_symbols import go_methods, php_declarations
+from .source_mask import TS_NON_CODE, mask_source
 
-# Mask comments and multiline literals without moving declaration lines.
-_NON_CODE = re.compile(
-    r'//[^\n]*|/\*.*?(?:\*/|\Z)|""".*?"""|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\n\\])*"',
-    re.DOTALL,
-)
-
-# Go raw strings end at the next backtick, even after a backslash.
-_GO_NON_CODE = re.compile(
-    r"""//[^\n]*|/\*.*?(?:\*/|\Z)|`[^`]*`|"(?:\\.|[^"\n\\])*"|'(?:\\.|[^'\n\\])*'""",
-    re.DOTALL,
-)
-_TS_NON_CODE = re.compile(_NON_CODE.pattern + r"|'(?:\\.|[^'\\\n])*'", re.DOTALL)
-# In Python // is floor division. Only # starts a comment outside strings.
-_PY_NON_CODE = re.compile(
-    r"""#[^\n]*|(?P<triple>"{3}|'{3})(?:\\.|(?!(?P=triple))[^\\])*(?:(?P=triple)|\Z)|"""
-    r'''(?:'(?:\\.|[^'\n\\])*'|"(?:\\.|[^"\n\\])*")''',
-    re.DOTALL,
-)
-_GO_METHODS = {"go_method", "go_interface_method"}
 
 # Named React declarations, including local route guards and exported prop types.
 _JSX = re.compile(
@@ -49,16 +30,6 @@ _JSX = re.compile(
 )
 _SKIP = {".git", ".contractmesh", "node_modules", "target", "build", "generated",
          "vendor", "dist", "test", "tests", "__tests__", "fixtures", "__mocks__"}
-
-
-def mask_source(path: str, raw: str, mask: Callable[[re.Match], str] | None = None) -> str:
-    """Mask comments and strings without moving source locations."""
-    if path.endswith(".php"):
-        return mask_php(raw, mask=mask)
-    pattern = _GO_NON_CODE if path.endswith(".go") else _TS_NON_CODE
-    if path.endswith(".py"):
-        pattern = _PY_NON_CODE
-    return pattern.sub(mask or (lambda m: re.sub(r"[^\n]", " ", m[0])), raw)
 
 
 def masked_lines(path: str, raw: str) -> list[str]:
@@ -110,7 +81,7 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
                 imports.display.catalog(repo, rel, raw)
                 continue
             if name.endswith(".vue"):
-                imports.vue.observe(rel, raw, repo, _TS_NON_CODE)
+                imports.vue.observe(rel, raw, repo, TS_NON_CODE)
                 continue
 
             # Keep offsets stable for import evidence in the original source.
@@ -132,11 +103,11 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
             elif name.endswith(".php"):
                 for sym, line, atype in php_declarations(text):
                     if sym in wanted:
-                        found[sym].append(Candidate(repo, rel, line, atype, sym))
+                        found[sym].append(Candidate(repo, rel, line, atype, sym, atype.removeprefix("php_")))
             elif name.endswith(".java"):
-                for sym, line in extract_java_classes(text):
+                for sym, line, kind in extract_java_declarations(text):
                     if sym in wanted:
-                        found[sym].append(Candidate(repo, rel, line, infer_java_anchor_type(rel, sym), sym))
+                        found[sym].append(Candidate(repo, rel, line, infer_java_anchor_type(rel, sym), sym, kind))
             else:
                 for match in _JSX.finditer(text):
                     kind, sym = match.groups()
@@ -145,7 +116,7 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
                             imports.local.tsx_exports.add((rel, sym))
                         line = text.count("\n", 0, match.start()) + 1
                         atype = "ts_type" if kind in ("interface", "type") else "tsx_component"
-                        found[sym].append(Candidate(repo, rel, line, atype, sym))
+                        found[sym].append(Candidate(repo, rel, line, atype, sym, kind))
     for name, repo, use in imports.vue.local:
         target = resolve_vue_import(workspace, policy.repo_paths[repo], use.path, use.package)
         if target and imports.vue.components.get(target) == repo:
@@ -168,9 +139,7 @@ def _curated_candidates(deferred: DeferredAnchors, requests: dict,
             # those rows twice would create a tie with the same declaration.
             if a["kind"] == "code_anchor" and a["path"].endswith((".java", ".tsx")):
                 continue
-            candidate = Candidate(a["repo"], a["path"], a.get("line_start", 1),
-                                  a["anchor_type"], a["symbol"])
-            curated[candidate] = entry
+            curated[Candidate.from_anchor(a)] = entry
     return curated
 
 
@@ -226,7 +195,7 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
 
     def materialize(candidate: Candidate, *, scoped: bool = False,
                     documented: bool = True) -> dict | None:
-        repo, rel, line, atype, qualified = candidate
+        repo, rel, line, atype, qualified, declaration = candidate
         if atype == "java_type" and "." in qualified:
             # Both spellings may be requested in this pass, in either order.
             short = qualified.rsplit(".", 1)[1]
@@ -252,7 +221,8 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
             language = {".java": "java", ".tsx": "typescript", ".ts": "typescript",
                         ".vue": "vue", ".php": "php", ".go": "go"}[Path(rel).suffix]
             entry = write_anchor(workspace, chunks, repo, rel, qualified, f"{qualified} ({repo})",
-                                 excerpt, atype, language, line, end, roles, weight)
+                                 excerpt, atype, language, line, end, roles, weight,
+                                 declaration_kind=declaration)
             entry[0]["discovery"] = "document_reference"
         if used >= cap:
             entry[0]["uses_reserve"] = True
@@ -282,17 +252,15 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
                 sym, doc["repo"], reference_lines.get(key, []), repo_names,
                 consumer=consumer_for(doc, sym, origin), module=Path(doc["path"]).stem,
             )
-        paths = [f"{rel}:{line} ({name})" if kind in _GO_METHODS else rel
-                 for _, rel, line, kind, name in matches]
-        # Never materialize a supplemental declaration solely on the strength
-        # of a label or negation. Bindings are explicit, including stale ones.
+        # Bindings are explicit, including stale ones. Check a negative claim
+        # before spending capacity on a supplemental declaration.
         if not binding and (category := context_only(doc, sym, origin)):
-            exact = [path for path, match in zip(paths, matches)
-                     if match.qualified == sym and match.kind != "test"]
-            pending[key] = context_issue(category, exact)
-            continue
+            if issue := context_issue(doc, sym, category, matches):
+                pending[key] = issue
+                continue
+        paths = [c.display_path for c in matches]
         if len(matches) > 1:
-            extra_methods.update(c for c in matches if c.kind in _GO_METHODS)
+            extra_methods.update(c for c in matches if c.is_go_method)
 
         if binding:
             index, rule = binding

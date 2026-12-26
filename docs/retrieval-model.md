@@ -210,6 +210,33 @@ of `AuditService` exists, these examples illustrate the distinction.
 | `AuditService` será removido após a migração. | Eligible for linking |
 | Se `AuditService` não existe, use o padrão. | Eligible for linking |
 
+ContractMesh also recognizes local scope in English and Portuguese.
+Suppose the current repository has a single indexed declaration of
+`Parcel`, a Go struct.
+
+| Document text | Result |
+|---|---|
+| The type `Parcel` has been removed from this package. | Possible contradiction |
+| A definição de `Parcel` não existe mais neste pacote. | Possible contradiction |
+| This module no longer declares `Parcel`. | Possible contradiction |
+| There is no function called `Parcel` in this package. | Eligible for linking |
+| O módulo já não contém a classe `Parcel`. | Eligible for linking |
+
+For a class, the last example would raise a possible contradiction.
+The index records `declaration_kind` when the collector identifies the
+syntax. Ranking labels such as `service` and `ts_store` cannot establish
+whether a name denotes a class, interface or function. A claim about a
+generic type can match a struct, class, interface, type alias, enum,
+record or trait. A claim about a specific kind needs that kind of
+declaration. When a name has several declarations, only compatible ones
+can supply evidence for a warning.
+
+For “this module” or “this package”, ContractMesh requires a single exact
+candidate in the document's repository with a known declaration kind.
+That is a heuristic. Review whether the document actually describes that
+module. A filename alone, a match in another repository or competing
+local declarations cannot establish a local contradiction.
+
 These checks use short, local phrases. They do not validate a migration
 timeline or prove that a particular implementation satisfies an interface.
 Run `contractmesh sync` after updating. The first sync refreshes an older
