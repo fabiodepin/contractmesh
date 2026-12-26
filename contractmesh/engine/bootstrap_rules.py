@@ -5,7 +5,8 @@ import re
 from typing import NamedTuple
 
 from .build_structural_graph import FIELD_SERVICE
-from .integer_literals import Assignment, assignments
+from .integer_literals import Assignment
+from .limit_values import resolved_assignments
 from .referenced_anchors import masked_lines
 
 
@@ -132,7 +133,8 @@ def _tests(path: str, lines: list[str]):
 
 
 def _constant_refs(limit: Assignment):
-    return tuple(Evidence("constant", limit.name, n) for n in limit.lines)
+    direct = tuple(Evidence("constant", limit.name, n) for n in limit.lines)
+    return direct + tuple(Evidence("dependency", name, line) for name, line in limit.dependencies)
 
 
 def _annotations(lines: list[str], limits: dict):
@@ -172,9 +174,9 @@ def _annotations(lines: list[str], limits: dict):
         constants.clear()
 
 
-def _implementation(path: str, lines: list[str], symbol: str | None, services: set[str]):
+def _implementation(path: str, lines: list[str], symbol: str | None, services: set[str], raw: str):
     limits = {}
-    for entry in assignments(path, lines):
+    for entry in resolved_assignments(path, lines, source=raw):
         if re.fullmatch(_BOUND, entry.name):
             usable = entry.constant and entry.value is not None and entry.name not in limits
             limits[entry.name] = entry if usable else None
@@ -243,4 +245,4 @@ def extract(path: str, raw: str, symbol: str | None, is_test: bool, services: se
     if is_test:
         yield from _tests(path, lines)
     else:
-        yield from _implementation(path, lines, symbol, services)
+        yield from _implementation(path, lines, symbol, services, raw)

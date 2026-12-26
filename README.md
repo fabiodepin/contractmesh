@@ -369,12 +369,14 @@ though five were inconclusive.
 
 On the [second set of 40 pairs](benchmarks/README.md#generalization-v2),
 the first run flagged **15 risks directly and 17 including advisories**.
-On those same pairs the development checkout now flags **29 directly
-and 31 including advisories**. It distinguishes all ten symbol
+On those same pairs the development checkout now flags **30 directly
+and 33 including advisories**. It distinguishes all ten symbol
 contradictions from their compatible controls. It also catches a removed
 TypeScript cap and a weakened Go condition even when the declared limits
-stay the same. Nine risks remained unassessed. No compatible example
-raised an alarm, though 11 were inconclusive. Run
+stay the same. In Python it checks a draft against two linked constant
+definitions and flags a possible rename through two local variables.
+Seven risks remained unassessed. No compatible example raised an alarm,
+though 10 were inconclusive. Run
 `python -m scripts.benchmark --dataset generalization-v2` to see the
 breakdown by workflow and input.
 
@@ -495,7 +497,9 @@ its comparison. The method fails its own check because an input of 81
 now returns 81.
 
 If a PR renames `MAX_ITEMS` to `BATCH_LIMIT` and raises it to 125, the
-report can trace matching reads in both revisions. An [inferred rename](docs/pull-requests.md#review-a-possible-rename)
+report can trace matching reads in both revisions, including a Python
+return that reads the new value through a chain of local variables.
+An [inferred rename](docs/pull-requests.md#review-a-possible-rename)
 requests review and leaves the coverage gap open, even in strict mode.
 
 ```bash

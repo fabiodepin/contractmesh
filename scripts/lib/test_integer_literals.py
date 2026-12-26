@@ -142,6 +142,62 @@ class IntegerLiteralTests(unittest.TestCase):
         self.check_readers("py", "MAX_SIZE = 40\nMAX_SIZE = 120 // 2", None, 40)
         self.check_readers("java", "final int MAX_SIZE = 40;\nfinal int MAX_SIZE = getSize();", None, 40)
 
+    def test_python_dependencies_preserve_each_declaration_and_citation(self):
+        path = "BatchService.py"
+        source = ("BASE_UNITS = (3 << 2) + 1\nRATE = 4\n"
+                  "MIN_SIZE = (BASE_UNITS *\n            RATE)\nMAX_SIZE = MIN_SIZE + BASE_UNITS\n")
+        self.assertEqual(_literals(path, source)["MAX_SIZE"], (65, 5))
+        item, = (c for c in extract(path, source, "BatchService", False, set())
+                 if c.title.startswith("MAX_SIZE "))
+        self.assertEqual(item.title, "MAX_SIZE declares 65 (usage unverified)")
+        self.assertEqual([(e.symbol, e.line) for e in item.evidence],
+                         [("MAX_SIZE", 5), ("BASE_UNITS", 1), ("RATE", 2), ("MIN_SIZE", 3), ("MIN_SIZE", 4)])
+        refs = [f"S1:{n}" for n in range(1, 6)]
+        rules = [{"text": f"MAX_SIZE = {n}", "citations": refs} for n in (65, 64)]
+        rules.extend({"text": "MAX_SIZE = 64", "citations": [r for r in refs if r != missing]}
+                     for missing in refs)
+        results = verify_rules(rules, {"path": path, "kind": "implementation"},
+                               masked_lines(path, source))["rules"]
+        self.assertEqual([r["status"] for r in results[:2]], ["supported", "contradicted"])
+        for r in results[:2]:
+            self.assertEqual((r["evidence"], r["unchecked_citations"]), (refs, []))
+        for r in results[2:]:
+            self.assertEqual((r["status"], r["reason"], r["evidence"]),
+                             ("insufficient_evidence", "missing_definition", []))
+
+    def test_dependencies_fit_the_draft_citation_budget(self):
+        for length in (10, 11):
+            lines = ["AMOUNT_0 = 7"] + [f"AMOUNT_{i} = AMOUNT_{i-1} + 1" for i in range(1, length - 1)]
+            lines.append(f"MAX_SIZE = AMOUNT_{length - 2}")
+            limits = _literals("example.py", "\n".join(lines))
+            self.assertEqual(limits.get("MAX_SIZE"), (15, 10) if length == 10 else None)
+
+    def test_python_dependency_resolution_abstains_on_ambiguity_or_unsafe_arithmetic(self):
+        definition = "BASE = 10\nMAX_SIZE = BASE * 2\n"
+        for text in (
+            "MAX_SIZE = BASE * 2\nBASE = 10", "BASE = MAX_SIZE\nMAX_SIZE = BASE",
+            "from settings import BASE\nMAX_SIZE = BASE * 2", "from settings import *\n" + definition,
+            "BASE = 5\n" + definition, definition + "BASE += 1", definition + "del BASE",
+            definition + "def f(BASE): return BASE", definition + "import tools as BASE",
+            "if enabled:\n    BASE = 10\nMAX_SIZE = BASE * 2",
+            "BASE = 10\nif enabled:\n    MAX_SIZE = BASE * 2",
+            "BASE = 10\ndef f():\n    MAX_SIZE = BASE * 2",
+            definition.replace("10", "False"), definition.replace("10", "load()"),
+            definition.replace("10", "500000000"), definition.replace("BASE * 2", "BASE // 0"),
+            definition.replace("BASE * 2", "BASE ** 2"), definition.replace("BASE * 2", "obj.BASE * 2"),
+            definition.replace("BASE * 2", "BASE + other()"), definition.replace("10", "'10'"),
+            definition.replace("10", "10\nrefresh()"), definition + "if (",
+        ):
+            with self.subTest(text=text):
+                self.assertNotIn("MAX_SIZE", _literals("example.py", text))
+                candidates = list(extract("example.py", text, "Example", False, set()))
+                self.assertFalse(any(c.title.startswith("MAX_SIZE ") for c in candidates))
+                refs = [f"S1:{n}" for n in range(1, len(text.splitlines()) + 1)]
+                check, = verify_rules([{"text": "MAX_SIZE = 20", "citations": refs}],
+                                      {"path": "example.py", "kind": "implementation"},
+                                      masked_lines("example.py", text))["rules"]
+                self.assertEqual(check["status"], "insufficient_evidence")
+
     def test_only_real_assignments_can_supply_a_limit(self):
         source = "fetch(\n MAX_SIZE = 60\n + 95\n)\nMAX_SIZE = 40"
         self.check_readers("py", source, 40, 40, lines=(5,))

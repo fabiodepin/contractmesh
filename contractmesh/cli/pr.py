@@ -8,7 +8,9 @@ from pathlib import Path
 
 from contractmesh.engine.pr_check import check_pull_request
 from contractmesh.engine.pr_history import learn_from_reviews
-from contractmesh.engine.pr_report import comparison_text, enforcement_text, markdown_report, rename_read_lines
+from contractmesh.engine.pr_report import (
+    comparison_text, dependency_text, enforcement_text, markdown_report, rename_read_lines,
+)
 from contractmesh.engine.workspace_paths import find_workspace
 
 from .pr_remote import PullRequests
@@ -141,7 +143,7 @@ def _lines(report: dict):
         state = "Potential conflict" if item["potential_conflict"] else "Compared"
         label = f"{item['clamp']} inlined {item['name']}" if "clamp" in item else item["name"]
         yield (f"  {state}  {item['path']}:{item['line']}  {label}  "
-               f"{item['previous']} -> {item['value']}  {source['path']}:{source['line']}")
+               f"{item['previous']} -> {item['value']}{dependency_text(item)}  {source['path']}:{source['line']}")
     for item in report.get("limit_enforcement", []):
         source = item["evidence"]
         state = "Potential conflict" if item["potential_conflict"] else "Compared"

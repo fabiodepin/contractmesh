@@ -1,16 +1,86 @@
-"""Narrow, source-local evidence for effective PR limits."""
+"""Source-local evidence for constant dependencies and effective PR limits."""
 from __future__ import annotations
 
 import ast
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
+from collections.abc import Iterator
 
-from .integer_literals import Assignment, integer_expression
+from .integer_literals import Assignment, assignments, integer_expression
 from .limit_renames import java_field_shape, python_binding
 from .referenced_anchors import masked_lines
 
 _MAX_CHARS = 512_000
 _MAX_LINES = 10_000
+
+
+def _module(text: str) -> ast.Module | None:
+    if len(text) > _MAX_CHARS or text.count("\n") >= _MAX_LINES or "\ufffd" in text:
+        return None
+    try:
+        return ast.parse(text)
+    except (SyntaxError, ValueError, OverflowError, RecursionError):
+        return None
+
+
+def resolved_assignments(path: str, lines: list[str], *, source: str | None = None) -> Iterator[Assignment]:
+    """Share cited constant chains across bootstrap, independent verification and PRs."""
+    if not path.endswith(".py"):
+        yield from assignments(path, lines)
+        return
+    entries = list(assignments(path, lines))
+    if not any(e.value is None and re.search(r"\b[A-Z][A-Z0-9_]{2,}\b", e.expression) for e in entries):
+        yield from entries
+        return
+    tree = _module(source if source is not None else "\n".join(lines))
+    if tree:
+        _resolve_dependencies(tree, entries)
+    yield from entries
+
+
+def _resolve_dependencies(tree: ast.Module, entries: list[Assignment]) -> None:
+    """Read the module preamble in source order. Never chase forward or imported references."""
+    writes = Counter(python_binding(node) for node in ast.walk(tree))
+    if writes["*"]:
+        return
+    positions = {e.lines[0]: i for i, e in enumerate(entries)}
+    known: dict[str, Assignment] = {}
+    for index, stmt in enumerate(tree.body):
+        if index == 0 and isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
+            continue
+        if not known and isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            continue
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target = stmt.targets[0]
+        elif (isinstance(stmt, ast.AnnAssign) and isinstance(stmt.annotation, ast.Name)
+              and stmt.annotation.id == "int"):
+            target = stmt.target
+        else:
+            break
+        pos = positions.get(stmt.lineno)
+        if pos is None or stmt.value is None or not isinstance(target, ast.Name) or target.id != entries[pos].name:
+            break
+        entry = entries[pos]
+        if writes[entry.name] != 1 or not entry.constant:
+            break
+        if entry.value is None:
+            refs = {n.id for n in ast.walk(stmt.value) if isinstance(n, ast.Name)}
+            if not refs or not refs.issubset(known):
+                break
+            deps = set()
+            for ref in refs:
+                deps.update(known[ref].dependencies)
+                deps.update((ref, line) for line in known[ref].lines)
+            # A draft rule can cite at most ten lines, including the target.
+            if len(entry.lines) + len(deps) > 10:
+                break
+            bindings = {ref: known[ref].value for ref in refs}
+            value = integer_expression("limit.py", entry.expression.removesuffix(";").strip(), bindings=bindings)
+            if value is None:
+                break
+            entry = entry._replace(value=value, dependencies=tuple(sorted(deps, key=lambda d: d[1])))
+            entries[pos] = entry
+        known[entry.name] = entry
 
 
 def _literal_call(node: ast.expr, expression: str) -> int | None:
@@ -33,11 +103,7 @@ def python_module_limits(text: str, groups: dict[str, list[Assignment]]) -> dict
     """Resolve calls in a literal module preamble and consecutive writes before first use."""
     candidates = {k for k, entries in groups.items()
                   if len(entries) > 1 or re.match(r"(?:min|max)\s*\(", entries[0].expression)}
-    if not candidates or len(text) > _MAX_CHARS or text.count("\n") >= _MAX_LINES or "\ufffd" in text:
-        return {}
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError, OverflowError, RecursionError):
+    if not candidates or not (tree := _module(text)):
         return {}
 
     # Match every write to an unconditional, single-target module statement.

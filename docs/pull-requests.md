@@ -90,7 +90,18 @@ A Java `75` followed by `+ 50;` on the next line yields 125. If the linked
 maximum is 80, the PR gets `review` by default and `blocked` with
 `--fail-on-conflict`, even if the proposal asks for only 60.
 
-The PR check also recognizes three narrow patterns.
+The PR check also recognizes these patterns.
+
+- A Python limit can depend on earlier uppercase integer constants in
+  the same module. For `BASE_COUNT = 40` and `MAX_ITEMS = BASE_COUNT * 2`,
+  changing only `BASE_COUNT` to 41 raises the limit from 80 to 82.
+  The report keeps the declaration line and lists supporting names and
+  lines under `baseline_dependencies` and `dependencies` when applicable.
+  The reader follows simple, unconditional declarations at the start of
+  the file, after an optional docstring and imports. It stops at executable
+  statements or unsupported definitions. Each name must have one binding.
+  The [evidence chain](bootstrap-with-ai.md#cite-a-calculated-python-limit)
+  must fit within ten lines of citations.
 
 - A Python module can initialize a limit with `min` or `max` of two to
   eight integer literals. The check inspects the syntax tree and requires
@@ -105,8 +116,8 @@ The PR check also recognizes three narrow patterns.
   upper bound. `Math.max` works for lower bounds. The report includes
   `clamp` and `declaration_line` and points `line` at the return statement.
 
-Python `60 / 2`, Java `5 - 6 + 2` and expressions that depend on a variable
-or project function produce `unsupported_expression`. If the base assignment itself cannot
+Python `60 / 2`, Java `5 - 6 + 2` and expressions that depend on an
+imported value or project function produce `unsupported_expression`. If the base assignment itself cannot
 be read, a changed limit gets `unsupported_baseline` with `baseline_reason`
 and `baseline_line`. Neither case contributes a comparison or blocks a PR
 by itself. Unchanged expressions do not create gaps on unrelated edits.
@@ -222,21 +233,25 @@ changes to control flow or missing reads leave the original gap unresolved.
 The scan skips files above 512,000 characters, files with 10,000 or more
 newlines and candidates with more than 32 read sites.
 
-For Python, the development checkout also recognizes a single local variable
-introduced during a rename. For example, a method returning
-`min(available, MAX_ITEMS)` might now contain only these two statements.
+In Python, a rename can introduce up to four consecutive local assignments.
+For example, a method returning `min(requested, MAX_ITEMS)` might now
+contain the following statements.
 
 ```python
-limit = QUEUE_CAP
-return min(available, limit)
+quota = QUEUE_CAP
+available = quota
+return min(requested, available)
 ```
 
-The checker compares the syntax trees after substituting the local read
-in memory. The rest of the tree must still match. The local must feed a
-direct return or a two-argument `min` or `max` with a parameter. Reassignment,
-shadowed builtins, extra uses and changed operations prevent inference.
-In `uses`, `baseline_line` identifies the original read, `alias_line` the
-new assignment and `line` the read in the return statement.
+Each local must copy the preceding name exactly once. The last one must
+feed a direct return or a two-argument `min` or `max` with a parameter.
+The checker substitutes the final read in memory and compares the remaining
+syntax trees. Reassignment, shadowed builtins, extra uses, branches and
+changed operations prevent inference.
+
+In `uses`, `baseline_line` identifies the original read and `line` the read
+in the return statement. A single assignment keeps `alias_line`. For a
+longer chain, `alias_lines` lists all assignment lines in source order.
 
 An inferred rename requests `review`. It leaves an `inferred_rename` gap,
 adds no deterministic comparison and cannot block on its own, even with

@@ -22,9 +22,22 @@ def enforcement_text(item: dict) -> str:
     return f"return stays within maximum {item['limit']}"
 
 
+def dependency_text(item: dict) -> str:
+    if refs := item.get("dependencies"):
+        lines = ", ".join(str(ref["line"]) for ref in refs)
+        return f" (depends on lines {lines})"
+    return ""
+
+
 def rename_read_lines(item: dict) -> str:
-    return ", ".join(f"{use['line']} (via local at {use['alias_line']})" if "alias_line" in use
-                     else str(use["line"]) for use in item["uses"])
+    def location(use: dict) -> str:
+        if "alias_lines" in use:
+            return f"{use['line']} (via locals at {', '.join(map(str, use['alias_lines']))})"
+        if "alias_line" in use:
+            return f"{use['line']} (via local at {use['alias_line']})"
+        return str(use["line"])
+
+    return ", ".join(location(use) for use in item["uses"])
 
 
 def _code(value) -> str:
@@ -47,7 +60,7 @@ def _evidence(report: dict):
         if item["potential_conflict"]:
             label = f"{item['clamp']} inlined {item['name']}" if "clamp" in item else item["name"]
             yield (f"Potential conflict at {_location(item)} — {_code(label)} "
-                   f"{item['previous']} → {item['value']}, destination {_location(item['evidence'])}")
+                   f"{item['previous']} → {item['value']}{dependency_text(item)}, destination {_location(item['evidence'])}")
     for item in report.get("limit_enforcement", []):
         if item["potential_conflict"]:
             yield (f"Potential conflict at {_location(item)} — {_code(item['name'])} "

@@ -15,10 +15,9 @@ from .check_coverage import CheckCoverage
 from .documentation_impact import compute_documentation_impact
 from .git_workspace_tools import GitCommandError
 from .index_policy import load_index_policy
-from .integer_literals import assignments
 from .limit_enforcement import enforcement_changes
 from .limit_renames import infer_rename
-from .limit_values import inlined_java_limit, python_module_limits
+from .limit_values import inlined_java_limit, python_module_limits, resolved_assignments
 from .obligations import CompletionCheckError, WorkspaceState, completion_check, load_workspace_state
 from .obligations.registry_loader import load_obligation_registry
 from .pr_snapshot import Snapshot, build_snapshot
@@ -36,10 +35,11 @@ class _Skipped(NamedTuple):
     expressions: tuple[str, ...]
 
 
-def _literals(path: str, text: str, *, skipped: dict[str, _Skipped] | None = None) -> dict:
+def _literals(path: str, text: str, *, skipped: dict[str, _Skipped] | None = None,
+              dependencies: dict | None = None) -> dict:
     """Read complete integer limits and retain gaps for ambiguous values."""
     values = defaultdict(list)
-    for entry in assignments(path, masked_lines(path, text)):
+    for entry in resolved_assignments(path, masked_lines(path, text), source=text):
         values[entry.name].append(entry)
     literals = python_module_limits(text, values) if path.endswith(".py") else {}
     for name, entries in values.items():
@@ -48,6 +48,8 @@ def _literals(path: str, text: str, *, skipped: dict[str, _Skipped] | None = Non
         value, line = entries[0].value, entries[0].lines[0]
         if len(entries) == 1 and value is not None:
             literals[name] = (value, line)
+            if dependencies is not None and entries[0].dependencies:
+                dependencies[name] = [{"name": ref, "line": n} for ref, n in entries[0].dependencies]
         elif skipped is not None:
             reason = "multiple_assignments" if len(entries) > 1 else "unsupported_expression"
             skipped[name] = _Skipped(reason, line, tuple(e.expression for e in entries))
@@ -68,10 +70,11 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
     renames = []
     for path in sorted(links):
         baseline_gaps = {}
-        old = _literals(path, previous[path], skipped=baseline_gaps)
+        baseline_deps, deps = {}, {}
+        old = _literals(path, previous[path], skipped=baseline_gaps, dependencies=baseline_deps)
         skipped = {}
         current = (workspace / path).read_text(encoding="utf-8", errors="replace")
-        new = _literals(path, current, skipped=skipped)
+        new = _literals(path, current, skipped=skipped, dependencies=deps)
         changed = {k for k in old if k not in new or old[k][0] != new[k][0]}
         changed.update(k for k, gap in baseline_gaps.items()
                        if k not in skipped or gap.expressions != skipped[k].expressions)
@@ -143,6 +146,8 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                 comparisons.append({
                     "path": path, "line": line, "name": name, "previous": old[name][0], "value": value,
                     **({"clamp": inline["clamp"], "declaration_line": inline["declaration_line"]} if inline else {}),
+                    **({"baseline_dependencies": baseline_deps[name]} if name in baseline_deps else {}),
+                    **({"dependencies": deps[name]} if name in deps else {}),
                     "rule": rule.rule, "limit": rule.value, "unit": rule.unit,
                     "potential_conflict": violates_bound(rule.rule, value, rule.value),
                     "evidence": evidence,

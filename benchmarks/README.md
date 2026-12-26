@@ -267,17 +267,25 @@ separates two more PR pairs. In `mosaic-bypass`, removing the clamp lets
 65 through a maximum of 64. Adding a lower floor keeps the upper bound.
 In `courier-branch`, moving the threshold up by 10 lets 121 through a
 maximum of 120. Switching from `>` to `>=` preserves the maximum.
+These changes raised the score to **29/40 directly** and **31/40
+including advisories**.
+
+Two Python pairs then gained signals. In `voucher-dependent`,
+`MIN_SPEND = (25 << 1) + 5` gives 55. Both declarations are cited, so
+`MAX_CREDIT = MIN_SPEND * 2` contradicts 100 and supports 110.
+In `locker-second-hop` the renamed limit reaches `min` through two
+locals. A value of 72 exceeds 60 and earns an advisory. A value of 54
+raises no alarm. Both versions need a reviewer to confirm the rename.
 
 | Current results | Assessed | Strict detections | Including advisories | False alarms incl. advisories | Inconclusive controls | Pairs separated incl. advisories |
 |---|---:|---:|---:|---:|---:|---:|
-| Drafts | 14/28 | 7/14 | 8/14 | 0/14 | 7/14 | 7/14 |
-| Pull requests | 24/32 | 12/16 | 13/16 | 0/16 | 4/16 | 12/16 |
+| Drafts | 16/28 | 8/14 | 9/14 | 0/14 | 6/14 | 8/14 |
+| Pull requests | 24/32 | 12/16 | 14/16 | 0/16 | 4/16 | 12/16 |
 | Symbols | 20/20 | 10/10 | 10/10 | 0/10 | 0/10 | 10/10 |
-| Total | 58/80 | 29/40 | 31/40 | 0/40 | 11/40 | 29/40 |
+| Total | 60/80 | 30/40 | 33/40 | 0/40 | 10/40 | 30/40 |
 
-Only these two violations and their compatible controls changed
-outcome with the enforcement check. Six draft risks and three PR risks
-remain unassessed. These are repeat measurements on known examples.
+Only the two Python pairs changed in this update. Five draft risks and
+two PR risks still have no signal. These are repeat measurements on known examples.
 The baseline tables preserve the first run.
 
 ## Comparing future changes

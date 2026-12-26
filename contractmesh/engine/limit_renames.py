@@ -9,6 +9,7 @@ from .referenced_anchors import masked_lines
 _MAX_CHARS = 512_000
 _MAX_LINES = 10_000
 _MAX_USES = 32
+_MAX_ALIASES = 4
 
 
 def python_binding(node: ast.AST) -> str | None:
@@ -27,27 +28,34 @@ def python_binding(node: ast.AST) -> str | None:
     return None
 
 
-def _fold_local(tree: ast.Module, name: str) -> int | None:
-    """Inline a single read in the comparison tree and return its assignment line."""
-    # The caller already established that the replacement has exactly one read.
+def _fold_locals(tree: ast.Module, name: str) -> list[int] | None:
+    """Inline a short, single-use chain only in the tree used for comparison."""
     for fn in ast.walk(tree):
         if not isinstance(fn, ast.FunctionDef):
             continue
-        body = fn.body[1:] if ast.get_docstring(fn, clean=False) is not None else fn.body
-        if len(body) != 2 or not isinstance(body[0], ast.Assign) or not isinstance(body[1], ast.Return):
+        offset = 1 if ast.get_docstring(fn, clean=False) is not None else 0
+        body = fn.body[offset:]
+        if not 2 <= len(body) <= _MAX_ALIASES + 1 or not isinstance(body[-1], ast.Return):
             continue
-        assignment, result = body
-        if (len(assignment.targets) != 1 or not isinstance(assignment.targets[0], ast.Name)
-                or not isinstance(assignment.value, ast.Name) or assignment.value.id != name):
+        # Each fresh local must copy the preceding name, starting at the replacement.
+        local = name
+        seen = {name}
+        for assignment in body[:-1]:
+            if (not isinstance(assignment, ast.Assign) or len(assignment.targets) != 1
+                    or not isinstance(assignment.targets[0], ast.Name)
+                    or not isinstance(assignment.value, ast.Name) or assignment.value.id != local):
+                break
+            local = assignment.targets[0].id
+            if local in seen or local in ("min", "max"):
+                break
+            seen.add(local)
+        if len(seen) != len(body):
             continue
-        local = assignment.targets[0].id
         params = {arg.arg for arg in ast.walk(fn.args) if isinstance(arg, ast.arg)}
-        if local in params or local in ("min", "max"):
-            return None
         imported = {python_binding(node) for node in ast.walk(tree) if isinstance(node, ast.alias)}
-        if imported.intersection({"*", local, name}):
+        if seen & (params | imported) or "*" in imported:
             return None
-        read = result.value
+        read = body[-1].value
         if isinstance(read, ast.Call):
             if (not isinstance(read.func, ast.Name) or read.func.id not in ("min", "max")
                     or read.keywords or len(read.args) != 2
@@ -66,8 +74,8 @@ def _fold_local(tree: ast.Module, name: str) -> int | None:
         if not isinstance(read, ast.Name) or read.id != local:
             return None
         read.id = name
-        fn.body.remove(assignment)
-        return assignment.lineno
+        del fn.body[offset:-1]
+        return [stmt.lineno for stmt in body[:-1]]
     return None
 
 
@@ -152,15 +160,15 @@ def infer_rename(path: str, before: str, after: str, old: dict, new: dict,
     shape = _python_shape if path.endswith(".py") else java_field_shape
     previous_value, previous_line = old[name]
     value, line = new[replacement]
-    alias_line = None
+    alias_lines = None
     try:
         left = shape(before, name, previous_line)
         right = shape(after, replacement, line)
         if (path.endswith(".py") and left and right and left[0] != right[0]
                 and len(left[1]) == len(right[1]) == 1):
             tree = ast.parse(after)
-            alias_line = _fold_local(tree, replacement)
-            if alias_line is None:
+            alias_lines = _fold_locals(tree, replacement)
+            if alias_lines is None:
                 return None
             right = _python_shape(tree, replacement, line)
     except (SyntaxError, ValueError, RecursionError, OverflowError):
@@ -168,8 +176,11 @@ def infer_rename(path: str, before: str, after: str, old: dict, new: dict,
     if not left or not right or left[0] != right[0] or not left[1] or len(left[1]) != len(right[1]):
         return None
     uses = [{"baseline_line": a, "line": b} for a, b in zip(left[1], right[1], strict=True)]
-    if alias_line is not None:
-        uses[0]["alias_line"] = alias_line
+    if alias_lines:
+        if len(alias_lines) == 1:
+            uses[0]["alias_line"] = alias_lines[0]
+        else:
+            uses[0]["alias_lines"] = alias_lines
     return {
         "path": path, "name": name, "new_name": replacement, "trust_level": "inferred",
         "baseline_line": previous_line, "line": line, "previous": previous_value, "value": value,

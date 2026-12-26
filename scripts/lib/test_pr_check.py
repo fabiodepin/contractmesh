@@ -187,6 +187,26 @@ class RenameEvidenceTests(unittest.TestCase):
                 self.assertEqual(finding["uses"], [{"baseline_line": 3, "alias_line": 3, "line": 4}])
                 self.assertEqual(finding["trust_level"], "inferred")
 
+    def test_chained_aliases_require_fresh_names_and_the_same_operation(self):
+        before = "MAX_ITEMS = 80\ndef take(n):\n    return max(MAX_ITEMS, n)\n"
+        after = "SITE_CAP = 90\ndef take(n):\n    cap = SITE_CAP\n    quota = cap\n    return max(quota, n)\n"
+        finding = self.infer(CODE, before, after)
+        self.assertEqual(finding["uses"], [{"baseline_line": 3, "alias_lines": [3, 4], "line": 5}])
+        for changed in (
+            after.replace("quota = cap", "quota = cap + 1"), after.replace("quota = cap", "quota = SITE_CAP"),
+            after.replace("quota = cap", "quota = read(cap)"), after.replace("quota", "cap"),
+            after.replace("quota", "n"), after.replace("quota", "min"),
+            after.replace("max(quota, n)", "min(quota, n)"), after.replace("max(quota, n)", "max(n, quota)"),
+            after.replace("quota = cap", "if n:\n        quota = cap"),
+            after.replace("quota = cap", "print(cap)\n    quota = cap"),
+            after.replace("quota = cap", "quota = cap\n    cap = 2"),
+            after.replace("quota = cap", "first = cap\n    second = first\n    third = second\n    quota = third"),
+        ):
+            with self.subTest(changed=changed):
+                self.assertIsNone(self.infer(CODE, before, changed))
+        for prefix in ("from tools import quota\n", "from tools import *\n", "max = other\n"):
+            self.assertIsNone(self.infer(CODE, prefix + before, prefix + after))
+
     def test_multiline_alias_points_to_the_assignment_and_the_local_read(self):
         before = "MAX_ITEMS = 80\ndef take(n):\n    return min(n, MAX_ITEMS)\n"
         after = ("NEW_LIMIT = 96\ndef take(n):\n    cap = (\n        NEW_LIMIT\n    )\n"
@@ -731,6 +751,43 @@ class PullRequestTests(unittest.TestCase):
             for output in (text, markdown_report(report)):
                 self.assertIn("5 (via local at 4)", output)
                 self.assertNotIn("bound = FETCH_CAP", output)
+
+    def test_change_to_a_dependency_cites_the_bound_and_its_inputs(self):
+        source = "BASE_COUNT = 40\nMAX_ITEMS = BASE_COUNT * 2\nclass ExampleService: pass\n"
+        self.write(CODE, source)
+        base = self.commit()
+        for value, status in ((41, "blocked"), (37, "passed")):
+            with self.subTest(value=value):
+                self.write(CODE, source.replace("= 40", f"= {value}"))
+                self.commit()
+                report = check_pull_request(self.root, base, fail_on_conflict=True)
+                self.assertEqual(report["status"], status)
+                item, = report["code_limits"]
+                self.assertEqual((item["previous"], item["value"], item["line"]), (80, value * 2, 2))
+                self.assertEqual(item["dependencies"], [{"name": "BASE_COUNT", "line": 1}])
+                self.assertEqual(item["baseline_dependencies"], item["dependencies"])
+                if status == "blocked":
+                    self.assertIn("depends on lines 1", markdown_report(report))
+
+    def test_two_local_rename_is_review_only_and_cites_the_whole_chain(self):
+        before = ("MAX_ITEMS = 80\nclass ExampleService:\n    def collect(self, n):\n"
+                  "        return min(n, MAX_ITEMS)\n")
+        self.write(CODE, before)
+        base = self.commit()
+        for value in (92, 70):
+            with self.subTest(value=value):
+                self.write(CODE, before.replace("MAX_ITEMS = 80", f"FETCH_CAP = {value}").replace(
+                    "return min(n, MAX_ITEMS)", "cap = FETCH_CAP\n        quota = cap\n        return min(n, quota)"))
+                self.commit()
+                report = check_pull_request(self.root, base, fail_on_conflict=True)
+                self.assertEqual((report["status"], report["comparisons"], report["potential_conflicts"]),
+                                 ("review", 0, 0))
+                item, = report["inferred_renames"]
+                self.assertEqual((item["potential_conflict"], item["trust_level"]), (value > 80, "inferred"))
+                self.assertEqual(item["uses"], [{"baseline_line": 4, "alias_lines": [4, 5], "line": 6}])
+                self.assertEqual(report["coverage"]["paths"][0]["gaps"][0]["reason"], "inferred_rename")
+                self.assertIn("6 (via locals at 4, 5)", markdown_report(report))
+                self.assertNotIn("quota = cap", markdown_report(report))
 
     def test_renamed_limit_and_ambiguous_assignment_are_not_compared(self):
         for replacement, reason in (

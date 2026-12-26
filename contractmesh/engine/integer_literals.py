@@ -12,6 +12,11 @@ class Assignment(NamedTuple):
     lines: tuple[int, ...]
     constant: bool
     expression: str  # Local comparison only. Never include source text in a report.
+    dependencies: tuple[tuple[str, int], ...] = ()
+
+    @property
+    def evidence_lines(self) -> tuple[int, ...]:
+        return self.lines + tuple(line for _, line in self.dependencies)
 
 
 _ASSIGNMENT = re.compile(
@@ -33,7 +38,7 @@ _PRECEDENCE = {
     "java": {"+": 2, "-": 2, "*": 3},
     "ts": {"*": 3},
 }
-_TOKEN = re.compile(r"[0-9][a-zA-Z0-9_]*|<<|>>|//|\S")
+_TOKEN = re.compile(r"[0-9][a-zA-Z0-9_]*|[A-Z][A-Z0-9_]*|<<|>>|//|\S")
 
 
 def _integer_value(path: str, token: str) -> int | None:
@@ -62,10 +67,11 @@ def _integer_value(path: str, token: str) -> int | None:
     return value if value <= _MAX_VALUE else None
 
 
-def integer_expression(path: str, expression: str, *, multiline: bool = False) -> int | None:
+def integer_expression(path: str, expression: str, *, multiline: bool = False,
+                       bindings: dict[str, int] | None = None) -> int | None:
     """Parse complete, nonnegative integer expressions. Never execute source."""
     operators = _PRECEDENCE.get(path.rpartition(".")[2])
-    if not operators or expression.isalnum():
+    if not operators or (expression.isalnum() and not bindings):
         return _integer_value(path, expression)
     if len(expression) > _MAX_EXPRESSION:
         return None
@@ -84,8 +90,8 @@ def integer_expression(path: str, expression: str, *, multiline: bool = False) -
                 return None
         else:
             terms += 1
-            value = _integer_value(path, token)
-        if value is None or terms > _MAX_TERMS:
+            value = bindings[token] if bindings and token in bindings else _integer_value(path, token)
+        if value is None or not 0 <= value <= _MAX_VALUE or terms > _MAX_TERMS:
             return None
         token = next(tokens, "")
         while (precedence := operators.get(token, 0)) >= minimum:

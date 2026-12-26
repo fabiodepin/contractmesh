@@ -114,6 +114,7 @@ def _render(packet: dict, proposal: dict, sources: dict[str, bytes], anchor: str
     title = _plain(proposal.get("title"), "title", 120)
     files = {s["id"]: s for s in packet["sources_consulted"]}
     masked = {}
+    primary_source = None
     cited = {}
     untested = []
     body = [f"# {_escape(title)}", "", f"> **{draft}** — {note}", ""]
@@ -132,7 +133,10 @@ def _render(packet: dict, proposal: dict, sources: dict[str, bytes], anchor: str
             key, line = match[1], int(match[2])
             path = files[key]["path"]
             if key not in masked:
-                masked[key] = masked_lines(path, sources[path].decode("utf-8", errors="replace"))
+                raw = sources[path].decode("utf-8", errors="replace")
+                masked[key] = masked_lines(path, raw)
+                if key == "S1":
+                    primary_source = raw
             if line > len(masked[key]) or not re.search(r"\w", masked[key][line - 1]):
                 raise ValueError(f"{ref} must point to a line of code in the current snapshot")
             if ref not in refs:
@@ -144,7 +148,7 @@ def _render(packet: dict, proposal: dict, sources: dict[str, bytes], anchor: str
         if not any(files[cited[ref][0]]["kind"] == "test" for ref in refs):
             body[-1] += f" *{no_test}*"
             untested.append(number)
-    verification = verify_rules(proposal["rules"], files["S1"], masked["S1"])
+    verification = verify_rules(proposal["rules"], files["S1"], masked["S1"], source=primary_source)
     heading = "Verificação das citações" if language == "pt-BR" else "Citation checks"
     body.extend(["", f"## {heading}", ""])
     for check in verification["rules"]:

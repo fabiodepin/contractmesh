@@ -348,6 +348,26 @@ manual review. These checks cannot establish runtime behavior, test coverage
 or business intent. The generated Markdown records the result next to the
 draft. Tests are never executed. Saving remains optional.
 
+### Cite a calculated Python limit
+
+The development checkout follows earlier, uniquely defined integer
+constants at the start of the same Python module. For example, if
+the following lines are `S1:1` and `S1:2`, cite **both**.
+
+```python
+MIN_SPEND = (25 << 1) + 5
+MAX_CREDIT = MIN_SPEND * 2
+```
+
+With both citations, the checker supports `MAX_CREDIT = 110` and
+contradicts `MAX_CREDIT = 100`. Citing just the second line leaves
+`insufficient_evidence`. The bootstrap suggestion labels each input
+as `dependency` and keeps the original symbol and line. Include every
+declaration and operand line in the chain, up to ten lines per rule.
+Imports, forward references, cycles and ambiguous writes cannot supply
+a value. The [same rules](pull-requests.md#integer-limits) apply to
+calculated limits in PRs.
+
 ### Recover missing citations
 
 Suppose `Reject size above 41.` cites only `S1:2`, where `MAX_SIZE = 40`.

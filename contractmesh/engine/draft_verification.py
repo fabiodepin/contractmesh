@@ -4,7 +4,7 @@ from __future__ import annotations
 import operator
 import re
 
-from .integer_literals import assignments
+from .limit_values import resolved_assignments
 
 _NAME = r"[A-Za-z_]\w{0,79}"
 _ACCESS = rf"{_NAME}(?:\(\))?(?:\.{_NAME}(?:\(\))?){{0,4}}"
@@ -129,13 +129,13 @@ def _check(claim, lines, cited, definitions):
         candidates = definitions.get(value, [])
         if len(candidates) > 1:
             return _UNKNOWN, "ambiguous_definition", []
-        if not candidates or not cited.issuperset(candidates[0].lines):
+        if not candidates or not cited.issuperset(candidates[0].evidence_lines):
             return _UNKNOWN, "missing_definition", []
         definition = candidates[0]
         if not definition.constant or definition.value is None:
             return _UNKNOWN, "unsupported_definition", []
         value = definition.value
-        used.update(definition.lines)
+        used.update(definition.evidence_lines)
     refs = [f"S1:{n}" for n in sorted(used)]
     if kind == "length_example":
         # The claimed length is an input, not a replacement for the threshold.
@@ -171,7 +171,7 @@ def _suggest_citations(claim, lines, cited, definitions, citations):
             entries = definitions.get(value, [])
             if len(entries) != 1:
                 continue
-            locations.update(entries[0].lines)
+            locations.update(entries[0].evidence_lines)
         if cited < locations:
             if required is not None:
                 return None
@@ -188,10 +188,10 @@ def _suggest_citations(claim, lines, cited, definitions, citations):
             "status_if_cited": status, "reason": reason}
 
 
-def verify_rules(rules: list[dict], primary: dict, lines: list[str]) -> dict:
+def verify_rules(rules: list[dict], primary: dict, lines: list[str], *, source: str | None = None) -> dict:
     """Only called after the snapshot, source identities and citations have been validated."""
     definitions = {}
-    for entry in assignments(primary["path"], lines):
+    for entry in resolved_assignments(primary["path"], lines, source=source):
         if re.fullmatch(_CONSTANT, entry.name):
             definitions.setdefault(entry.name, []).append(entry)
     results = []
