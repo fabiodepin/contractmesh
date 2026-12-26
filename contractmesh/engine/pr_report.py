@@ -8,12 +8,15 @@ MARKER = "## ContractMesh PR review\n"
 
 def comparison_text(finding: dict) -> str:
     """Explain the first cited quantity without publishing proposal text."""
-    prefix = ""
+    prefix = suffix = ""
+    claim = finding["proposal"][0]
     if finding["rule"] == "capacity":
         prefix = f"{finding['count']} × {finding['per_item']} = "
-    elif conversion := finding["proposal"][0].get("conversion"):
+        if balance := claim.get("balance"):
+            suffix = f" ({balance['initial']} + {balance['refund']})"
+    elif conversion := claim.get("conversion"):
         prefix = f"{conversion['count']} × {conversion['multiplier']} = "
-    return f"{prefix}{finding['proposed']} {finding['operator']} {finding['limit']}"
+    return f"{prefix}{finding['proposed']} {finding['operator']} {finding['limit']}{suffix}"
 
 
 def enforcement_text(item: dict) -> str:

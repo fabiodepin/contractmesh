@@ -410,6 +410,27 @@ class PullRequestTests(unittest.TestCase):
         self.assertIn("7 × 12 = 84 > 80", preview)
         self.assertNotIn("private clients", preview)
 
+    def test_time_and_balance_use_destination_terms_and_keep_inputs_local(self):
+        self.git("checkout", "-q", "main")
+        policy = self.read(RULE) + "\n## Storage\nOne day equals 24 hours.\nMinimum 48 hours.\nEach box consumes 3 tokens.\n"
+        self.write(RULE, policy)
+        self.commit()
+        self.git("checkout", "-qb", "proposal")
+        self.write(SPEC, "FR-003: Retain invoices for 1 day.\n"
+                   "FR-004: After refunding 2 tokens to a balance of 7 tokens, create 4 boxes.\nAPP-CONTRACT-001\n")
+        self.write(RULE, policy.replace("24 hours", "8 hours").replace("3 tokens", "1 token"))
+        self.commit()
+        report = self.check(fail_on_conflict=True)
+        self.assertEqual((report["status"], report["comparisons"], report["potential_conflicts"]), ("blocked", 2, 2))
+        code, output = self.cli("--fail-on-conflict")
+        self.assertEqual(code, 1)
+        preview = markdown_report(report)
+        for comparison in ("1 × 24 = 24 < 48", "4 × 3 = 12 > 9 (7 + 2)"):
+            self.assertIn(comparison, output)
+            self.assertIn(comparison, preview)
+        self.assertNotIn("invoices", preview)
+        self.assertNotIn("refunding", preview)
+
     def test_changed_constant_uses_named_limit_and_exact_lines(self):
         self.write(CODE, self.read(CODE).replace("MAX_ITEMS = 80", "MAX_ITEMS = 125"))
         self.commit()

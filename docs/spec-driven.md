@@ -164,6 +164,23 @@ The CLI and PR report show the calculation. In JSON, `proposed` is the
 converted value. Each scaled citation in `proposal` keeps the original text
 and a `conversion` object with `count` and `multiplier`.
 
+Two more checks in the development checkout keep the inputs to each
+calculation with the proposed outcome.
+
+- For `WHEN a record is saved, the system SHALL retain it for 2 days.`,
+  the checker looks for an hourly bound and an explicit equivalence such
+  as `One day equals 24 hours.` in the same section of the same decision.
+  With a minimum of 72 hours the comparison is `2 × 24 = 48 < 72`.
+  The finding cites both lines. The proposal keeps `conversion.unit`,
+  `count` and `multiplier`. Business days, conditional equivalences and
+  missing or conflicting scales require review.
+- For `After refunding 1 credit to a balance of 5 credits, create 4 lockers.`,
+  the checker uses six available credits. At two per locker it reports
+  `4 × 2 = 8 > 6 (5 + 1)`. The proposal keeps `balance.initial` and
+  `balance.refund`. The refund, starting balance and creation must occur
+  in that order in one statement. The balance and refund must use the
+  unit of the documented cost. A conditional refund supplies no balance.
+
 The rules use a limited set of English and Portuguese phrases in extracted
 requirements and expected outcomes. They skip removed OpenSpec requirements,
 fenced examples and untrusted sources. Only indexed, current confirmed

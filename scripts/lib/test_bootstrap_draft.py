@@ -285,6 +285,27 @@ class AssistedDraftTests(unittest.TestCase):
         self.assertTrue(result["verification"]["requires_human_review"])
         self.assertFalse(result["verification"]["tests_executed"])
 
+    def test_cli_explains_a_partial_batch_and_requires_a_human_decision(self):
+        self.put(CODE, """public class BatchService {
+    static final int MIN_BATCH = 5;
+    void ship(int units) {
+        if (units < MIN_BATCH) throw new TooFew();
+        if (units % 5 != 0) throw new Incomplete();
+    }
+}
+""")
+        self.group = self.index()[CODE]
+        proposal = {**self.cli()["proposal_template"], "title": "Remessas", "language": "pt-BR", "rules": [
+            {"text": "Um envio de 13 unidades funciona.", "citations": ["S1:2", "S1:4", "S1:5"]},
+        ]}
+        result = self.cli("--proposal", "-", stdin=json.dumps(proposal))
+        check, = result["verification"]["rules"]
+        self.assertEqual((check["status"], check["example"]["rejected_at"]), ("contradicted", "S1:5"))
+        self.assertIn("Rejeição em `S1:5`", result["markdown"])
+        self.assertIn("13 % 5 = 3", result["markdown"])
+        self.assertTrue(result["verification"]["requires_human_review"])
+        self.assertFalse(result["verification"]["tests_executed"])
+
     def test_context_is_read_only_scoped_and_excludes_raw_code(self):
         self.assertEqual(self.cli("--repo", "api"), self.context)
         self.assertEqual([(s["id"], s["path"]) for s in self.context["sources_consulted"]],

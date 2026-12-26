@@ -101,6 +101,21 @@ def _list(value: object, field: str, *, required: bool = False) -> list:
     return value
 
 
+def _example_text(example: dict, language: str) -> str:
+    pt = language == "pt-BR"
+    if "credit" in example:
+        label = "Crédito em centavos" if pt else "Credit in cents"
+        return f"{label} {example['credit']}"
+    if line := example.get("rejected_at"):
+        label = "Rejeição em" if pt else "Rejected at"
+        outcome = f"{label} `{line}`"
+    else:
+        outcome = "Sem rejeição no método" if pt else "No rejection in method"
+    if "remainder" in example:
+        outcome += f" · `{example['input']} % {example['divisor']} = {example['remainder']}`"
+    return outcome
+
+
 def _render(packet: dict, proposal: dict, sources: dict[str, bytes], anchor: str | None) -> dict:
     template = packet["proposal_template"]
     if not isinstance(proposal, dict) or proposal.keys() - template.keys():
@@ -153,6 +168,8 @@ def _render(packet: dict, proposal: dict, sources: dict[str, bytes], anchor: str
     body.extend(["", f"## {heading}", ""])
     for check in verification["rules"]:
         body.append(f"- {check['rule']}. `{check['status']}` (`{check['reason']}`)")
+        if example := check.get("example"):
+            body[-1] += " · " + _example_text(example, language)
         if "utf16_units" in check:
             unit = "unidades UTF-16" if language == "pt-BR" else "UTF-16 code units"
             body[-1] += f" · {check['utf16_units']} {unit}"

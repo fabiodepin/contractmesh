@@ -44,6 +44,17 @@ _REQUEST = re.compile(
     rf"(?:(?P<dozen>dozen|d[uú]zias?\s+de)\s+)?(?P<unit>{_WORD})\b"
 )
 _MODAL = re.compile(r"^(?:(?:the )?\w+ (?:must|shall)|(?:[oa] )?\w+ deve)\s+")
+_RETENTION = re.compile(
+    rf"(?:retain {_WORD} for|reter {_WORD} por) ({_INT}) (days?|dias?|hours?|horas?)\.?"
+)
+_DAY_SCALE = re.compile(
+    r"(?:(?:retention is measured in elapsed hours|a retenção é medida em horas corridas)\. )?"
+    rf"(?:one day equals|1 day =|um dia equivale a|1 dia =) ({_INT}) (?:hours|horas)\.?"
+)
+_REFUND = re.compile(
+    rf"(?:after refunding|após reembolsar) ({_NUM}) ({_WORD}) (?:to a balance of|a um saldo de) "
+    rf"({_NUM}) ({_WORD}), (?:create|criar) ({_NUM}) ({_WORD})\.?"
+)
 _ALTERNATIVE = re.compile(r"\b(?:or|ou|unless|except|exceto|salvo)\b")
 _CREATE = re.compile(
     rf"\b({_NUM})\s+"
@@ -101,14 +112,16 @@ class Constraint:
     item: str = ""
 
 
-def constraints(text: str):
+def constraints(text: str, *, include_scales: bool = False):
     """Extract limits with an explicit field or unit. Ignore examples and code."""
     skip_depth = 0
     section = ""
+    section_start = 0
     for line, raw in visible_lines(text):
         text_line = _plain(raw)
         if heading := re.match(r"^(#{1,6})\s+(.+)", text_line):
             section = heading[2]
+            section_start = line
             depth = len(heading[1])
             if not skip_depth or depth <= skip_depth:
                 skip_depth = depth if _IGNORE_SECTION.match(heading[2]) else 0
@@ -116,6 +129,11 @@ def constraints(text: str):
         if skip_depth or len(raw) > 2000 or text_line.startswith(">"):
             continue
         source = {"line": line, "text": raw, "section": section}
+        if include_scales:
+            source["section_start"] = section_start
+            if m := _DAY_SCALE.fullmatch(text_line):
+                yield Constraint("day_hours", "hours", int(m[1])), source
+                continue
         if text_line.startswith("|"):
             cells = text_line.strip("|").split("|")
             field = cells[0].strip()
@@ -150,10 +168,13 @@ def _outcome(text: str) -> str:
         return ""
     response = clauses[1]
     modal = _MODAL.match(response)
-    return response if _REQUEST.match(response, modal.end() if modal else 0) else ""
+    start = modal.end() if modal else 0
+    return response if _REQUEST.match(response, start) or _RETENTION.fullmatch(response, start) else ""
 
 
 def _comparison_unit(rule: str, unit: str) -> str:
+    if rule != "capacity" and unit in {"hour", "hours", "hora", "horas"}:
+        return "hours"
     return "characters" if rule != "capacity" and unit in _CHARACTERS else unit
 
 
@@ -161,6 +182,28 @@ def _quantities(statement: dict, steps: list[dict]):
     text = _plain(statement["text"])
     outcome = _outcome(text)
     if not outcome or _NEGATIVE.search(outcome) or "?" in outcome:
+        return
+    # A completed refund and the starting balance must belong to one outcome.
+    # Do not reuse a pre-refund balance from a separate scenario step.
+    if m := _REFUND.fullmatch(outcome):
+        refund, initial = _number(m[1]), _number(m[3])
+        unit = _singular(m[2])
+        if unit == _singular(m[4]) and initial + refund <= 999_999_999:
+            capacity = _singular(m[6]), initial + refund
+            yield ("capacity", unit, _number(m[5]), capacity), {"balance": {"initial": initial, "refund": refund}}
+        return
+    if m := _RETENTION.fullmatch(_MODAL.sub("", outcome)):
+        if re.search(r"\b(?:nothing|none|nada|no)\b", outcome):
+            return
+        count = int(m[1])
+        details = {}
+        if m[2].startswith(("day", "dia")):
+            # A tentative scale must be confirmed in the same section as the bound.
+            if count * 24 > 999_999_999:
+                return
+            details = {"conversion": {"unit": "days", "count": count, "multiplier": 24}}
+        for rule in ("upper_bound", "lower_bound"):
+            yield (rule, "hours", count, None), details
         return
     if m := _REQUEST.search(outcome):
         unit = m["unit"]
@@ -171,24 +214,26 @@ def _quantities(statement: dict, steps: list[dict]):
         if re.fullmatch(_DOZEN, unit) or unit in {"of", "de"}:
             return
         count = int(m["count"])
-        conversion = None
+        details = {}
         if m["dozen"]:
-            conversion = {"count": count, "multiplier": 12}
-            count *= conversion["multiplier"]
+            details = {"conversion": {"count": count, "multiplier": 12}}
+            count *= 12
             if count > 999_999_999:
                 return
         # The proposed endpoint must fit the documented range. A minimum
         # above the current maximum (or the reverse) leaves no overlap.
         for rule in ("upper_bound", "lower_bound"):
-            yield (rule, unit, count, None), conversion
+            yield (rule, unit, count, None), details
     created = _CREATE.search(outcome) or _CREATE_DIRECT.search(outcome)
     if not created:
         return
     context = " ".join([*(_plain(s["text"]) for s in steps), text])
+    if re.search(r"\b(?:refund\w*|reembols\w*)\b", context):
+        return
     remaining = _REMAINING.search(context) or _CONTENTION.search(context)
     if remaining:
         capacity = _singular(created[2]), _number(remaining[1])
-        yield ("capacity", _singular(remaining[2]), _number(created[1]), capacity), None
+        yield ("capacity", _singular(remaining[2]), _number(created[1]), capacity), {}
 
 
 def _closest(evidence: list[dict], proposal: list[dict]) -> list[dict]:
@@ -219,11 +264,11 @@ def decision_scopes(files: list[dict], refs: list[dict], decisions: set[str]) ->
 def _claims(files: list[dict]):
     for doc in files:
         for statement, req, context in proposed_statements(doc["change_spec"]):
-            for quantity, conversion in _quantities(statement, context):
+            for quantity, details in _quantities(statement, context):
                 yield quantity, {
                     "path": doc["path"], "line": statement["line"], "text": statement["text"],
                     "requirement_id": req, "context": context,
-                    **({"conversion": conversion} if conversion else {}),
+                    **details,
                 }
 
 
@@ -232,16 +277,20 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
     decisions = {d["id"] for d in sources if d["kind"] in {"contract", "adr"}}
     scopes = decision_scopes(files, refs, decisions)
     by_unit = defaultdict(list)
+    scales = defaultdict(dict)
     for doc in sources:
         if not is_authority(doc):
             continue
-        for constraint, source in constraints(texts[doc["path"]]):
+        for constraint, source in constraints(texts[doc["path"]], include_scales=True):
             unit = _comparison_unit(constraint.rule, constraint.unit)
             key = constraint.rule, unit, constraint.item
-            by_unit[key].append((constraint.value, {
-                "doc_id": doc["id"], "path": doc["path"], **source,
-                "kind": doc["kind"], "trust_level": doc["trust_level"],
-            }))
+            citation = {"doc_id": doc["id"], "path": doc["path"], **source,
+                        "kind": doc["kind"], "trust_level": doc["trust_level"]}
+            section = doc["path"], citation.pop("section_start")
+            if constraint.rule == "day_hours":
+                scales[section][constraint.value] = citation
+            else:
+                by_unit[key].append((constraint.value, citation, section))
 
     comparisons = set()
     findings = {}
@@ -258,17 +307,29 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         item = capacity[0] if capacity else ""
         limits = defaultdict(list)
         match_unit = _comparison_unit(rule, unit)
-        for value, source in by_unit[rule, match_unit, item]:
-            if source["doc_id"] in scope:
-                limits[value].append(source)
+        conversion = claim.get("conversion", {})
+        days = conversion.get("unit") == "days"
+        for value, source, section in by_unit[rule, match_unit, item]:
+            if source["doc_id"] not in scope:
+                continue
+            if days:
+                factors = scales.get(section, {})
+                if len(factors) > 1:
+                    ambiguous.add(location)
+                if set(factors) != {conversion["multiplier"]}:
+                    continue
+                source = {**source, "scale": factors[conversion["multiplier"]]}
+            limits[value].append(source)
         # Different limits for the same field may describe separate operations.
-        if len(limits) != 1:
+        if len(limits) != 1 or (days and location in ambiguous):
             if limits:
                 ambiguous.add(location)
             continue
         checked.add(location)
         coverage.checked(claim["path"], "proposal")
         value, evidence = next(iter(limits.items()))
+        if days:
+            count *= conversion["multiplier"]
         proposed = count * value if capacity else count
         limit = capacity[1] if capacity else value
         key = rule, match_unit, item, proposed, limit, value, frozenset(scope)
@@ -282,9 +343,19 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         })
         if capacity:
             finding.update(item=item, count=count, per_item=value)
+        if days:
+            finding["evidence"] = evidence
         finding["proposal"].append(claim)
     for finding in findings.values():
-        finding["evidence"] = _closest(finding["evidence"], finding["proposal"])
+        citations = _closest(finding["evidence"], finding["proposal"])
+        # Keep the scale with its bound even when lexical ranking prefers the bound.
+        finding["evidence"] = []
+        for source in citations:
+            source = source.copy()
+            scale = source.pop("scale", None)
+            finding["evidence"].append(source)
+            if scale and scale not in finding["evidence"]:
+                finding["evidence"].append(scale)
     for location in sorted((claims - checked) | ambiguous):
         path, line, unit = location
         reason = "ambiguous_constraint" if location in ambiguous else "no_matching_constraint"

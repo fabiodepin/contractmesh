@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import unittest
 
+from contractmesh.engine.pr_report import comparison_text
 from contractmesh.engine.spec_conflicts import check_conflicts, is_authority
 from contractmesh.engine.spec_extraction import extract
 
@@ -110,6 +111,74 @@ class ConflictTests(unittest.TestCase):
         self.assertEqual(ambiguous["coverage"]["status"], "not_assessed")
         row, = ambiguous["coverage"]["paths"]
         self.assertEqual(row["gaps"][0]["reason"], "ambiguous_constraint")
+
+    def test_retention_uses_the_documented_scale_and_takes_only_the_outcome(self):
+        contract = ("## Archiving\nRetention is measured in elapsed hours. One day equals 24 hours.\n"
+                    "| `hours` | Minimum 96 |")
+        request = "### Requirement 2: WHEN a file is saved, the system SHALL retain it for 3 days."
+        result = compare(request, contract, "requirements")
+        finding, = result["potential_conflicts"]
+        self.assertEqual((finding["unit"], finding["proposed"], finding["limit"]), ("hours", 72, 96))
+        self.assertEqual(comparison_text(finding), "3 × 24 = 72 < 96")
+        claim, = finding["proposal"]
+        self.assertEqual(claim["conversion"], {"count": 3, "unit": "days", "multiplier": 24})
+        self.assertEqual([e["line"] for e in finding["evidence"]], [3, 2])
+        for value in ("4 days", "5 days", "96 hours"):
+            safe = compare(request.replace("3 days", value), contract, "requirements")
+            self.assertEqual(safe["conflict_check"]["status"], "no_conflict_detected")
+        pt = compare("FR-011: Reter registros por 2 dias.", "Um dia equivale a 24 horas.\nMáximo 36 horas.")
+        self.assertEqual(comparison_text(pt["potential_conflicts"][0]), "2 × 24 = 48 > 36")
+
+    def test_no_implicit_day_scale_or_mixed_decisions(self):
+        claim = "FR-001: Retain records for 1 day."
+        scale, limit = "One day equals 24 hours.", "Minimum 48 hours."
+        for invalid in ("", "One day equals 8 hours.", "A business day equals 24 hours.",
+                        "If archived, one day equals 24 hours.", "One day equals 24 hours except on weekends.",
+                        "```\n" + scale + "\n```", "> " + scale, "## Examples\n" + scale + "\n## Policy",
+                        "## Cache\n" + scale + "\n## Records", scale + "\nOne day equals 10 hours."):
+            with self.subTest(invalid=invalid):
+                result = compare(claim, invalid + "\n" + limit)
+                self.assertFalse(result["behavior_checked"])
+        docs = [{"id": path, "path": path, "kind": "contract", "trust_level": "confirmed"}
+                for path in ("a.md", "b.md")]
+        spec = {"path": "req", "change_spec": extract({"artifact": "spec"}, claim)}
+        result = check_conflicts([spec], docs, {"a.md": scale, "b.md": limit}, [])
+        self.assertFalse(result["behavior_checked"])
+        refs = [{"doc_ids": ["b.md"], "locations": [{"path": "req"}]}]
+        result = check_conflicts([spec], docs, {"a.md": scale + "\n" + limit, "b.md": limit}, refs)
+        self.assertFalse(result["behavior_checked"])
+
+    def test_conditional_or_approximate_durations_need_review(self):
+        contract = "One day equals 24 hours.\nMinimum 96 hours."
+        for text in ("Retain it for 2 business days.", "Retain it for 2 days úteis.",
+                     "Retain it for 2 days or 5 days.", "Retain it for 2 days unless expired.",
+                     "When clients retain it for 2 days, notify them.", "Do not retain it for 2 days.",
+                     "Retain it for 1.5 days.", "Retain it for 999999999 days.", "Retain it for 2 days?",
+                     "Retain it for 2 days and then 5 days.", "Retain it for up to 2 days."):
+            with self.subTest(text=text):
+                self.assertFalse(compare("FR-003: " + text, contract)["behavior_checked"])
+
+    def test_completed_refund_changes_capacity_before_creation(self):
+        rule = "Each box consumes 3 tokens."
+        request = "FR-006: After refunding 2 tokens to a balance of 7 tokens, create 4 boxes."
+        conflict, = compare(request, rule)["potential_conflicts"]
+        self.assertEqual((conflict["proposed"], conflict["limit"]), (12, 9))
+        self.assertEqual(conflict["proposal"][0]["balance"], {"initial": 7, "refund": 2})
+        self.assertEqual(comparison_text(conflict), "4 × 3 = 12 > 9 (7 + 2)")
+        for text in (request.replace("4 boxes", "3 boxes"),
+                     "FR-006: Após reembolsar 2 tokens a um saldo de 7 tokens, criar 3 boxes."):
+            self.assertEqual(compare(text, rule)["conflict_check"]["status"], "no_conflict_detected")
+
+    def test_refunds_require_same_unit_order_and_unconditional_result(self):
+        request = "After refunding 1 token to a balance of 2 tokens, create 3 boxes."
+        for old, new in (("After", "Before"), ("After", "If"), ("1 token", "1 voucher"),
+                         ("2 tokens", "2 credits"), ("3 boxes", "3 carts"), ("1 token", "1.5 tokens"),
+                         ("1 token", "999999999 tokens"), ("create", "do not create"),
+                         ("a balance", "the other user's balance"), ("3 boxes.", "3 boxes if approved."),
+                         ("3 boxes.", "3 boxes or 2 boxes."), ("refunding", "possibly refunding")):
+            text = request.replace(old, new)
+            with self.subTest(text=text):
+                self.assertFalse(compare("AC-001: " + text, "Each box consumes two tokens.")["behavior_checked"])
 
     def test_minimums_are_compared_in_the_right_direction(self):
         for statement, rule in (

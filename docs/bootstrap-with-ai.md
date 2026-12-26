@@ -351,6 +351,27 @@ single-line return with one `int` or `long` argument. Either nesting order
 works. A mismatched unit, an ambiguous definition or a missing bound
 requires review. No time conversion is attempted.
 
+A few concrete examples also support a check of the entire method.
+Cite every condition, each throw or return and all named bounds,
+including any dependencies. The checker reads the source without
+running it. The JSON entry `example` describes the result for that input.
+
+- `An accompanied seven-year-old is admitted.` can be checked against a
+  Java `void admit(int age, boolean accompanied)` method. A condition
+  such as `age < 8 && !accompanied` rejects an unaccompanied child of
+  seven. The checker also considers any upper age bound.
+- `A shipment of 7 units succeeds.` contradicts a Java `void ship(int units)`
+  method that throws when `units % 3 != 0`. The preview shows the
+  remainder and the location of the rejection. Only a complete method
+  made of recognized rejection checks can establish that the input
+  reaches the end. This says nothing about later processing.
+- `Uma compra de 47 centavos gera 12 centavos de crédito.` contradicts
+  a Python `credit` calculation with a minimum of 10 cents, a divisor of
+  four and a cap of 20. The amount qualifies and `47 // 4` yields 11.
+  The checker requires a zero return below the minimum followed by
+  `return min(cents // divisor, cap)` with known integer operands.
+  Ordinary division, a shadowed `min` or extra statements require review.
+
 Only simple, complete statements with matching source identifiers qualify.
 For a Java declaration split after `=`, cite both the line naming the
 constant and the line with its value. For example, `MAX_SIZE =` followed

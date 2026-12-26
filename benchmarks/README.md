@@ -284,17 +284,34 @@ units. The condition `sku.length() >= MAX_CODE` therefore rejects the
 example. In `pass-two-sided`, the inner `Math.min` caps the duration at
 12 days and the outer `Math.max` sets a floor of one day. A draft starting
 at zero contradicts that floor even though its upper bound is correct.
+These cases raised the score to **32/40 directly** and **35/40 including advisories**.
+
+Two more PR pairs now separate the proposed outcomes. In `retention-days`,
+the linked decision defines one day as 24 hours. Keeping a record for two
+days falls short of 72 hours. Three days meets the minimum. In
+`locker-release`, a refund raises the balance from five to six credits.
+Four creations cost eight credits, while three cost exactly six. These
+changes raised the score to **34/40 directly** and **37/40 including advisories**.
+
+Three more draft pairs now have direct evidence for both outcomes.
+In `pass-escort` a five-year-old needs an accompanying adult. In
+`stock-lot-size` six units meet the size bounds but leave a remainder of
+two when packed in fours. Eight units fill two lots. In `voucher-round-down`
+a purchase of 59 cents qualifies and earns `59 // 5 = 11` cents of credit.
+The cap is 110 cents.
 
 | Current results | Assessed | Strict detections | Including advisories | False alarms incl. advisories | Inconclusive controls | Pairs separated incl. advisories |
 |---|---:|---:|---:|---:|---:|---:|
-| Drafts | 20/28 | 10/14 | 11/14 | 0/14 | 4/14 | 10/14 |
-| Pull requests | 24/32 | 12/16 | 14/16 | 0/16 | 4/16 | 12/16 |
+| Drafts | 26/28 | 13/14 | 14/14 | 0/14 | 1/14 | 13/14 |
+| Pull requests | 28/32 | 14/16 | 16/16 | 0/16 | 2/16 | 14/16 |
 | Symbols | 20/20 | 10/10 | 10/10 | 0/10 | 0/10 | 10/10 |
-| Total | 64/80 | 32/40 | 35/40 | 0/40 | 8/40 | 32/40 |
+| Total | 74/80 | 37/40 | 40/40 | 0/40 | 3/40 | 37/40 |
 
-Only the four outcomes in those two Java pairs changed in this update.
-Three draft risks and two PR risks still have no signal. These are repeat
-measurements on known examples. The baseline tables preserve the first run.
+Only the six outcomes in those three draft pairs changed in this update.
+The remaining advisories concern a missing citation (`stock-partial-guard`)
+and inferred renames (`locker-renamed-floor` and `locker-second-hop`).
+Their controls remain inconclusive. These are repeat measurements on known
+examples. The baseline tables preserve the first run.
 
 ## Comparing future changes
 

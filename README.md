@@ -369,16 +369,20 @@ though five were inconclusive.
 
 On the [second set of 40 pairs](benchmarks/README.md#generalization-v2),
 the first run flagged **15 risks directly and 17 including advisories**.
-On those same pairs the development checkout now flags **32 directly
-and 35 including advisories**. It distinguishes all ten symbol
+On those same pairs the development checkout now flags **37 directly
+and 40 including advisories**. It distinguishes all ten symbol
 contradictions from their compatible controls. It also catches a removed
 TypeScript cap and a weakened Go condition even when the declared limits
 stay the same. In Python it checks a draft against two linked constant
 definitions and flags a possible rename through two local variables.
 In Java it checks both ends of a duration range and counts UTF-16
 code units in a sample SKU. Six rocket emoji reach a rejection threshold
-of 12. Five risks remain unassessed. No compatible example raised an
-alarm, though eight were inconclusive. Run
+of 12. For proposed changes it checks retention in days against a
+documented limit in hours and accounts for a refund before creation.
+For concrete examples it can follow an age check with an accompanying
+adult, a whole-lot rule and a capped credit calculation. All 40 known
+risks now have a signal. Three still require advisory review. No compatible
+example raised an alarm, though three were inconclusive. Run
 `python -m scripts.benchmark --dataset generalization-v2` to see the
 breakdown by workflow and input.
 

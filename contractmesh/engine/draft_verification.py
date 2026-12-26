@@ -1,9 +1,9 @@
 """Check narrow factual claims against cited implementation lines, independently of draft generation."""
 from __future__ import annotations
 
-import operator
 import re
 
+from .draft_examples import PREDICATES, check_example, cited_value
 from .java_ranges import clamps, interval_claim
 from .limit_values import resolved_assignments
 
@@ -18,8 +18,6 @@ _IF = re.compile(
 )
 _THROW = re.compile(rf"\s*throw\s+new\s+({_NAME})\s*\(")
 _DIRECTIONS = {"above": ">", "below": "<", "acima de": ">", "abaixo de": "<"}
-_PREDICATES = {">": operator.gt, ">=": operator.ge, "<": operator.lt,
-               "<=": operator.le, "==": operator.eq, "!=": operator.ne}
 _LENGTH_EXAMPLES = (
     re.compile(rf"(?:(?:a|an|the) )?({_NAME}) (?:of|with) ({_NUMBER}) characters? "
                r"(passes|fails) validation", re.I),
@@ -144,31 +142,16 @@ def _matches(kind, subject, op, lines, cited):
                 yield op, value, None, {n, field}
 
 
-def _value(token, definitions, cited, used):
-    if token is None or token.isdecimal():
-        return token, None
-    candidates = definitions.get(token, [])
-    if len(candidates) > 1:
-        return None, "ambiguous_definition"
-    if not candidates or not cited.issuperset(candidates[0].evidence_lines):
-        return None, "missing_definition"
-    definition = candidates[0]
-    if not definition.constant or definition.value is None:
-        return None, "unsupported_definition"
-    used.update(definition.evidence_lines)
-    return definition.value, None
-
-
 def _check_interval(interval, lines, cited, definitions):
     matches = [(n, clamp) for n, clamp in clamps(lines, sorted(cited)) if interval.matches(clamp)]
     if len(matches) != 1:
         return _UNKNOWN, "ambiguous_evidence" if matches else "missing_cited_behavior", [], None
     n, clamp = matches[0]
     used = {n}
-    low, error = _value(clamp.lower, definitions, cited, used)
+    low, error = cited_value(clamp.lower, definitions, cited, used)
     if error:
         return _UNKNOWN, error, [], None
-    high, error = _value(clamp.upper, definitions, cited, used)
+    high, error = cited_value(clamp.upper, definitions, cited, used)
     if error:
         return _UNKNOWN, error, [], None
     low, high = int(low), int(high)
@@ -197,13 +180,13 @@ def _check(claim, lines, cited, definitions):
         operand = _IF.fullmatch(lines[line - 1])[1]
         if not _direct_string_guard(lines, line, operand):
             return _UNKNOWN, "unsupported_guard_context", []
-    value, error = _value(value, definitions, cited, used)
+    value, error = cited_value(value, definitions, cited, used)
     if error:
         return _UNKNOWN, error, []
     refs = [f"S1:{n}" for n in sorted(used)]
     if kind in ("length_example", "string_literal"):
         # The claimed length is an input, not a replacement for the threshold.
-        if not _PREDICATES[actual_op](expected, int(value)):
+        if not PREDICATES[actual_op](expected, int(value)):
             return _UNKNOWN, "no_matching_rejection", []
         return ("contradicted" if op == "pass" else "supported"), "length_rejected", refs
     if kind == "negated_guard":
@@ -263,15 +246,19 @@ def verify_rules(rules: list[dict], primary: dict, lines: list[str], *, source: 
     for number, rule in enumerate(rules, 1):
         cited = {int(r[3:]) for r in rule["citations"] if r.startswith("S1:")}
         claim = _claim(rule["text"], java=java)
-        bounds = None
+        bounds = example = None
         if primary["kind"] == "test":
             status, reason, evidence = _UNKNOWN, "test_only", []
         elif java and not claim and (interval := interval_claim(rule["text"], lines)):
             status, reason, evidence, bounds = _check_interval(interval, lines, cited, definitions)
+        elif not claim and (checked := check_example(primary["path"], rule["text"], lines, cited, definitions, source)):
+            status, reason, evidence, example = checked
         else:
             status, reason, evidence = _check(claim, lines, cited, definitions)
         result = {"rule": number, "status": status, "reason": reason, "evidence": evidence,
                   "unchecked_citations": sorted(set(rule["citations"]) - set(evidence))}
+        if example:
+            result["example"] = example
         if bounds:
             result["range"] = bounds
         if evidence and claim and claim[0] == "string_literal":
