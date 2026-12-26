@@ -107,6 +107,114 @@ class GuardEvidenceTests(unittest.TestCase):
             self.assertEqual(self.check(changed, claim)["status"], "insufficient_evidence")
 
 
+class JavaExampleTests(unittest.TestCase):
+    TEXT = ["static final int MAX_TAG = 6;", "void validate(final String tag) {",
+            "    if (tag.length() >= MAX_TAG) throw new Invalid();", "}"]
+    RANGE = ["class SessionService {", "    static final int MIN_HOURS = 1;",
+             "    static final int MAX_HOURS = 2 * (3 + 1);", "    int duration(int hours) {",
+             "        return Math.max(MIN_HOURS, Math.min(hours, MAX_HOURS));", "    }", "}"]
+
+    def check(self, lines, claim, refs, path=CODE):
+        rule = {"text": claim, "citations": [f"S1:{n}" for n in refs]}
+        return verify_rules([rule], {"path": path, "kind": "implementation"}, lines)["rules"][0]
+
+    def test_examples_use_java_string_units_without_normalization(self):
+        for value, length in (("🌍🌍🌍", 6), ('"ab🌍cd"', 6), ("'e\u0301e\u0301e\u0301'", 6),
+                              ('"ab cdef"', 7), ('"123456"', 6)):
+            for claim, status in ((f"The TAG {value} is accepted.", "contradicted"),
+                                  (f"The tag {value} is rejected.", "supported"),
+                                  (f"O tag {value} é rejeitado.", "supported")):
+                with self.subTest(claim=claim):
+                    result = self.check(self.TEXT, claim, [1, 3])
+                    self.assertEqual((result["status"], result["utf16_units"]), (status, length))
+                    self.assertEqual(result["evidence"], ["S1:1", "S1:3"])
+                    self.assertNotIn(value, str(result))
+        split = [self.TEXT[0], "void validate(java.lang.String tag) {",
+                 "    if (tag.length() > MAX_TAG) {", "        throw new Invalid();", "    }", "}"]
+        checked = self.check(split, 'The tag "a🌍🌍🌍" is accepted.', [1, 3, 4])
+        self.assertEqual((checked["status"], checked["evidence"]), ("contradicted", ["S1:1", "S1:3", "S1:4"]))
+
+    def test_literal_needs_an_unambiguous_direct_cited_java_rejection(self):
+        claim = "The TAG 🚲🚲🚲 is accepted."
+        for text in ("The TAG 🚲🚲 is accepted.", 'The tag "ééé" is rejected.',
+                     "The owner 🚲🚲🚲 is rejected.", "The tag anything is accepted.",
+                     "The tag 🚲🚲🚲 is not accepted.", "The TAG 🚲🚲🚲 is accepted unless archived.",
+                     r'The tag "\uD83D\uDE80" is rejected.', 'The tag "a" or "b" is accepted.'):
+            with self.subTest(text=text):
+                self.assertEqual(self.check(self.TEXT, text, [1, 3])["status"], "insufficient_evidence")
+        for lines, refs, path in (
+            (self.TEXT, [1, 3], "Example.ts"), (self.TEXT, [3], CODE), (self.TEXT, [1], CODE),
+            ([*self.TEXT[:2], self.TEXT[2].replace(">=", ">"), "}"], [1, 3], CODE),
+            ([*self.TEXT[:2], self.TEXT[2].replace("tag.", "TAG."), "}"], [1, 3], CODE),
+            ([*self.TEXT[:2], self.TEXT[2].replace("tag.", "tag.strip()."), "}"], [1, 3], CODE),
+            ([self.TEXT[0], "void validate(Buffer tag) {", *self.TEXT[2:]], [1, 3], CODE),
+            (["import example.String;", *self.TEXT], [2, 4], CODE),
+            (self.TEXT + ["class String {}"], [1, 3], CODE),
+            ([*self.TEXT[:2], "    if (enabled) {", *self.TEXT[2:]], [1, 4], CODE),
+            (self.TEXT + [s.replace("tag", "TAG") for s in self.TEXT[1:]], [1, 3, 6], CODE),
+        ):
+            with self.subTest(lines=lines, refs=refs, path=path):
+                result = self.check(lines, claim, refs, path)
+                self.assertEqual((result["status"], result["evidence"]), ("insufficient_evidence", []))
+
+    def test_both_ends_of_a_nested_clamp_are_checked_in_either_order(self):
+        for expr in ("Math.max(MIN_HOURS, Math.min(hours, MAX_HOURS))",
+                     "Math.min(Math.max(MIN_HOURS, hours), MAX_HOURS)",
+                     "Math.min(MAX_HOURS, Math.max(hours, MIN_HOURS))",
+                     "Math.max(Math.min(MAX_HOURS, hours), MIN_HOURS)"):
+            lines = [*self.RANGE[:4], f"    return {expr};", *self.RANGE[5:]]
+            for claim, status in (
+                ("A duração da sessão vai de zero a 8 horas.", "contradicted"),
+                ("A duração da sessão vai de 1 a 8 horas.", "supported"),
+                ("The session duration ranges from 1 to 9 hours.", "contradicted"),
+                ("The duration ranges from one to 8 hours.", "supported"),
+                ("hours ranges from 1 to 8.", "supported"),
+                ("hours vai de 2 a 7.", "contradicted"),
+            ):
+                with self.subTest(expr=expr, claim=claim):
+                    result = self.check(lines, claim, [2, 3, 5])
+                    self.assertEqual(result["status"], status)
+                    self.assertEqual(result["range"], {"minimum": 1, "maximum": 8})
+                    self.assertEqual(result["evidence"], ["S1:2", "S1:3", "S1:5"])
+        lines = ["long clamp(long count) {", "return Math.max(0, Math.min(count, 50));", "}"]
+        self.assertEqual(self.check(lines, "count ranges from 0 to 50.", [2])["status"], "supported")
+
+    def test_equal_endpoints_mean_a_single_possible_result(self):
+        for bound, refs in (("8", [5]), ("MAX_HOURS", [3, 5])):
+            lines = [*self.RANGE[:4], f"    return Math.min({bound}, Math.max(hours, {bound}));", "}"]
+            result = self.check(lines, "hours ranges from 8 to 8.", refs)
+            self.assertEqual((result["status"], result["evidence"]), ("supported", [f"S1:{n}" for n in refs]))
+            self.assertEqual(self.check(lines, "hours ranges from 1 to 8.", refs)["status"], "contradicted")
+
+    def test_an_interval_requires_both_bounds_and_the_right_subject(self):
+        claim = "A duração da sessão vai de 1 a 8 horas."
+        for text in ("A duração da sessão vai de 1 a 8 dias.", "A duração da reserva vai de 1 a 8 horas.",
+                     "A duração da sessão vai de 1 a 8 horas se ativa.", "minutes ranges from 1 to 8.",
+                     "hours ranges from 1 to 8 or 9.", "hours ranges from 8 to 1."):
+            with self.subTest(text=text):
+                self.assertEqual(self.check(self.RANGE, text, [2, 3, 5])["status"], "insufficient_evidence")
+        for refs in ([2, 3], [2, 5], [3, 5]):
+            self.assertEqual(self.check(self.RANGE, claim, refs)["status"], "insufficient_evidence")
+        for old, replacement in (
+            ("Math.min", "Math.max"), ("Math.min(hours", "Math.min(hours + 1"),
+            ("static final", "static"), ("int hours", "int size"),
+            ("return Math", "if (active) return Math"), ("duration(", "price("), ("2 * (3 + 1)", "read()"),
+            ("MIN_HOURS = 1", "MIN_HOURS = 12"), ("return Math", "return util.Math"),
+        ):
+            with self.subTest(replacement=replacement):
+                changed = [s.replace(old, replacement) for s in self.RANGE]
+                self.assertEqual(self.check(changed, claim, [2, 3, 5])["status"], "insufficient_evidence")
+        for changed, refs in (
+            (self.RANGE, [2, 3, 5]),
+            (self.RANGE + [self.RANGE[1]], [2, 3, 5, 8]),
+            (self.RANGE + self.RANGE[3:6], [2, 3, 5, 9]),
+            (self.RANGE + ["class Math {}"], [2, 3, 5]),
+            ([*self.RANGE[:4], "hours = adjust(hours);", *self.RANGE[4:]], [2, 3, 6]),
+        ):
+            path = "Example.ts" if changed is self.RANGE else CODE
+            self.assertEqual(self.check(changed, claim, refs, path)["status"], "insufficient_evidence")
+
+
 class AssistedDraftTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -147,6 +255,35 @@ class AssistedDraftTests(unittest.TestCase):
 
     def preview(self, **overrides):
         return bootstrap_draft(self.root, self.group, proposal={**self.proposal, **overrides})
+
+    def test_preview_cites_both_range_bounds_and_measures_a_java_literal(self):
+        self.put(CODE, """public class BatchService {
+    static final int MIN_ROWS = 2;
+    static final int MAX_ROWS = 3 * 4;
+    static final int MAX_TAG = 4;
+    int batch(int rows) {
+        return Math.min(Math.max(rows, MIN_ROWS), MAX_ROWS);
+    }
+    void validate(String tag) {
+        if (tag.length() >= MAX_TAG) throw new Invalid();
+    }
+}
+""")
+        self.group = self.index()[CODE]
+        context = self.cli()
+        interval, = [c for c in context["observations"] if c["kind"] == "limit"]
+        self.assertEqual(interval["title"], "The result for rows ranges from 2 to 12")
+        self.assertEqual(interval["locations"], ["S1:2", "S1:3", "S1:6"])
+        proposal = {**context["proposal_template"], "title": "Regras", "language": "pt-BR", "rules": [
+            {"text": interval["title"], "citations": interval["locations"]},
+            {"text": "O TAG 📬📬 é aceito.", "citations": ["S1:4", "S1:9"]},
+        ]}
+        result = self.cli("--proposal", "-", stdin=json.dumps(proposal))
+        self.assertEqual([r["status"] for r in result["verification"]["rules"]], ["supported", "contradicted"])
+        self.assertIn("Intervalo no código [2, 12]", result["markdown"])
+        self.assertIn("4 unidades UTF-16", result["markdown"])
+        self.assertTrue(result["verification"]["requires_human_review"])
+        self.assertFalse(result["verification"]["tests_executed"])
 
     def test_context_is_read_only_scoped_and_excludes_raw_code(self):
         self.assertEqual(self.cli("--repo", "api"), self.context)

@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 from .build_structural_graph import FIELD_SERVICE
 from .integer_literals import Assignment
+from .java_ranges import clamps
 from .limit_values import resolved_assignments
 from .referenced_anchors import masked_lines
 
@@ -187,7 +188,21 @@ def _implementation(path: str, lines: list[str], symbol: str | None, services: s
             yield candidate
     if symbol is None:
         return
+    intervals = dict(clamps(lines, range(1, len(lines) + 1))) if path.endswith(".java") else {}
     for i, line in enumerate(lines, 1):
+        if interval := intervals.get(i):
+            ends = (interval.lower, interval.upper)
+            names = dict.fromkeys(token for token in ends if not token.isdecimal())
+            if any(not limits.get(name) for name in names):
+                continue
+            low, high = (int(t) if t.isdecimal() else limits[t].value for t in ends)
+            if low > high:
+                continue
+            refs = [ref for name in names for ref in _constant_refs(limits[name])]
+            refs.append(Evidence("clamp", interval.parameter, i))
+            used.update(names)
+            yield Candidate("limit", f"The result for {interval.parameter} ranges from {low} to {high}", tuple(refs))
+            continue
         if m := _CLAMP.search(line):
             name = m["bound"]
             limit = limits.get(name)
@@ -239,6 +254,8 @@ def extract(path: str, raw: str, symbol: str | None, is_test: bool, services: se
     if not is_test:
         annotations = ("@Size", "@Min", "@Max", "@Positive", "@NotBlank", "@NotEmpty")
         markers = annotations + ("MIN_", "MAX_", "throw", "@Controller", "@RestController")
+        if path.endswith(".java"):
+            markers += ("Math.min(",)
         if not any(marker in raw for marker in (annotations if symbol is None else markers)):
             return
     lines = masked_lines(path, raw)

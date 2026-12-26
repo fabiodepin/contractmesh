@@ -4,6 +4,7 @@ from __future__ import annotations
 import operator
 import re
 
+from .java_ranges import clamps, interval_claim
 from .limit_values import resolved_assignments
 
 _NAME = r"[A-Za-z_]\w{0,79}"
@@ -25,10 +26,17 @@ _LENGTH_EXAMPLES = (
     re.compile(rf"(?:(?:um|uma|o|a) )?({_NAME}) (?:de|com) ({_NUMBER}) caracteres? "
                r"(passa|falha) na validação", re.I),
 )
+# Bare supplementary characters can be shown directly. Ordinary words must
+# be quoted so prose such as "The label field is accepted" stays unresolved.
+_LITERAL = r"""("[^"\\]{0,256}"|'[^'\\]{0,256}'|`[^`\\]{0,256}`|[^\s"'`\\]{1,256})"""
+_STRING_EXAMPLES = (
+    re.compile(rf"(?:(?:a|an|the) )?({_NAME}) {_LITERAL} is (accepted|rejected)", re.I),
+    re.compile(rf"(?:(?:o|a|um|uma) )?({_NAME}) {_LITERAL} é (aceit[oa]|rejeitad[oa])", re.I),
+)
 _UNKNOWN = "insufficient_evidence"
 
 
-def _claim(text: str):
+def _claim(text: str, *, java: bool):
     """Match the whole sentence. Never discard conditions or exceptions in prose."""
     text = text.strip().removesuffix(".")
     if m := re.fullmatch(rf"({_CONSTANT})\s*=\s*({_NUMBER})", text):
@@ -52,6 +60,20 @@ def _claim(text: str):
         return "annotation", m[1], m[2], None, None
     if m := re.fullmatch(rf"({_ACCESS}) (?:is capped at|tem teto de) ({_NUMBER})", text):
         return "clamp", m[1], "min", int(m[2]), None
+    if not java:
+        return None
+    for pattern in _STRING_EXAMPLES:
+        if m := pattern.fullmatch(text):
+            value = m[2]
+            if value[0] in ("'", '"', "`"):
+                value = value[1:-1]
+            elif not any(ord(c) > 0xffff for c in value):
+                return None
+            if not value.isprintable():
+                return None
+            units = len(value.encode("utf-16-le")) // 2
+            outcome = "pass" if m[3].lower() in ("accepted", "aceito", "aceita") else "fail"
+            return "string_literal", m[1] + ".length()", outcome, units, None
     for pattern in _LENGTH_EXAMPLES:
         if m := pattern.fullmatch(text):
             outcome = "pass" if m[3].lower() in ("passes", "passa") else "fail"
@@ -67,18 +89,28 @@ def _direct_string_guard(lines, n, subject):
     if previous < 0:
         return False
     field = re.escape(subject.removesuffix(".length()"))
-    return re.search(rf"\b{_NAME}\s*\(\s*(?:final\s+)?(?:java\.lang\.)?String\s+{field}\s*\)\s*\{{\s*$",
-                     lines[previous]) is not None
+    signature = re.search(rf"\b{_NAME}\s*\(\s*(?:final\s+)?(java\.lang\.)?String\s+{field}\s*\)\s*\{{\s*$",
+                          lines[previous])
+    if not signature:
+        return False
+    shadow = r"\b(?:class|record|interface|enum)\s+String\b|\bimport\s+(?!java\.lang\.)[\w.]+\.String\s*;"
+    return bool(signature[1]) or not any(re.search(shadow, line) for line in lines)
 
 
 def _matches(kind, subject, op, lines, cited):
     """Yield the expression and lines needed to support this specific subject."""
     for n in sorted(cited):
         line = lines[n - 1]
-        if kind in ("guard", "negated_guard", "length_example"):
+        if kind in ("guard", "negated_guard", "length_example", "string_literal"):
             match = _IF.fullmatch(line)
-            if not match or match[1] != subject:
+            if not match:
                 continue
+            if match[1] != subject:
+                # An acronym in prose may name a lowercase parameter. The guard
+                # and method signature must still agree exactly in Java.
+                if (kind != "string_literal" or not subject.removesuffix(".length()").isupper()
+                        or match[1] != subject.lower()):
+                    continue
             if kind == "guard" and op[0] in "<>" and match[2][0] != op[0]:
                 # An upper bound says nothing about a lower bound. Keep > vs >= comparable.
                 continue
@@ -112,6 +144,43 @@ def _matches(kind, subject, op, lines, cited):
                 yield op, value, None, {n, field}
 
 
+def _value(token, definitions, cited, used):
+    if token is None or token.isdecimal():
+        return token, None
+    candidates = definitions.get(token, [])
+    if len(candidates) > 1:
+        return None, "ambiguous_definition"
+    if not candidates or not cited.issuperset(candidates[0].evidence_lines):
+        return None, "missing_definition"
+    definition = candidates[0]
+    if not definition.constant or definition.value is None:
+        return None, "unsupported_definition"
+    used.update(definition.evidence_lines)
+    return definition.value, None
+
+
+def _check_interval(interval, lines, cited, definitions):
+    matches = [(n, clamp) for n, clamp in clamps(lines, sorted(cited)) if interval.matches(clamp)]
+    if len(matches) != 1:
+        return _UNKNOWN, "ambiguous_evidence" if matches else "missing_cited_behavior", [], None
+    n, clamp = matches[0]
+    used = {n}
+    low, error = _value(clamp.lower, definitions, cited, used)
+    if error:
+        return _UNKNOWN, error, [], None
+    high, error = _value(clamp.upper, definitions, cited, used)
+    if error:
+        return _UNKNOWN, error, [], None
+    low, high = int(low), int(high)
+    if low > high:
+        return _UNKNOWN, "invalid_range", [], None
+    refs = [f"S1:{line}" for line in sorted(used)]
+    actual = {"minimum": low, "maximum": high}
+    if (low, high) != (interval.minimum, interval.maximum):
+        return "contradicted", "range_mismatch", refs, actual
+    return "supported", "range_match", refs, actual
+
+
 def _check(claim, lines, cited, definitions):
     if not claim:
         return _UNKNOWN, "unsupported_claim", []
@@ -123,21 +192,16 @@ def _check(claim, lines, cited, definitions):
     if len(matches) != 1:
         return _UNKNOWN, "ambiguous_evidence" if matches else "missing_cited_behavior", []
     actual_op, value, thrown, used = matches[0]
-    if kind == "length_example" and not _direct_string_guard(lines, min(used), subject):
-        return _UNKNOWN, "unsupported_guard_context", []
-    if value is not None and not value.isdecimal():
-        candidates = definitions.get(value, [])
-        if len(candidates) > 1:
-            return _UNKNOWN, "ambiguous_definition", []
-        if not candidates or not cited.issuperset(candidates[0].evidence_lines):
-            return _UNKNOWN, "missing_definition", []
-        definition = candidates[0]
-        if not definition.constant or definition.value is None:
-            return _UNKNOWN, "unsupported_definition", []
-        value = definition.value
-        used.update(definition.evidence_lines)
+    if kind in ("length_example", "string_literal"):
+        line = min(used)
+        operand = _IF.fullmatch(lines[line - 1])[1]
+        if not _direct_string_guard(lines, line, operand):
+            return _UNKNOWN, "unsupported_guard_context", []
+    value, error = _value(value, definitions, cited, used)
+    if error:
+        return _UNKNOWN, error, []
     refs = [f"S1:{n}" for n in sorted(used)]
-    if kind == "length_example":
+    if kind in ("length_example", "string_literal"):
         # The claimed length is an input, not a replacement for the threshold.
         if not _PREDICATES[actual_op](expected, int(value)):
             return _UNKNOWN, "no_matching_rejection", []
@@ -194,16 +258,24 @@ def verify_rules(rules: list[dict], primary: dict, lines: list[str], *, source: 
     for entry in resolved_assignments(primary["path"], lines, source=source):
         if re.fullmatch(_CONSTANT, entry.name):
             definitions.setdefault(entry.name, []).append(entry)
+    java = primary["path"].endswith(".java")
     results = []
     for number, rule in enumerate(rules, 1):
         cited = {int(r[3:]) for r in rule["citations"] if r.startswith("S1:")}
-        claim = _claim(rule["text"])
+        claim = _claim(rule["text"], java=java)
+        bounds = None
         if primary["kind"] == "test":
             status, reason, evidence = _UNKNOWN, "test_only", []
+        elif java and not claim and (interval := interval_claim(rule["text"], lines)):
+            status, reason, evidence, bounds = _check_interval(interval, lines, cited, definitions)
         else:
             status, reason, evidence = _check(claim, lines, cited, definitions)
         result = {"rule": number, "status": status, "reason": reason, "evidence": evidence,
                   "unchecked_citations": sorted(set(rule["citations"]) - set(evidence))}
+        if bounds:
+            result["range"] = bounds
+        if evidence and claim and claim[0] == "string_literal":
+            result["utf16_units"] = claim[3]
         if reason in ("missing_cited_behavior", "missing_definition"):
             suggestion = _suggest_citations(claim, lines, cited, definitions, rule["citations"])
             if suggestion:

@@ -333,6 +333,24 @@ checker contradicts a claim of success and supports a claim of failure.
 At 24 this condition alone cannot establish the outcome. Nested conditions,
 unrelated fields and qualified statements also require review.
 
+A draft can also give a concrete string. For `The tag "ab🌍cd" is accepted.`
+the verifier counts six UTF-16 code units. The globe uses two units.
+A cited `tag.length() >= 6` followed by a throw contradicts the draft.
+The result includes `utf16_units`. Quote ordinary strings. A single token
+containing a supplementary character can also appear without quotes.
+The verifier preserves combining marks and skips backslash escapes.
+A comparison that does not trigger the throw leaves the claim unresolved.
+
+For a Java method such as `int duration(int hours)` whose first statement
+returns `Math.max(1, Math.min(hours, MAX_HOURS))`, bootstrap suggests the
+full range. Cite the return and every named bound. If `MAX_HOURS` is 8,
+`The duration ranges from 1 to 8 hours.` is supported and
+`A duração vai de zero a 8 horas.` is contradicted. Both results include
+`range.minimum` and `range.maximum`. The verifier checks a direct,
+single-line return with one `int` or `long` argument. Either nesting order
+works. A mismatched unit, an ambiguous definition or a missing bound
+requires review. No time conversion is attempted.
+
 Only simple, complete statements with matching source identifiers qualify.
 For a Java declaration split after `=`, cite both the line naming the
 constant and the line with its value. For example, `MAX_SIZE =` followed

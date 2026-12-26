@@ -276,17 +276,25 @@ Two Python pairs then gained signals. In `voucher-dependent`,
 In `locker-second-hop` the renamed limit reaches `min` through two
 locals. A value of 72 exceeds 60 and earns an advisory. A value of 54
 raises no alarm. Both versions need a reviewer to confirm the rename.
+The score reached **30/40 directly** and **33/40 including advisories**.
+
+Two Java drafts now have direct evidence for both sides of each pair.
+In `stock-supplementary`, six copies of U+1F680 occupy 12 UTF-16 code
+units. The condition `sku.length() >= MAX_CODE` therefore rejects the
+example. In `pass-two-sided`, the inner `Math.min` caps the duration at
+12 days and the outer `Math.max` sets a floor of one day. A draft starting
+at zero contradicts that floor even though its upper bound is correct.
 
 | Current results | Assessed | Strict detections | Including advisories | False alarms incl. advisories | Inconclusive controls | Pairs separated incl. advisories |
 |---|---:|---:|---:|---:|---:|---:|
-| Drafts | 16/28 | 8/14 | 9/14 | 0/14 | 6/14 | 8/14 |
+| Drafts | 20/28 | 10/14 | 11/14 | 0/14 | 4/14 | 10/14 |
 | Pull requests | 24/32 | 12/16 | 14/16 | 0/16 | 4/16 | 12/16 |
 | Symbols | 20/20 | 10/10 | 10/10 | 0/10 | 0/10 | 10/10 |
-| Total | 60/80 | 30/40 | 33/40 | 0/40 | 10/40 | 30/40 |
+| Total | 64/80 | 32/40 | 35/40 | 0/40 | 8/40 | 32/40 |
 
-Only the two Python pairs changed in this update. Five draft risks and
-two PR risks still have no signal. These are repeat measurements on known examples.
-The baseline tables preserve the first run.
+Only the four outcomes in those two Java pairs changed in this update.
+Three draft risks and two PR risks still have no signal. These are repeat
+measurements on known examples. The baseline tables preserve the first run.
 
 ## Comparing future changes
 

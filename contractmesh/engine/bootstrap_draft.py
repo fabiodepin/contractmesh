@@ -153,6 +153,12 @@ def _render(packet: dict, proposal: dict, sources: dict[str, bytes], anchor: str
     body.extend(["", f"## {heading}", ""])
     for check in verification["rules"]:
         body.append(f"- {check['rule']}. `{check['status']}` (`{check['reason']}`)")
+        if "utf16_units" in check:
+            unit = "unidades UTF-16" if language == "pt-BR" else "UTF-16 code units"
+            body[-1] += f" · {check['utf16_units']} {unit}"
+        if bounds := check.get("range"):
+            label = "Intervalo no código" if language == "pt-BR" else "Range in code"
+            body[-1] += f" · {label} [{bounds['minimum']}, {bounds['maximum']}]"
         if suggestion := check.get("citation_suggestion"):
             locations = ", ".join(f"`{ref}`" for ref in suggestion["missing_citations"])
             status = suggestion["status_if_cited"]
