@@ -16,6 +16,7 @@ from .documentation_impact import compute_documentation_impact
 from .git_workspace_tools import GitCommandError
 from .index_policy import load_index_policy
 from .integer_literals import assignments
+from .limit_enforcement import enforcement_changes
 from .limit_renames import infer_rename
 from .limit_values import inlined_java_limit, python_module_limits
 from .obligations import CompletionCheckError, WorkspaceState, completion_check, load_workspace_state
@@ -54,14 +55,16 @@ def _literals(path: str, text: str, *, skipped: dict[str, _Skipped] | None = Non
 
 
 def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str],
-                 coverage: CheckCoverage) -> tuple[list[dict], list[dict]]:
-    """Check changed integer constants explicitly named in linked decisions."""
+                 coverage: CheckCoverage) -> tuple[list[dict], list[dict], list[dict]]:
+    """Compare declarations and changes to their enforcement independently."""
     by_id = {doc["id"]: doc for doc in documents}
-    links = defaultdict(set)
+    links = defaultdict(lambda: defaultdict(set))
     for doc in documents:
         if doc["kind"] == "code_anchor" and doc["path"] in previous:
-            links[doc["path"]].update(doc.get("related_doc_ids", []))
+            for doc_id in doc.get("related_doc_ids", []):
+                links[doc["path"]][doc_id].add(doc.get("symbol"))
     comparisons = []
+    enforcement = []
     renames = []
     for path in sorted(links):
         baseline_gaps = {}
@@ -75,7 +78,8 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
         inline = None if changed else inlined_java_limit(path, previous[path], current, old)
         if inline:
             changed.add(inline["name"])
-        if not changed:
+        uses = enforcement_changes(path, previous[path], current, old, new)
+        if not changed and not uses:
             continue
         rename = None
         rename_checked = False
@@ -88,9 +92,14 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                 if rule.rule not in ("upper_bound", "lower_bound"):
                     continue
                 names = re.findall(r"`([A-Z][A-Z0-9_]+)`", source["text"])
-                if len(names) != 1 or names[0] not in changed:
+                if len(names) != 1:
                     continue
                 name = names[0]
+                use = uses.get(name)
+                if use and (rule.rule != "upper_bound" or use["owner"] not in links[path][doc_id]):
+                    use = None
+                if name not in changed and not use:
+                    continue
                 if inline and inline["rule"] != rule.rule:
                     continue
                 evidence = {"path": doc["path"], "line": source["line"],
@@ -102,6 +111,16 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                     continue
                 if old[name][0] != rule.value:
                     coverage.skipped(path, "baseline_mismatch", name=name, evidence=evidence)
+                    continue
+                if use:
+                    details = {"name": name, "evidence": evidence, **use}
+                    if "potential_conflict" not in use:
+                        coverage.skipped(path, "unsupported_enforcement", **details)
+                    else:
+                        coverage.checked(path, "limit_enforcement")
+                        enforcement.append({"path": path, "rule": rule.rule, "limit": rule.value,
+                                            "unit": rule.unit, **details})
+                if name not in changed:
                     continue
                 if name not in new and name not in skipped and not rename_checked:
                     rename = infer_rename(path, previous[path], current, old, new, baseline_gaps, skipped)
@@ -128,7 +147,7 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                     "potential_conflict": violates_bound(rule.rule, value, rule.value),
                     "evidence": evidence,
                 })
-    return comparisons, renames
+    return comparisons, renames, enforcement
 
 
 def _specs(workspace: Path, documents: list[dict], changed: set[str], links: dict | None) -> list[dict]:
@@ -190,11 +209,12 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool,
         coverage.merge(spec["coverage"])
     for path in skipped:
         coverage.skipped(path, "unindexed_proposal")
-    limits, renames = _code_limits(workspace, docs, snapshot.previous_code, coverage)
+    limits, renames, enforcement = _code_limits(workspace, docs, snapshot.previous_code, coverage)
     assessed = coverage.report()
     impact = compute_documentation_impact(manifest=index, changed_paths=snapshot.changed, bindings=bindings)
-    conflicts = sum(len(s["potential_conflicts"]) for s in specs) + sum(c["potential_conflict"] for c in limits)
-    comparisons = len(limits) + sum(s["conflict_check"]["comparisons"] for s in specs)
+    checks = limits + enforcement
+    conflicts = sum(len(s["potential_conflicts"]) for s in specs) + sum(c["potential_conflict"] for c in checks)
+    comparisons = len(checks) + sum(s["conflict_check"]["comparisons"] for s in specs)
     if completion["status"] == "blocked" or (fail_on_conflict and conflicts):
         status = "blocked"
     elif (conflicts or renames or skipped or any(o["status"] != "passed" for o in completion["obligations"])
@@ -212,7 +232,7 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool,
         "excluded_count": snapshot.excluded, "decision_changes": snapshot.decision_changes,
         "completion": completion, "documentation_impact": impact, "proposals": specs,
         "unindexed_proposals": skipped,
-        "code_limits": limits, "inferred_renames": renames,
+        "code_limits": limits, "inferred_renames": renames, "limit_enforcement": enforcement,
         "comparisons": comparisons, "potential_conflicts": conflicts,
         "coverage": assessed, "fail_on_conflict": fail_on_conflict,
     }

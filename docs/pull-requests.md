@@ -115,6 +115,43 @@ Java `0100` and Python `0o100` both mean 64. Java `1_000L` means 1000.
 The check accepts nonnegative values up to 999,999,999. Unsupported syntax,
 ambiguous numeric formats and incomplete statements require review.
 
+### Changes to limit enforcement
+
+In the development checkout, a PR can trigger a separate comparison
+when it changes how a method applies a documented maximum. The check
+requires a linked class or receiver type and a unique file-level
+constant whose original value matches the approved maximum. The original
+method must use the constant in one of two supported patterns.
+
+- **TypeScript (`.ts`)** checks a single-line return such as
+  `return Math.min(count, MAX_ITEMS);` in a method with one `number`
+  parameter. An outer `Math.max(0, ...)` preserves the maximum. A literal
+  floor above the maximum violates it.
+- **Go** checks a method with one `int` parameter and an `int` result.
+  A guard like `if n > MAX_ITEMS { return MAX_ITEMS }` followed by
+  `return n` caps the result. With a maximum of 80, changing the condition
+  to `n > MAX_ITEMS + 1` lets 81 through. Using `n >= MAX_ITEMS + 1`
+  still caps integer requests at 80.
+
+For both patterns, returning the parameter directly removes the cap.
+The checker derives a counterexample from the two method bodies without
+executing PR code. Suppose the PR lowers `MAX_ITEMS` from 80 to 79 while
+removing the cap. The report counts two comparisons. The declaration
+satisfies the maximum, but input 81 returns 81. This conflict requests
+`review` by default and becomes `blocked` with `--fail-on-conflict`.
+
+JSON separates `limit_enforcement` from `code_limits`. An enforcement
+comparison cites the base and head lines, the owner, method, constant and
+destination rule. A conflict includes `counterexample.input` and
+`counterexample.returned`. The CLI and Markdown report show the numbers.
+
+The check requires a single use pattern in the original file and simple
+method signatures. For a recognized cap whose replacement cannot be
+verified, such as `return adjust(count);`, the report records an
+`unsupported_enforcement` gap. A passing declaration comparison in that
+file then gives `partial` coverage and requests review. Other languages,
+multiple uses, lower bounds and arbitrary control flow need separate tests.
+
 ## Decide what blocks a merge
 
 | Exit | Report status | Meaning |
@@ -132,7 +169,8 @@ Check coverage and excluded paths before drawing conclusions.
 
 Use `--json` to capture the exact revisions in `git`, scoped `paths`,
 `excluded_count`, `coverage`, `decision_changes`, `completion`, `documentation_impact`,
-`proposals`, `code_limits`, `inferred_renames`, `comparisons` and the `potential_conflicts` count.
+`proposals`, `code_limits`, `limit_enforcement`, `inferred_renames`,
+`comparisons` and the `potential_conflicts` count.
 The report may include proposal text and contract excerpts. Store it as
 project data and avoid posting raw JSON to the CI log.
 
@@ -144,8 +182,8 @@ coverage. The PyPI version pinned below (0.4.0) predates this change.
 `coverage.checked_paths` counts changed paths with at least one structural
 check or quantitative comparison, including failed checks. `total_paths`
 counts all changed paths in scope. Excluded paths stay outside both counts.
-Look at `coverage.paths` for the checks (`obligation`, `proposal` or
-`code_limit`) and gaps on each path. An unchanged proposal file can provide
+Look at `coverage.paths` for the checks (`obligation`, `proposal`,
+`code_limit` or `limit_enforcement`) and gaps on each path. An unchanged proposal file can provide
 context for its feature without counting toward changed paths.
 
 | `coverage.status` | Meaning |

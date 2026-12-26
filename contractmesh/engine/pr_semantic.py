@@ -64,7 +64,7 @@ def review_packet(root: Path, workspace: Path, snapshot: Snapshot, docs: list[di
         for gap in row["gaps"]:
             if evidence := gap.get("evidence"):
                 preferred[row["path"], evidence["doc_id"]].add(evidence["line"])
-    for item in report["code_limits"]:
+    for item in report["code_limits"] + report.get("limit_enforcement", []):
         evidence = item["evidence"]
         preferred[item["path"], evidence["doc_id"]].add(evidence["line"])
 

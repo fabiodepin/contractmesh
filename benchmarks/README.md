@@ -259,17 +259,24 @@ separates three more pairs. In `packing-cap-expression`, the TypeScript
 product `2 * 9` contradicts a draft cap of 19 and supports 18. In
 `mosaic-hexadecimal`, `0x50` exceeds the maximum of 64 and `0x30` stays
 below it. In `retention-subtraction`, Java `96 - 25` falls short of the
-minimum of 72 hours and `96 - 23` satisfies it.
+minimum of 72 hours and `96 - 23` satisfies it. The score reached
+**27/40 directly** and **29/40 including advisories**.
+
+Checking [the return value](../docs/pull-requests.md#changes-to-limit-enforcement)
+separates two more PR pairs. In `mosaic-bypass`, removing the clamp lets
+65 through a maximum of 64. Adding a lower floor keeps the upper bound.
+In `courier-branch`, moving the threshold up by 10 lets 121 through a
+maximum of 120. Switching from `>` to `>=` preserves the maximum.
 
 | Current results | Assessed | Strict detections | Including advisories | False alarms incl. advisories | Inconclusive controls | Pairs separated incl. advisories |
 |---|---:|---:|---:|---:|---:|---:|
 | Drafts | 14/28 | 7/14 | 8/14 | 0/14 | 7/14 | 7/14 |
-| Pull requests | 20/32 | 10/16 | 11/16 | 0/16 | 6/16 | 10/16 |
+| Pull requests | 24/32 | 12/16 | 13/16 | 0/16 | 4/16 | 12/16 |
 | Symbols | 20/20 | 10/10 | 10/10 | 0/10 | 0/10 | 10/10 |
-| Total | 54/80 | 27/40 | 29/40 | 0/40 | 13/40 | 27/40 |
+| Total | 58/80 | 29/40 | 31/40 | 0/40 | 11/40 | 29/40 |
 
-Only these three violations and their compatible controls changed
-outcome with the arithmetic update. Six draft risks and five PR risks
+Only these two violations and their compatible controls changed
+outcome with the enforcement check. Six draft risks and three PR risks
 remain unassessed. These are repeat measurements on known examples.
 The baseline tables preserve the first run.
 

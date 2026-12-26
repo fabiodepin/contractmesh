@@ -369,13 +369,12 @@ though five were inconclusive.
 
 On the [second set of 40 pairs](benchmarks/README.md#generalization-v2),
 the first run flagged **15 risks directly and 17 including advisories**.
-On those same pairs the development checkout now flags **27 directly
-and 29 including advisories**. It distinguishes all ten symbol
-contradictions from their compatible controls and recognizes TypeScript
-multiplication, hexadecimal literals in TypeScript and single-line Java
-subtraction in [integer limits](docs/pull-requests.md#integer-limits).
-The remaining 11 risks were inconclusive. No compatible example raised
-an alarm, though 13 were inconclusive. Run
+On those same pairs the development checkout now flags **29 directly
+and 31 including advisories**. It distinguishes all ten symbol
+contradictions from their compatible controls. It also catches a removed
+TypeScript cap and a weakened Go condition even when the declared limits
+stay the same. Nine risks remained unassessed. No compatible example
+raised an alarm, though 11 were inconclusive. Run
 `python -m scripts.benchmark --dataset generalization-v2` to see the
 breakdown by workflow and input.
 
@@ -488,6 +487,12 @@ also leave the field unchanged and replace its only use in
 For expressions such as `MAX_ITEMS = 5 * batch_size`, ask the IDE agent to compare the change with
 the decision and cite both lines. Its opinion can request review while
 coverage stays unchanged.
+
+The development checkout also checks [how a method applies a maximum](docs/pull-requests.md#changes-to-limit-enforcement).
+Suppose a TypeScript method caps its return at 80. A PR lowers the constant
+to 79 but starts returning the request directly. The declaration passes
+its comparison. The method fails its own check because an input of 81
+now returns 81.
 
 If a PR renames `MAX_ITEMS` to `BATCH_LIMIT` and raises it to 125, the
 report can trace matching reads in both revisions. An [inferred rename](docs/pull-requests.md#review-a-possible-rename)

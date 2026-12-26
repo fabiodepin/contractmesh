@@ -16,6 +16,12 @@ def comparison_text(finding: dict) -> str:
     return f"{prefix}{finding['proposed']} {finding['operator']} {finding['limit']}"
 
 
+def enforcement_text(item: dict) -> str:
+    if example := item.get("counterexample"):
+        return f"input {example['input']} returns {example['returned']}, maximum {item['limit']}"
+    return f"return stays within maximum {item['limit']}"
+
+
 def rename_read_lines(item: dict) -> str:
     return ", ".join(f"{use['line']} (via local at {use['alias_line']})" if "alias_line" in use
                      else str(use["line"]) for use in item["uses"])
@@ -42,6 +48,10 @@ def _evidence(report: dict):
             label = f"{item['clamp']} inlined {item['name']}" if "clamp" in item else item["name"]
             yield (f"Potential conflict at {_location(item)} — {_code(label)} "
                    f"{item['previous']} → {item['value']}, destination {_location(item['evidence'])}")
+    for item in report.get("limit_enforcement", []):
+        if item["potential_conflict"]:
+            yield (f"Potential conflict at {_location(item)} — {_code(item['name'])} "
+                   f"{enforcement_text(item)}, destination {_location(item['evidence'])}")
     for item in report.get("inferred_renames", []):
         risk = "possible conflict" if item["potential_conflict"] else "verify binding"
         lines = rename_read_lines(item)

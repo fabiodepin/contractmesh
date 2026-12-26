@@ -12,9 +12,10 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from contractmesh.cli.main import main
+from contractmesh.engine.check_coverage import CheckCoverage
 from contractmesh.engine.limit_renames import infer_rename
 from contractmesh.engine.limit_values import inlined_java_limit
-from contractmesh.engine.pr_check import _literals, check_pull_request
+from contractmesh.engine.pr_check import _code_limits, _literals, check_pull_request
 from contractmesh.engine.pr_report import markdown_report
 from contractmesh.paths import templates_dir
 
@@ -64,6 +65,73 @@ class InlineLimitTests(unittest.TestCase):
         for token in ("16", "count", "1_000_000_000", "08", "8L + 10", "Other.MIN_COUNT"):
             with self.subTest(token=token):
                 self.assertIsNone(change(original, token))
+
+
+class EnforcementTests(unittest.TestCase):
+    TS = ("export const MAX_COUNT = 40;\nexport class PageService {\n"
+          "  take(size: number) {\n    return Math.min(size, MAX_COUNT);\n  }\n}\n")
+    GO = ("package app\nconst MAX_COUNT = 40\ntype PageService struct{}\n"
+          "func (s PageService) Take(size int) int {\n    if size > MAX_COUNT {\n"
+          "        return MAX_COUNT\n    }\n    return size\n}\n")
+
+    def check(self, before, after, *, symbol="PageService", trust="confirmed", rule="Maximum 40"):
+        path = "src.go" if before.startswith("package") else "src.ts"
+        docs = [{"kind": "code_anchor", "id": "anchor", "path": path, "symbol": symbol,
+                 "related_doc_ids": ["contract"]},
+                {"kind": "contract", "id": "contract", "path": "rule.md", "trust_level": trust}]
+        coverage = CheckCoverage([path])
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / path).write_text(after)
+            (root / "rule.md").write_text(f"| `items` | {rule} (`MAX_COUNT`) |\n")
+            _, _, checks = _code_limits(root, docs, {path: before}, coverage)
+        return checks, coverage.report()["paths"][0]["gaps"]
+
+    def test_requires_a_linked_authority_and_an_enforced_matching_upper_bound(self):
+        bypass = self.TS.replace("Math.min(size, MAX_COUNT)", "size")
+        for options in ({"trust": "draft"}, {"symbol": "OtherService"}, {"rule": "Minimum 40"},
+                        {"rule": "Maximum 50"}):
+            with self.subTest(options=options):
+                self.assertFalse(self.check(self.TS, bypass, **options)[0])
+        for original in (self.TS.replace("const", "let"), "const Math = custom;\n" + self.TS,
+                         self.TS.replace("return Math.min", "log(size);\n    return Math.min"),
+                         self.TS.replace("Math.min", "Math.max"), self.TS.replace("size: number", "size: string"),
+                         self.TS + "use(MAX_COUNT);\n", "/*\n" + self.TS + "*/\n"):
+            with self.subTest(original=original):
+                self.assertFalse(self.check(original, bypass)[0])
+        self.assertFalse(self.check(self.TS, "// unrelated change\n" + self.TS)[0])
+
+    def test_unknown_changed_use_does_not_prove_a_bypass_or_compliance(self):
+        for source, old, replacement in (
+            (self.TS, "Math.min(size, MAX_COUNT)", "Math.min(size, OTHER_CAP)"),
+            (self.TS, "Math.min(size, MAX_COUNT)", "size + ' units'"),
+            (self.TS, "return Math.min(size, MAX_COUNT)", "if (ready) return size"),
+            (self.TS, "take(size: number)", "take(size: number, max: number)"),
+            (self.GO, "size > MAX_COUNT", "size > MAX_COUNT + adjustment"),
+            (self.GO, "return MAX_COUNT", "return other(size)"),
+            (self.GO, "return size", "return clamp(size)"),
+        ):
+            with self.subTest(replacement=replacement):
+                checks, gaps = self.check(source, source.replace(old, replacement))
+                self.assertFalse(checks)
+                self.assertEqual([g["reason"] for g in gaps], ["unsupported_enforcement"])
+
+    def test_check_the_actual_threshold_instead_of_flagging_any_offset(self):
+        for comparison, value, risk in (("> MAX_COUNT + 1", 40, True), (">= MAX_COUNT + 1", 40, False),
+                                        ("> MAX_COUNT + 3", 37, False), (">= MAX_COUNT + 3", 39, True)):
+            with self.subTest(comparison=comparison, value=value):
+                changed = self.GO.replace("> MAX_COUNT", comparison).replace("= 40", f"= {value}")
+                checks, gaps = self.check(self.GO, changed)
+                self.assertFalse(gaps)
+                self.assertEqual([row["potential_conflict"] for row in checks], [risk])
+
+    def test_floor_above_maximum_and_comments(self):
+        source = self.TS.replace("Math.min(size, MAX_COUNT)", "Math.max(45, Math.min(MAX_COUNT, size))")
+        checks, gaps = self.check(self.TS, source)
+        self.assertFalse(gaps)
+        self.assertEqual(checks[0]["counterexample"], {"input": 41, "returned": 45})
+        source = self.TS.replace("Math.min(size, MAX_COUNT)", "size /* Math.min(size, MAX_COUNT) */")
+        self.assertTrue(self.check(self.TS, source)[0][0]["potential_conflict"])
 
 
 class RenameEvidenceTests(unittest.TestCase):
@@ -462,6 +530,73 @@ class PullRequestTests(unittest.TestCase):
                         gap, = report["coverage"]["paths"][0]["gaps"]
                         self.assertEqual(gap["reason"], "baseline_mismatch" if expr in supported
                                          else "unsupported_baseline")
+
+    def test_enforcement_is_independent_of_declaration_comparisons(self):
+        (self.root / CODE).unlink()
+        ts = "src/ExampleService.ts"
+        go = "internal/sample/ExampleService.go"
+        self.write("contractmesh.yml", self.read("contractmesh.yml").replace(
+            "  include:", "  include:\n    - internal/sample/**"))
+        for path, source, guard, bypass, safe, line in (
+            (ts, "const MAX_ITEMS: number = 80;\nexport class ExampleService {\n"
+             "  pick(n: number): number {\n    return Math.min(n, MAX_ITEMS);\n  }\n}\n",
+             "Math.min(n, MAX_ITEMS)", "n", "Math.max(0, Math.min(n, MAX_ITEMS))", 4),
+            (go, "package sample\nconst MAX_ITEMS = 80\ntype ExampleService struct{}\n"
+             "func (s *ExampleService) Pick(n int) int {\n    if n > MAX_ITEMS {\n"
+             "        return MAX_ITEMS\n    }\n    return n\n}\n",
+             "n > MAX_ITEMS", "n > MAX_ITEMS + 4", "n >= MAX_ITEMS", 5),
+        ):
+            self.write(path, source)
+            base = self.commit()
+            for replacement in (bypass, safe):
+                for mixed in (False, True):
+                    with self.subTest(path=path, replacement=replacement, mixed=mixed):
+                        text = source.replace(guard, replacement)
+                        self.write(path, text.replace("= 80", "= 79") if mixed else text)
+                        self.commit()
+                        report = check_pull_request(self.root, base, fail_on_conflict=True)
+                        risk = replacement == bypass
+                        self.assertEqual(report["status"], "blocked" if risk else "passed")
+                        self.assertEqual(report["comparisons"], 1 + mixed)
+                        self.assertEqual(report["potential_conflicts"], int(risk))
+                        self.assertEqual(len(report["code_limits"]), int(mixed))
+                        self.assertEqual(report["coverage"]["status"], "assessed")
+                        self.assertIn("limit_enforcement", report["coverage"]["paths"][0]["checks"])
+                        check, = report["limit_enforcement"]
+                        self.assertEqual(check["name"], "MAX_ITEMS")
+                        self.assertEqual(check["evidence"]["path"], RULE)
+                        self.assertEqual((check["baseline_line"], check["line"]), (line, line))
+                        if risk:
+                            self.assertEqual(check["counterexample"], {"input": 81, "returned": 81})
+                            self.assertIn("input 81 returns 81", markdown_report(report))
+                            self.assertNotIn(guard, markdown_report(report))
+                        else:
+                            self.assertNotIn("counterexample", check)
+            (self.root / path).unlink()
+
+    def test_unclear_enforcement_leaves_a_gap_even_with_a_tighter_constant(self):
+        (self.root / CODE).unlink()
+        path = "src/ExampleService.ts"
+        original = ("const MAX_ITEMS = 80;\nexport class ExampleService {\n"
+                    "  run(count: number) {\n    return Math.min(count, MAX_ITEMS);\n  }\n}\n")
+        self.write(path, original)
+        base = self.commit()
+        self.write(path, original.replace("= 80", "= 60").replace("Math.min(count, MAX_ITEMS)", "adjust(count)"))
+        self.commit()
+        result = check_pull_request(self.root, base, fail_on_conflict=True)
+        self.assertEqual((result["status"], result["coverage"]["status"]), ("review", "partial"))
+        self.assertEqual((result["comparisons"], result["potential_conflicts"]), (1, 0))
+        gap, = result["coverage"]["paths"][0]["gaps"]
+        self.assertEqual((gap["reason"], gap["name"]), ("unsupported_enforcement", "MAX_ITEMS"))
+        self.assertEqual(gap["evidence"]["path"], RULE)
+        self.write(path, original.replace("Math.min(count, MAX_ITEMS)", "count"))
+        self.commit()
+        self.assertEqual(check_pull_request(self.root, base)["status"], "review")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = main(["--workspace", str(self.root), "pr", "check", "--base", base, "--fail-on-conflict"])
+        self.assertEqual(code, 1)
+        self.assertIn("input 81 returns 81", output.getvalue())
 
     def test_numeric_expressions_in_both_pr_revisions(self):
         (self.root / CODE).unlink()
