@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .symbol_resolution import Candidate
 from .symbol_context import (
-    context_issue, context_only, display_mentions, has_host_route, mention_category,
+    MENTION_SUFFIX_LIMIT, context_issue, context_only, display_mentions, has_host_route, mention_category,
 )
 
 CROSSLINK_SOURCE_KINDS = frozenset({"contract", "architecture", "integrations", "adr"})
@@ -112,25 +112,37 @@ def _mentions(text: str) -> Iterator[tuple[str, int, int]]:
 
 def extract_symbols_from_text(text: str) -> list[str]:
     """Symbols in document order; backticks first, then prose (deduped)."""
-    return list(dict.fromkeys(name for name, _, _ in _mentions(text)))
+    return list(dict.fromkeys(name for name, _, _, _ in iter_document_mentions(text)))
 
 
 def iter_document_mentions(text: str) -> Iterator[tuple[str, int, int, dict]]:
     starts = [0] + [match.end() for match in re.finditer("\n", text)]
     host_route = has_host_route(text)
     display = display_mentions(text)
+    path_offsets = set()
+    mentions = []
     for name, start, end in _mentions(text):
         line = bisect_right(starts, start)
         prefix = text[max(starts[line - 1], start - 120):start]
-        suffix = text[end:end + 256]
+        suffix = text[end:end + MENTION_SUFFIX_LIMIT]
         details = {}
         category = mention_category(name, prefix, suffix, host_route=host_route, details=details)
         if category == "reference":
             category = display.get(start, category)
-        yield name, start, end, {
+        if path := details.get("source_path"):
+            # Prose extraction also sees e.g. BillingService inside BillingService.go.
+            # Exclude only the path qualifying this claim, never a later reference.
+            offset = suffix.find(path)
+            if offset >= 0:
+                first = offset - 1 if offset and suffix[offset - 1] == "`" else offset
+                path_offsets.update(range(end + first, end + offset + len(path)))
+        mentions.append((name, start, end, {
             "line": line, "column": start - starts[line - 1] + 1,
             "category": category, **details,
-        }
+        }))
+    for item in mentions:
+        if item[1] not in path_offsets:
+            yield item
 
 
 def _document_mentions(text: str) -> dict[str, list[dict]]:
@@ -287,6 +299,7 @@ def apply_contract_crosslinks(
     *,
     references: dict[str, dict[str, str]] | None = None,
     pending: dict[tuple[str, str], dict] | None = None,
+    repo_paths: dict[str, str] | None = None,
 ) -> CrosslinkStats:
     """
     Set code_anchors on source docs and related_doc_ids on code_anchor rows.
@@ -334,7 +347,8 @@ def apply_contract_crosslinks(
                 resolved = [decision["anchor_id"]]
             elif not issue and (category := context_only(doc, sym, symbols[sym])):
                 matches = [Candidate.from_anchor(by_id[aid]) for aid in resolved]
-                issue = context_issue(doc, sym, category, matches)
+                root = (repo_paths or {}).get(repo, ".")
+                issue = context_issue(doc, sym, category, matches, repo_root=root)
             # Test evidence is separate from implementation. Never pick between homonyms.
             if not resolved and not issue and sym in tests:
                 matches = [t for t in tests[sym] if t["repo"] == repo] or tests[sym]

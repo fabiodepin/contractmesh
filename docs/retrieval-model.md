@@ -234,8 +234,29 @@ can supply evidence for a warning.
 For “this module” or “this package”, ContractMesh requires a single exact
 candidate in the document's repository with a known declaration kind.
 That is a heuristic. Review whether the document actually describes that
-module. A filename alone, a match in another repository or competing
-local declarations cannot establish a local contradiction.
+module. An anchor inferred only from a filename, a match in another
+repository or competing declarations cannot establish a local contradiction.
+
+An explicit source path narrows the check. Suppose `RefundService` is
+declared in `src/main/java/billing/RefundService.java`.
+
+| Document text | Result |
+|---|---|
+| The class `RefundService` is absent from RefundService.java. | Possible contradiction |
+| No declaration of `RefundService` exists under `src/main/java`. | Possible contradiction |
+| Não há `RefundService` em `src/test/java`. | Eligible for linking |
+| The class `RefundService` is absent from legacy.java. | Eligible for linking |
+
+Paths use forward slashes and are relative to the repository containing
+the document. Directory checks compare complete, case-sensitive path
+components. A bare source filename must identify one file among the
+indexed candidates for that symbol. Prefix it with `./` to specify a file
+at the repository root. A symbol embedded in the qualifying path does
+not count as a second reference. A separate ordinary mention still does.
+
+The check compares known declarations only. It never opens a path from
+prose, expands wildcards or follows `..`. A link outside the named path
+cannot establish that the file exists or that the absence claim is true.
 
 These checks use short, local phrases. They do not validate a migration
 timeline or prove that a particular implementation satisfies an interface.

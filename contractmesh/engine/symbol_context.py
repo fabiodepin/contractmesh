@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import PurePosixPath
 
 from .symbol_resolution import Candidate
 
@@ -37,6 +38,7 @@ _REMOVAL_MARKER = re.compile(
 # A negative statement must be about the declaration itself. Use both sides
 # of the mention, bounded by the current clause, to distinguish e.g. deleting
 # a class from deleting a registry entry for it.
+MENTION_SUFFIX_LIMIT = 256
 _CLAUSE = re.compile(r"[|;,]|[.!:](?=\s|$)")
 _CODE_EN = r"(?:repository|repo|codebase|project|source tree|source code|code|package|module)"
 _CODE_PT = r"(?:repositório|projeto|código(?:-fonte)?|base de código|sistema|pacote|módulo)"
@@ -72,6 +74,36 @@ _SOURCE_SCOPE = re.compile(
     rf"(?:(?:in|from) (?:(?:the|this|our) )?{_CODE_EN}|"
     rf"(?:n[oa]|d[oa]|nest[ae]|dest[ae]|ness[ae]|dess[ae]) {_CODE_PT})", re.I
 )
+
+# Accept literal relative paths only. Never expand globs, traverse ".." or
+# consult the filesystem for a location supplied by a document.
+_PATH_SCOPE = re.compile(
+    r"(?:(?:exists|existe) )?(?P<prep>in|from|under|em|sob|no|na|do|da) "
+    r"(?:(?:the )?(?P<label>file|directory|arquivo|diretório|pasta) )?"
+    r"(?P<quote>`?)(?P<path>(?:\./)?[\w@-][\w@.-]*(?:/[\w@-][\w@.-]*)*/?)(?P=quote)", re.I
+)
+_CONTRAST = re.compile(r",\s*(?:but|however|mas|porém)\b", re.I)
+_SOURCE_SUFFIXES = {".go", ".java", ".php", ".py", ".ts", ".tsx", ".vue"}
+
+
+def _source_file(path: str) -> bool:
+    return not path.endswith("/") and PurePosixPath(path).suffix.lower() in _SOURCE_SUFFIXES
+
+
+def _source_path(scope: str) -> str | None:
+    match = _PATH_SCOPE.fullmatch(scope)
+    if not match:
+        return None
+    path = match["path"]
+    # A noun such as "session" or "registry" by itself is not a path.
+    label = (match["label"] or "").lower()
+    file = _source_file(path)
+    if label and (label in {"file", "arquivo"}) != file:
+        return None
+    if file or "/" in path or label or match["prep"].lower() in {"under", "sob"}:
+        return path
+    return None
+
 
 # A request can lack a value even though the type is present in the repository.
 _RUNTIME_OWNER = re.compile(r"\b(?:request|session|registry) (?:has|with) no\s+$", re.I)
@@ -208,11 +240,12 @@ def _declaration_absence(before: str, after: str, details: dict | None) -> bool:
     elif not _MISSING_BEFORE.fullmatch(left):
         return False
     # A session, registry or request can lose an instance while the type survives.
-    if right and not (_SOURCE_SCOPE.fullmatch(right) or _VERSION.fullmatch(right)):
+    path = _source_path(right) if right else None
+    if right and not (path or _SOURCE_SCOPE.fullmatch(right) or _VERSION.fullmatch(right)):
         return False
-    local = _LOCAL_SCOPE.search(right) or (not removal and _LOCAL_SCOPE.search(left))
-    # A qualification after a comma may reverse a local removal claim.
-    if local and re.search(r",\s*(?:but|however|mas|porém)\b", after, re.I):
+    local = (not path and _LOCAL_SCOPE.search(right)) or (not removal and _LOCAL_SCOPE.search(left))
+    # A qualification after a comma may reverse a scoped removal claim.
+    if (local or path) and _CONTRAST.search(after):
         return False
     if details is not None:
         if not removal and (subject := _SUBJECT_KIND.search(left)):
@@ -220,6 +253,8 @@ def _declaration_absence(before: str, after: str, details: dict | None) -> bool:
             details["declaration_kind"] = _KIND_NAMES.get(kind, kind)
         if local:
             details["local_scope"] = True
+        if path:
+            details["source_path"] = path
     return True
 
 
@@ -231,22 +266,35 @@ def mention_category(name: str, before: str, after: str, *, host_route: bool = F
     after = after.replace("**", "")
     if _REMOVED_LIST.match(after):
         return "absence"
-    after = after.partition("\n")[0][:90]
+    line = after.partition("\n")[0]
+    after = line[:90]
     if _SENTINEL.search(before) and _DISCARDED.match(after):
         return "literal"
     if re.search(r"\bnão (?:entra|inclui)\s+$", before, re.I) and re.match(
             r"\s*\(campo inexistente na UI\b", after, re.I):
         return "absence"
-    if _declaration_absence(before, after, details):
+    # Avoid accepting the first part of a longer path at the suffix window boundary.
+    complete = len(line) < MENTION_SUFFIX_LIMIT or _CLAUSE.search(line) is not None
+    if complete and _declaration_absence(before, line, details):
         return "absence"
     if _REMOVAL_MARKER.match(after) or (before.lstrip().startswith("|") and _REMOVED_CELL.match(after)):
         return "absence"
     if emphasized_absence or _ABSENCE.search(before):
-        if _NON_ASSERTION.search(_CLAUSE.split(before)[-1]) or _CLAUSE.split(after, 1)[0].rstrip().endswith("?"):
+        right = " ".join(_CLAUSE.split(line, 1)[0].split())
+        if _NON_ASSERTION.search(_CLAUSE.split(before)[-1]) or right.endswith("?"):
             return "reference"
         if _RUNTIME_OWNER.search(before) or _RUNTIME_SCOPE.match(after):
             return "reference"
         if _WITHOUT_VALUE.search(before) and _FALLBACK.match(after):
+            return "reference"
+        # Short forms ("There is no X in ...") also need the path restriction.
+        if path := _source_path(right):
+            if not complete or _CONTRAST.search(line):
+                return "reference"
+            if details is not None:
+                details["source_path"] = path
+        elif re.match(r"(?:in|from|under|em|sob|no|na|do|da) .*[/\\]", right, re.I):
+            # Never turn an invalid path into an unqualified absence.
             return "reference"
         return "absence"
     if _LABEL.search(before):
@@ -290,7 +338,35 @@ def context_only(doc: dict, name: str, origin: str) -> str | None:
 _TYPE_KINDS = {"class", "struct", "interface", "type", "enum", "record", "trait"}
 
 
-def context_issue(doc: dict, name: str, category: str, matches: list[Candidate]) -> dict | None:
+def _in_scope(candidates: list[Candidate], scope: str, repo: str, root: str) -> list[Candidate]:
+    """Compare full components relative to the repository owning the document."""
+    target = PurePosixPath(scope)
+    is_file = _source_file(scope)
+    basename = is_file and "/" not in scope
+    result = []
+    for candidate in candidates:
+        if candidate.repo != repo:
+            continue
+        path = PurePosixPath(candidate.path)
+        if not path.is_relative_to(root):
+            continue
+        relative = path.relative_to(root)
+        if basename:
+            match = relative.name == target.name
+        elif is_file:
+            match = relative == target
+        else:
+            match = target in relative.parents
+        if match:
+            result.append(candidate)
+    # Short filenames cannot select between homonyms, even by declaration kind.
+    if basename and len({c.path for c in result}) > 1:
+        return []
+    return result
+
+
+def context_issue(doc: dict, name: str, category: str, matches: list[Candidate],
+                  *, repo_root: str = ".") -> dict | None:
     """Check the actual declaration, never a test, alias or ServiceImpl fallback."""
     issue = {"reason": "context_only", "context": category}
     exact = [c for c in matches if c.qualified == name and c.kind != "test"]
@@ -306,10 +382,12 @@ def context_issue(doc: dict, name: str, category: str, matches: list[Candidate])
         local = mention.get("local_scope")
         if local and (len(exact) != 1 or exact[0].repo != doc["repo"]):
             continue
+        scope = mention.get("source_path")
+        candidates = _in_scope(exact, scope, doc["repo"], repo_root) if scope else exact
         expected = mention.get("declaration_kind")
-        for candidate in exact:
+        for candidate in candidates:
             actual = candidate.declaration_kind
-            if (expected or local) and not actual:
+            if (expected or local or scope) and not actual:
                 continue
             if not expected or actual == expected or (expected == "type" and actual in _TYPE_KINDS):
                 paths.add(candidate.display_path)
@@ -317,6 +395,6 @@ def context_issue(doc: dict, name: str, category: str, matches: list[Candidate])
     if paths:
         issue.update(candidates=sorted(paths), possible_contradiction=True, claim_lines=sorted(lines))
     elif len(exact) == 1 and exact[0].declaration_kind and exact[0].repo == doc["repo"]:
-        # A different kind can coexist with the stated absence. Keep the reference.
+        # A declaration of another kind or in another location is compatible.
         return None
     return issue

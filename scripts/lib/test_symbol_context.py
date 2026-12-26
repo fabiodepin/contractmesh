@@ -213,6 +213,116 @@ The class `EmptyService` is absent from this module.""")
         self.assertFalse(self.conflicts)
         self.assertFalse(self.doc["code_anchors"])
 
+    def test_path_scope_file_is_evidence_and_not_a_second_reference(self):
+        self.write("contractmesh.yml", CONFIG.replace("    - src/**", "    - src/**\n    - internal/**"))
+        path = "internal/report/DispatchService.go"
+        self.write(path, "package report\ntype DispatchService struct {}")
+        for text in (
+            "The struct `DispatchService` is absent from DispatchService.go.",
+            "The type DispatchService has been removed from `internal/report/DispatchService.go`.",
+            "A definição de `DispatchService` não existe mais no arquivo `./internal/report/DispatchService.go`.",
+        ):
+            with self.subTest(text=text):
+                issue = self.build(text)["DispatchService"]
+                self.assertTrue(issue["possible_contradiction"])
+                self.assertEqual(issue["candidates"], [path])
+                self.assertEqual(len(self.doc["symbol_mentions"]["DispatchService"]), 1)
+                self.assertFalse(self.doc["code_anchors"])
+        for text in (
+            "The struct `DispatchService` is absent from legacy.go.",
+            "The struct `DispatchService` is absent from internal/old/DispatchService.go.",
+            "The struct `DispatchService` is absent from dispatchservice.go.",
+            "The struct `DispatchService` is absent from the directory DispatchService.go.",
+            "The struct `DispatchService` is absent from the file internal/report.",
+            "The function `DispatchService` is absent from DispatchService.go.",
+            "Was `DispatchService` removed from DispatchService.go?",
+            "If `DispatchService` is absent from DispatchService.go, ask the maintainer.",
+            "`DispatchService` was deleted from DispatchService.go, but was restored.",
+            "Use `DispatchService`. The struct `DispatchService` is absent from DispatchService.go.",
+        ):
+            with self.subTest(text=text):
+                self.assertNotIn("DispatchService", self.build(text))
+                self.assertFalse(self.conflicts)
+                self.assertEqual(self.impacted("DispatchService"), [self.doc["path"]])
+
+    def test_path_scope_directory_uses_complete_repo_relative_components(self):
+        path = "src/main/java/billing/RefundService.java"
+        self.write(path, "public class RefundService {}")
+        for text in (
+            "No declaration of `RefundService` exists under src/main/java.",
+            "No declaration of `RefundService` exists under src.",
+            "No declaration of `RefundService` exists under the directory `src/main`.",
+            "There is no `RefundService` in `src/main/java`.",
+            "Não há `RefundService` em src/main/java.",
+            "Não há declaração de `RefundService` em `src/main/java/`.",
+            "The class `RefundService` is absent from src/main/java/billing.",
+            "No declaration of `RefundService` exists in `src/main/java/billing/RefundService.java`.",
+        ):
+            with self.subTest(text=text):
+                issue = self.build(text)["RefundService"]
+                self.assertTrue(issue["possible_contradiction"])
+                self.assertEqual(issue["candidates"], [path])
+        for scope in ("src/test/java", "src/main/jav", "src/main/java/bill", "main/java",
+                      "src/main/JAVA", "src/main/java/../java", "/src/main/java", "src/main/java?"):
+            with self.subTest(scope=scope):
+                self.assertFalse(self.build(f"No declaration of `RefundService` exists under {scope}."))
+                self.assertEqual(self.impacted("RefundService"), [self.doc["path"]])
+
+    def test_path_scope_short_absences_and_unrelated_names_in_paths(self):
+        self.write("src/main/java/billing/OptionsService.java", "public class OptionsService {}")
+        for text in (
+            "There is no `OptionsService` in the file `AnotherService.java`.",
+            "Não existe `OptionsService` em src/test/java.",
+            "No `OptionsService` in src/main/OtherService/.",
+            "No `OptionsService` in ../src/main/java.",
+            "No `OptionsService` in /src/main/java.",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(self.build(text))
+                self.assertEqual(len(self.doc["code_anchors"]), 1)
+        self.write("src/main/java/billing/AnotherService.java", "public class AnotherService {}")
+        self.build("The class `OptionsService` is absent from `AnotherService.java`. Use `AnotherService`.")
+        self.assertEqual(len(self.doc["code_anchors"]), 2)
+        self.assertFalse(self.conflicts)
+
+    def test_path_scope_does_not_match_a_truncated_prefix(self):
+        from contractmesh.engine.symbol_context import MENTION_SUFFIX_LIMIT
+
+        prefix = " exists under src/"
+        directory = "a" * (MENTION_SUFFIX_LIMIT - len(prefix))
+        self.write(f"src/{directory}/FolderService.ts", "export class FolderService {}")
+        self.assertFalse(self.build(f"No declaration of `FolderService`{prefix}{directory}-other."))
+        self.assertFalse(self.conflicts)
+        self.assertEqual(self.impacted("FolderService"), [self.doc["path"]])
+
+    def test_path_scope_homonyms_need_a_directory_and_respect_type(self):
+        self.write("src/one/Options.tsx", "export class PanelEntry {}")
+        self.write("src/two/Options.tsx", "export interface PanelEntry {}")
+        self.build("The class `PanelEntry` is absent from Options.tsx.")
+        self.assertFalse(self.conflicts)
+        self.assertFalse(self.doc["code_anchors"])
+        self.build("The class `PanelEntry` is absent from src/two/Options.tsx.")
+        self.assertFalse(self.conflicts)
+        issue = self.build("The class `PanelEntry` is absent from src/one/Options.tsx.")["PanelEntry"]
+        self.assertEqual(issue["candidates"], ["src/one/Options.tsx"])
+        self.assertTrue(issue["possible_contradiction"])
+        issue = self.build("No declaration of `PanelEntry` exists under src/two.")["PanelEntry"]
+        self.assertEqual(issue["candidates"], ["src/two/Options.tsx"])
+        self.assertTrue(issue["possible_contradiction"])
+
+    def test_path_scope_uses_the_document_repository_for_both_collectors(self):
+        self.write("contractmesh.yml", CONFIG.replace("  - path: .\n    name: demo",
+                   "  - path: apps/orders\n    name: orders").replace("    - src/**", "    - apps/**"))
+        self.write("apps/orders/src/main/java/PriceService.java", "public class PriceService {}")
+        self.write("apps/orders/src/view/Price.tsx", "export class PriceView {}")
+        text = ("No declaration of `PriceService` exists under src/main/java.\n"
+                "The class `PriceView` is absent from src/view/Price.tsx.")
+        self.write("apps/orders/docs/contracts/local.md", text)
+        self.build(text)
+        self.assertEqual({i["symbol"] for i in self.conflicts}, {"PriceService", "PriceView"})
+        self.assertEqual({i["path"] for i in self.conflicts}, {"apps/orders/docs/contracts/local.md"})
+        self.assertFalse(self.doc["code_anchors"])
+
     def test_other_subjects_and_non_assertions_keep_the_link(self):
         self.write("src/service.py", "class AuditService:\n    pass")
         for text in (

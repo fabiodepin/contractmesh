@@ -369,12 +369,13 @@ though five were inconclusive.
 
 On the [second set of 40 pairs](benchmarks/README.md#generalization-v2),
 the first run flagged **15 risks directly and 17 including advisories**.
-After improving module and package checks, the development checkout flags
-**20 directly and 22 including advisories** on those same pairs. Four
-missed contradictions still link to their declarations and 14 risks remain
-inconclusive. No compatible example raised an alarm, but 16 remained
-inconclusive. Run `python -m scripts.benchmark --dataset generalization-v2`
-to see the breakdown by workflow and input.
+After checking declaration kinds, modules, packages and source paths, the
+development checkout flags **22 directly and 24 including advisories** on
+those same pairs. Two missed contradictions still link to their
+declarations and 14 risks remain inconclusive. No compatible example
+raised an alarm, but 16 remained inconclusive. Run
+`python -m scripts.benchmark --dataset generalization-v2` to see the
+breakdown by workflow and input.
 
 ## Spec-driven development
 

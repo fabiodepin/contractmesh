@@ -255,7 +255,8 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
         # Bindings are explicit, including stale ones. Check a negative claim
         # before spending capacity on a supplemental declaration.
         if not binding and (category := context_only(doc, sym, origin)):
-            if issue := context_issue(doc, sym, category, matches):
+            root = policy.repo_paths.get(doc["repo"], ".")
+            if issue := context_issue(doc, sym, category, matches, repo_root=root):
                 pending[key] = issue
                 continue
         paths = [c.display_path for c in matches]

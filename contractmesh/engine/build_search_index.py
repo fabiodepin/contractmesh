@@ -912,7 +912,7 @@ def main() -> int:
             test_anchor_by_repo[repo] = test_anchor_by_repo.get(repo, 0) + 1
 
     crosslink_stats = apply_contract_crosslinks(
-        workspace, manifest_docs, references=references, pending=pending,
+        workspace, manifest_docs, references=references, pending=pending, repo_paths=policy.repo_paths,
     )
     categories, sources, unused, local_usages = classify(workspace, manifest_docs, imports, rules)
     external_scopes = Counter(
