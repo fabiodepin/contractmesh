@@ -501,12 +501,28 @@ from an agent. The other 66 inputs retain their results.
 | `sweep-residual` | A request for nine cannot receive nine when 19 of 24 slots are taken. | Five slots remain. |
 | `meter-free-tier` | Charging 21 for seven rides ignores the two free rides. | Five paid rides at three each cost 15. |
 
-The run detected **36/40 risks directly and 39/40 including advisories**.
-It assessed 74/80 inputs and separated 36 pairs. No control raised an
-alarm. Three controls remained inconclusive. The one remaining miss,
-`trail-referent`, uses an ordinal to refer back to one of two subjects.
-Both versions still link to the class. These scores measure progress
-on known cases.
+At `64148c0` the run detected **36/40 risks directly and 39/40 including
+advisories**. It assessed 74/80 inputs and separated 36 pairs. No control
+raised an alarm. Three controls remained inconclusive.
+
+### Resolving ordinal references
+
+The only change in the next run was `trail-referent/violation`. The
+document says “Revisei a classe `TrailIndex` e o cache global.” The
+[ordinal check](../docs/retrieval-model.md#ordinal-references) distinguishes
+two possible conclusions.
+
+| Next sentence | Result |
+|---|---|
+| A primeira não existe neste módulo. | Possible contradiction. The first subject is the class declared in `src/TrailIndex.py`. |
+| O segundo não existe neste módulo. | The second subject is the cache. The link to the class stays intact. |
+
+The development checkout detects **37/40 risks directly and 40/40
+including advisories**. The run separates 37 pairs and assesses 74/80
+inputs. Coverage stays the same because the previous link counted as an
+assessment. None of the 40 controls raised an alarm. Three controls
+remain inconclusive (`studio-missing-throw`, `cycle-field-rename` and
+`spool-alias`). These results measure progress on known cases.
 
 ## Comparing future changes
 

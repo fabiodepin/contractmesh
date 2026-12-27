@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from contractmesh.cli.symbols import doctor_symbols, symbol_report
+from contractmesh.engine.build_contract_crosslinks import iter_document_mentions
 from contractmesh.engine.sync import sync_index
 from contractmesh.engine.workspace_search import impact_analysis, load_index
 
@@ -522,6 +523,97 @@ The class `EmptyService` is absent from this module.""")
                 self.assertEqual(issue["evidence"], "absence on document " + (
                     "lines 1, 2" if "\n" in text else "line 1"))
                 self.assertFalse(self.doc["code_anchors"])
+
+    def test_ordinal_binds_by_position_including_an_unindexed_subject(self):
+        self.write("src/OrderView.py", "class OrderView:\n    pass")
+        for intro, first, second, predicate in (
+            ("Revisei a classe `OrderView` e a fila local.", "A primeira", "A segunda", "não existe neste módulo."),
+            ("Comparei o arquivo e a classe `OrderView`.", "A segunda", "O primeiro", "está ausente neste projeto."),
+            ("Examinei o tipo `OrderView` e a sessão.", "O primeiro", "A segunda", "não existe neste módulo."),
+            ("I reviewed the global cache and the class `OrderView`.", "The latter", "The former",
+             "is missing from this module."),
+            ("We compared the class `OrderView` and the local table.", "The first", "The second",
+             "does not exist in this repository."),
+        ):
+            with self.subTest(intro=intro):
+                issues = self.build(f"{intro} {first} {predicate}")
+                self.assertEqual(set(issues), {"OrderView"})
+                issue = issues["OrderView"]
+                self.assertTrue(issue["possible_contradiction"])
+                self.assertEqual(issue["classification_source"], "inferred")
+                self.assertEqual(issue["evidence"], "absence on document line 1")
+                self.assertEqual([i["symbol"] for i in self.conflicts], ["OrderView"])
+                self.assertFalse(self.impacted("OrderView"))
+                self.assertFalse(self.build(f"{intro} {second} {predicate}"))
+                self.assertFalse(self.conflicts)
+                self.assertEqual(self.impacted("OrderView"), [self.doc["path"]])
+
+    def test_ordinal_preserves_the_other_declaration_and_cites_both_lines(self):
+        for name in ("MapView", "GridView"):
+            self.write(f"src/{name}.ts", f"export class {name} {{}}")
+        for intro, ordinal, denied, kept in (
+            ("Analisei a classe `MapView` e a classe `GridView`.", "A primeira não existe neste módulo.",
+             "MapView", "GridView"),
+            ("Revisei a classe `MapView` e a classe `GridView`.", "A segunda não existe neste módulo.",
+             "GridView", "MapView"),
+            ("We reviewed the class `GridView` and the class `MapView`.", "The former is absent from this module.",
+             "GridView", "MapView"),
+            ("I examined the class `GridView` and the class `MapView`.", "The second is missing from this module.",
+             "MapView", "GridView"),
+        ):
+            with self.subTest(ordinal=ordinal):
+                issues = self.build(f"{intro}\n{ordinal}")
+                self.assertEqual(set(issues), {denied})
+                self.assertEqual(issues[denied]["evidence"], "absence on document lines 1, 2")
+                self.assertEqual([i["symbol"] for i in self.conflicts], [denied])
+                self.assertFalse(self.impacted(denied))
+                self.assertEqual(self.impacted(kept), [self.doc["path"]])
+
+    def test_ordinal_abstains_on_ambiguous_or_qualified_language(self):
+        intro = "Revisei a classe `ChartView` e o índice."
+        verdict = "A primeira não existe neste módulo."
+        text = intro + " " + verdict
+        for body in (
+            text.replace("A primeira", "O primeiro"), text.replace("A primeira", "A primeiro"),
+            text.replace("A primeira", "Ela"), text.replace("Revisei", "Se revisei"),
+            text.replace("a classe", "o método da classe"), text.replace(" e ", " ou "),
+            text.replace(" e o índice", ", a fila e o índice"), text.replace(" e ", " e a fila e "),
+            text.replace("neste módulo", "nesta sessão"), text.replace(" neste módulo", ""),
+            text.replace(". A primeira", " | A primeira"), intro + "\n\n" + verdict,
+            intro + "\n- " + verdict, intro + " Outra revisão. " + verdict,
+            text[:-1] + "?", text[:-1] + ", exceto em produção.", text + " Ela foi restaurada.",
+            text + "\nMas voltou.", text + "\nA primeira voltou.", "O relatório diz «" + text + "»",
+            "# " + intro + "\n" + verdict, text + "\nCorreção: ela foi restaurada.",
+            intro + "\n" + verdict + "\nNa verdade, ela existe.",
+            "I reviewed the class `ChartView` and the table. The first is missing from this module.\nCorrection: it exists.",
+            "Caso seja necessário,\n" + text, "Se estiver ativo,\n" + text,
+            "We reviewed the class `ChartView` and the cache. The former is absent from this session.",
+            "I reviewed the class `ChartView` and the cache. The first is missing from this module if disabled.",
+            "I reviewed the class `ChartView` and the cache. The former is absent from this module. It is back.",
+        ):
+            with self.subTest(body=body):
+                mentions = [m for name, _, _, m in iter_document_mentions(body) if name == "ChartView"]
+                self.assertEqual([m["category"] for m in mentions], ["reference"])
+
+    def test_ordinal_needs_one_matching_declaration_and_preserves_precedence(self):
+        body = "Revisei a classe `QueueView` e a tabela. A primeira não existe neste módulo."
+        issue = self.build(body)["QueueView"]
+        self.assertEqual(issue["reason"], "not_found")
+        self.assertFalse(self.conflicts)
+        self.write("src/view.py", "class QueueView:\n    pass")
+        for text in (
+            body.replace("a classe", "a interface"),
+            body + "\nUse `QueueView` ao abrir o painel.",
+            "---\nrelated_anchors:\n  - QueueView\n---\n" + body,
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(self.build(text))
+                self.assertFalse(self.conflicts)
+                self.assertEqual(self.impacted("QueueView"), [self.doc["path"]])
+        self.write("src/other.py", "class QueueView:\n    pass")
+        self.assertFalse(self.build(body))
+        self.assertFalse(self.conflicts)
+        self.assertEqual(len(self.doc["code_anchors"]), 2)
 
     def test_compound_absence_checks_the_final_state_scope_and_kind(self):
         self.write("src/main/java/LabelStore.java", "public class LabelStore {}")

@@ -395,18 +395,20 @@ It signaled 12 of 20 risks that varied familiar checks and 1 of 20
 that required additional reasoning. No compatible example raised an alarm,
 but 19 were inconclusive.
 
-[Rechecking those same cases](benchmarks/README.md#checking-concrete-draft-examples)
-in the development checkout gives **36 direct detections and 39 including
-advisories**. The draft checker catches a fare of 21 for seven rides when
-the first two are free and each additional ride costs three.
+[Rechecking those same cases](benchmarks/README.md#resolving-ordinal-references)
+in the development checkout gives **37 direct detections and 40 including
+advisories**. The [draft checker](benchmarks/README.md#checking-concrete-draft-examples)
+catches a fare of 21 for seven rides when the first two are free and
+each additional ride costs three.
 The [PR checks](benchmarks/README.md#checking-returns-and-proposed-quantities)
 catch a Go method that returns 24 for one specific request even though
 the maximum stays at 20. They also catch a TypeScript method that computes
 a capped value and then returns the original request. The
-[symbol checks](benchmarks/README.md#checking-compound-absence-claims)
-catch 9 of 10 contradictions. None of the 40 controls raised an alarm
+[symbol checks](docs/retrieval-model.md#ordinal-references)
+catch all 10 contradictions, including a claim that the first of two
+subjects is absent from a module. None of the 40 controls raised an alarm
 and three remained inconclusive. Run
-`python -m scripts.benchmark --dataset generalization-v3` to inspect the misses.
+`python -m scripts.benchmark --dataset generalization-v3` to inspect the results.
 
 ## Spec-driven development
 

@@ -337,8 +337,31 @@ package clause. Joint denials need two identifiers sharing a declaration
 predicate and a code location. A quoted removal needs both confirmation
 and a statement of current absence. The verdict can follow on the next
 line. A two-event history needs a single subject and an explicit final
-state. Review longer histories and indirect references such as “the first
-of the two” manually.
+state. Review longer histories manually.
+
+### Ordinal references
+
+A short review or comparison can introduce two subjects, followed by
+a statement that one is absent from a code location. Both subjects count
+in reading order, even when only one names an indexed declaration.
+
+| Document text | Result if both classes exist |
+|---|---|
+| Revisei a classe `OrderView` e a fila local. A primeira não existe neste módulo. | Possible contradiction for `OrderView` |
+| Revisei a classe `OrderView` e a fila local. A segunda não existe neste módulo. | The queue is the second subject. `OrderView` stays linked. |
+| We compared the class `OrderView` and the class `ItemView`. The latter is missing from this module. | Possible contradiction for `ItemView`. `OrderView` stays linked. |
+
+The development checkout recognizes `primeiro` and `segundo` with
+Portuguese gender agreement, and `first`, `second`, `former` and `latter`
+in English. The selected subject must name a declaration and its kind.
+A warning requires a unique matching declaration in the same repository.
+Otherwise the ordinal alone leaves ordinary resolution in place. Explicit
+anchors and independent references retain their precedence.
+
+Keep the two sentences together, with the denial at the end of the
+paragraph. A single line break between sentences is allowed and both
+lines appear in the evidence. Questions, qualifications, additional
+subjects, ambiguous pronouns and later corrections require manual review.
 
 Run `contractmesh sync` after updating. The first sync refreshes an older
 index even if no workspace files changed.
@@ -387,8 +410,8 @@ field. A style comparison such as “estilos em `panel.css` (espelho de
 `EmptyPanel`)” describes a visual reference. Each document keeps its
 own interpretation.
 
-When all mentions are contextual, the reference stays in the diagnostic
-totals with `reason: context_only`. It creates no code or test link, does
+When all mentions are contextual, the reference normally stays in the
+diagnostic totals with `reason: context_only`. It creates no code or test link, does
 not consume supplemental anchor capacity and cannot cause reverse links
 in `impact_analysis`. A curated anchor remains independently searchable.
 Use `contractmesh doctor --symbols --json` to inspect `contexts`. Entries

@@ -449,6 +449,57 @@ def _timeline(right: str) -> str | None:
     return None
 
 
+# Only a short, neutral comparison may introduce an ordinal. The other
+# subject occupies its position even if it is plain prose with no code link.
+_REVIEW = re.compile(
+    r"(?:(?P<pt>revisei|revisamos|analisei|analisamos|comparei|comparamos|examinei|examinamos)|"
+    r"(?:i|we) (?:reviewed|examined|compared|checked)) ", re.I
+)
+_ORDINAL_PT = re.compile(
+    rf"(?P<article>[ao]) (?P<rank>primeir|segund)(?P=article) "
+    rf"(?:não existe(?: mais)?|está ausente|continua ausente) (?:no|neste|nesse) {_CODE_PT}", re.I
+)
+_ORDINAL_EN = re.compile(
+    rf"the (?P<rank>first|second|former|latter) "
+    rf"(?:does not exist in|is (?:missing|absent) (?:from|in)) (?:the|this|our) {_CODE_EN}", re.I
+)
+_ORDINAL_START = re.compile(r"(?:[ao] (?:primeir[ao]|segund[ao])|the (?:first|second|former|latter))\b", re.I)
+_PEER_NOUN = r"(?-i:[a-zà-öø-ÿ]+(?: [a-zà-öø-ÿ]+)?)"
+_PEER_PT = re.compile(rf"[ao] (?:{_KIND_PT} {_OTHER_NAME}|{_PEER_NOUN})", re.I)
+_PEER_EN = re.compile(rf"the (?:{_KIND_EN} {_OTHER_NAME}|{_PEER_NOUN})", re.I)
+
+
+def _ordinal_subject(review: re.Match, right: str) -> str | None:
+    """Bind a scoped denial to this mention only when its position is explicit."""
+    tail, stop, fact = right.partition(". ")
+    pt = bool(review["pt"])
+    ordinal = (_ORDINAL_PT if pt else _ORDINAL_EN).fullmatch(fact)
+    if not stop or not ordinal:
+        return None
+    # The current name is between 'left' and 'tail'. For the second
+    # subject, the period must immediately follow that name.
+    left = review.string[review.end():]
+    join = "e " if pt else "and "
+    if ordinal["rank"].lower() in {"primeir", "first", "former"}:
+        if not tail.lower().startswith(join):
+            return None
+        subject, peer = left, tail[len(join):]
+    else:
+        peer, sep, subject = left.rpartition(" " + join)
+        if tail or not sep:
+            return None
+    if not (_PEER_PT if pt else _PEER_EN).fullmatch(peer):
+        return None
+    if pt:
+        if not re.fullmatch(r"a (?:classe|interface|função|struct)|o tipo", subject, re.I):
+            return None
+        if subject[0].lower() != ordinal["article"].lower():
+            return None
+    elif not re.fullmatch(rf"the {_KIND_EN}", subject, re.I):
+        return None
+    return subject
+
+
 def _compound_claim(prefix: str, after: str, details: dict | None) -> str | None:
     """Require a complete proposition and one local declaration for each subject."""
     prior, _, before = prefix.rpartition("\n")
@@ -462,7 +513,11 @@ def _compound_claim(prefix: str, after: str, details: dict | None) -> str | None
     left = " ".join(sentences[-1].lstrip(" \t#*-").split())
     line, _, rest = after.partition("\n")
     report = _REPORT.fullmatch(left)
-    continued = bool(report and re.match(r"[ \t]*(?:verification|verificação):", rest, re.I))
+    review = _REVIEW.match(left)
+    continued = bool(
+        (report and re.match(r"[ \t]*(?:verification|verificação):", rest, re.I))
+        or (review and line.rstrip().endswith(".") and _ORDINAL_START.match(rest.lstrip(" \t")))
+    )
     if continued:
         extra, _, rest = rest.partition("\n")
         line += "\n" + extra
@@ -477,14 +532,21 @@ def _compound_claim(prefix: str, after: str, details: dict | None) -> str | None
     claim = {}
     if not right and (exception := _EXCEPT_FILE.fullmatch(left)):
         claim["excluded_file"] = exception["file"]
+    elif review:
+        # Require a paragraph-final conclusion. A heading cannot introduce
+        # a pair across lines, and further prose could retract the denial.
+        if follow or before.lstrip().startswith("#"):
+            return None
+        subject = _ordinal_subject(review, right)
+        if not subject:
+            return None
+        claim["ordinal"] = True
     elif report:
         verdict = _VERDICT.fullmatch(right)
         if not verdict or verdict["close"] != _CLOSE_QUOTE[report["open"]]:
             return None
         if not _REMOVED.fullmatch(verdict["claim"]):
             return None
-        if continued:
-            claim["continued"] = True
     elif denial := _DENIAL.fullmatch(left):
         subject = denial["subject"] or ""
         if not _EXISTENCE.fullmatch(right):
@@ -499,6 +561,8 @@ def _compound_claim(prefix: str, after: str, details: dict | None) -> str | None
 
     if details is not None:
         details.update(claim, local_scope=True)
+        if continued:
+            details["continued"] = True
         if kind := _subject_kind(subject):
             details["declaration_kind"] = kind
     return "absence"
@@ -654,6 +718,10 @@ def context_issue(doc: dict, name: str, category: str, matches: list[Candidate],
                     lines.add(mention["line"] + 1)
     if paths:
         issue.update(candidates=sorted(paths), possible_contradiction=True, claim_lines=sorted(lines))
+    elif all(m.get("ordinal") for m in doc["symbol_mentions"][name]):
+        # An indirect denial without corroborating evidence must not hide
+        # ordinary links, ambiguous declarations or an unresolved name.
+        return None
     elif len(exact) == 1 and exact[0].declaration_kind and exact[0].repo == doc["repo"]:
         # A declaration of another kind or in another location is compatible.
         return None
