@@ -377,9 +377,12 @@ For a Java declaration split after `=`, cite both the line naming the
 constant and the line with its value. For example, `MAX_SIZE =` followed
 by `1_000;` can support `MAX_SIZE = 1000`. For [bounded arithmetic](pull-requests.md#integer-limits),
 cite the declaration and every line containing an operand. The verifier
-reads the source again. Python `95 // 4` yields 23. In a TypeScript
-`.ts` file, `0x10 * 3` supports a value of 48. A single-line Java
-declaration with `120 - 60` supports 60. Multiline Java
+reads the source again. Python `95 // 4` yields 23. A Go declaration
+`const MAX_SIZE int = 0b101_0000` supports a value of 80. In a TypeScript
+`.ts` file, `const MAX_BYTES = 4 * (2 + 5);` supports a value of 28.
+To check a claim that `data.length >= 28` triggers `RangeError`, cite
+both the declaration and the guard. A single-line Java declaration
+with `120 - 60` supports 60. Multiline Java
 subtraction and Python `120 / 2` leave the value unknown. Drafts
 still require a unique declaration and do not resolve calls or reassignments.
 Keep exceptions and business context in the draft even when they need

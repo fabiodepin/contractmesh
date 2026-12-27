@@ -89,17 +89,75 @@ class IntegerLiteralTests(unittest.TestCase):
                 self.check_readers("ts", f"export const MAX_SIZE: number = {expr};", expected, expected)
         self.check_readers("ts", "const MAX_SIZE = 0xA\n * 7", 70, 70, lines=(1, 2))
 
+    def test_typescript_sums_obey_precedence_and_grouping_in_each_reader(self):
+        for expr, expected in (
+            ("2 * 9 + 1", 19), ("3 + 4 * 7", 31), ("(3 + 4) * 7", 49),
+            ("7 * (0x10 + 2)", 126), ("1 + 2 * (3 + 4) + 5", 20),
+            ("0x10 /* base */ + 0X04", 20), ("999999998 + 1", 999_999_999),
+        ):
+            with self.subTest(expr=expr):
+                self.check_readers("ts", f"export const MAX_SIZE: number = {expr};", expected, expected)
+
+    def test_typescript_computed_guard_requires_the_definition_and_use(self):
+        path = "Upload.ts"
+        lines = ["const MAX_BYTES = 4 * (2 + 5);",
+                 "if (data.length >= MAX_BYTES) throw new RangeError();"]
+        for limit, refs, expected in (
+            (27, [1, 2], "contradicted"), (28, [1, 2], "supported"),
+            (28, [2], "insufficient_evidence"), (28, [1], "insufficient_evidence"),
+        ):
+            with self.subTest(limit=limit, refs=refs):
+                citations = [f"S1:{n}" for n in refs]
+                rule = {"text": f"data.length >= {limit} triggers RangeError", "citations": citations}
+                result, = verify_rules([rule], {"path": path, "kind": "implementation"}, lines)["rules"]
+                self.assertEqual(result["status"], expected)
+                self.assertEqual(result["evidence"], citations if len(refs) == 2 else [])
+
     def test_typescript_requires_a_complete_bounded_number_expression(self):
         for expr in (
             "0x", "0x10n", "0x10L", "0x1_0", "0x3b9aca00", "0x10 as number", "0x10\n + 5",
             "0x10 ** 2", "1 << 2", "8 - 3", "2 * rate", "2 * getSize()", "2 * '9'",
-            "2 * 3.5", "2 * 3n", "2 * -3", "2 *", "2 * 9 + 1", "2 * 9\n * factor",
+            "2 * 3.5", "2 * 3n", "2 * -3", "2 *", "2 * 9\n * factor",
+            "7 + '5'", "'5' + 7", "7 + `2` + 4", "7 + 2n", "7 + cost()", "7 + OTHER",
+            "7 +", "+7", "7 ++ 2", "(7 + 2", "7 + 2)", "7 + 2\n * 3", "7 + 2\n + suffix",
+            "(999999999 + 1) * 0", "1+" * 8 + "1", "(((((1 + 2)))))",
             "500000000 * 2 * 0", "1*" * 8 + "1", "(((((2 * 9)))))",
         ):
             with self.subTest(expr=expr):
                 self.check_readers("ts", f"const MAX_SIZE = {expr};", None, 16)
         self.check_readers("ts", "const MAX_SIZE = 0x10;\nconst MAX_SIZE = 2 * n;", None, 16)
         self.check_readers("js", "const MAX_SIZE = 0x10 * 2;", None, 32)
+
+    def test_go_integer_constants_accept_binary_literals_with_or_without_a_type(self):
+        for declaration, expected in (
+            ("MAX_SIZE = 0b1010", 10), ("MAX_SIZE int = 0B_1010_0101", 165),
+            ("MAX_SIZE uint16 = 0b1111_0000", 240), ("MAX_SIZE int8 = 127", 127),
+            ("MAX_SIZE byte = 0b11111111", 255), ("MAX_SIZE uint32 = 999999999", 999_999_999),
+            ("MAX_SIZE int64 = 0b0", 0), ("MAX_SIZE /* size */ int = 42", 42),
+        ):
+            with self.subTest(declaration=declaration):
+                self.check_readers("go", f"package app\nconst {declaration} // units", expected,
+                                   expected, lines=(2,))
+
+    def test_go_binary_requires_a_complete_literal_and_a_representable_integer_type(self):
+        for kind, token in (
+            ("int", "0b"), ("int", "0b_"), ("int", "0b__1"), ("int", "0b1_"),
+            ("int", "0b1__0"), ("uint", "0b102"), ("int", "0b11L"), ("int", "0b11 + 1"),
+            ("int", "0b11 << 2"), ("int", "0b1.1"), ("int", "0b1i"), ("int", "iota"),
+            ("int8", "0b10000000"), ("byte", "256"), ("uint16", "65536"),
+            ("float64", "0b11"), ("Count", "3"), ("uint64", bin(1_000_000_000)),
+            ("int", "0B" + "0" * 64 + "1"),
+        ):
+            with self.subTest(kind=kind, token=token):
+                self.check_readers("go", f"const MAX_SIZE {kind} = {token}", None, 3)
+        self.check_readers("go", "const MAX_SIZE = 3\nconst MAX_SIZE int = 0b11", None, 3)
+        self.check_readers("go", "const MAX_SIZE = 3\nconst MAX_SIZE Count = 3", None, 3)
+        self.check_readers("ts", "const MAX_SIZE = 0b11;", None, 3)
+        for path, source in (("App.ts", "const MAX_SIZE int = 3;"), ("App.go", "var MAX_SIZE int = 0b11"),
+                             ("App.go", "var s = `\nconst MAX_SIZE int = 0b11\n`")):
+            with self.subTest(path=path, source=source):
+                self.assertFalse(_literals(path, source))
+                self.assertFalse(list(extract(path, source, "App", False, set())))
 
     def test_java_binary_subtraction_preserves_precedence_and_bounds(self):
         for expr, expected in (

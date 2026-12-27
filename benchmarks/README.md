@@ -429,7 +429,7 @@ received ordinary symbol links. Another 15 received no decisive assessment.
 
 ### Checking compound absence claims
 
-The development checkout changes five more outcomes from `linked` to
+At `40e06c0` five more outcomes changed from `linked` to
 `contradiction`. The [compound claim checks](../docs/retrieval-model.md#compound-absence-claims)
 compare each statement with a unique indexed declaration in the document's
 repository. The other 75 outcomes are unchanged.
@@ -442,13 +442,29 @@ repository. The other 75 outcomes are unchanged.
 | `scanner-timeline` | After a return and a second removal the class is described as still absent. | The class returned and remains present. |
 | `scanner-negation` | The author denies that the class still exists in the codebase. | The author denies its removal. |
 
-The same 40 pairs now yield **21 direct detections and 24 including
-advisories**. The check separates 21 pairs, including 9 of the 10 symbol
-pairs. Coverage stays at 44/80. All 40 controls retain their previous
-outcomes, with zero alarms and 18 inconclusive results. Of the 16 risks
-without a signal, 15 remain inconclusive. In `trail-referent` the document
+That run yielded **21 direct detections and 24 including advisories**.
+It separated 21 pairs, including 9 of the 10 symbol pairs. Coverage
+stayed at 44/80 with zero alarms and 18 inconclusive controls.
+
+### Checking computed and typed limits
+
+The [integer reader](../docs/pull-requests.md#integer-limits) is shared
+by PR checks and [draft verification](../docs/bootstrap-with-ai.md).
+Three previously inconclusive pairs now have decisive outcomes on both
+sides. The other 74 inputs retain their results.
+
+| Pair | Risk | Compatible control |
+|---|---|---|
+| `panel-product` | `(6 + 3) * 5` allows 45 cells, exceeding the cap of 42. | `(6 + 2) * 5` allows 40. |
+| `harbor-base` | The Go constant `const MAX_BERTHS int = 0b10101` allows 21 berths, exceeding the cap of 20. | `0b10011` allows 19. |
+| `sweep-inclusive` | The draft says the first rejected length is 23. The guard uses `>=` and the limit is `3 * (2 + 6)`. | The draft identifies 24 and cites both the declaration and guard. |
+
+The development checkout detects **24/40 risks directly and 27/40
+including advisories**. It assesses 50/80 inputs and separates 24 pairs.
+No control raised an alarm and 15 remained inconclusive. Of the 13 risks
+without a signal, 12 remain inconclusive. In `trail-referent` the document
 uses an ordinal to refer back to one of two subjects. Both versions still
-link to the class.
+link to the class. These scores measure progress on the same known cases.
 
 ## Comparing future changes
 

@@ -393,14 +393,13 @@ that required additional reasoning. No compatible example raised an alarm,
 but 19 were inconclusive.
 
 [Rechecking those same cases](benchmarks/README.md#rechecking-shared-totals-and-java-returns)
-in the development checkout gives **21 direct detections and 24 including
-advisories**. The PR check catches a proposal that splits 43 cells across
-two sections sharing a 42-cell limit and a Java return that adds one after
-applying a cap. The [symbol checks](benchmarks/README.md#checking-scoped-absence-claims)
-catch 9 of 10 contradictions. For example, if `orders.go` declares `Order`,
-“Outside `legacy.go`, no file in this package declares `Order`” triggers
-a warning. [Excluding `orders.go` itself](benchmarks/README.md#checking-compound-absence-claims)
-keeps the link. None of the 40 controls raised an alarm and 18 remained
+in the development checkout gives **24 direct detections and 27 including
+advisories**. The [integer checks](benchmarks/README.md#checking-computed-and-typed-limits)
+now distinguish `(6 + 3) * 5` from `(6 + 2) * 5` in a TypeScript PR with
+a 42-cell cap. Strict mode blocks 45 and accepts 40. The
+[symbol checks](benchmarks/README.md#checking-compound-absence-claims)
+catch 9 of 10 contradictions, including a claim that excludes the
+wrong Go file. None of the 40 controls raised an alarm and 15 remained
 inconclusive. Run
 `python -m scripts.benchmark --dataset generalization-v3` to inspect the misses.
 

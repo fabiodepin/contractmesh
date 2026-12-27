@@ -23,6 +23,11 @@ _ASSIGNMENT = re.compile(
     r"^\s*((?:(?:public|private|protected|static|final|const|export|internal|int|long|var|val)\s+)*)"
     r"([A-Z][A-Z0-9_]{2,})\s*(?::\s*(?:int|number))?\s*=(?!=|>)\s*(.*)$"
 )
+# Keep unknown types visible as unsupported declarations, including duplicates.
+_GO_TYPED_CONST = re.compile(
+    r"^\s*const\s+([A-Z][A-Z0-9_]{2,})\s+([a-zA-Z_]\w*)\s*=(?!=|>)\s*(.*)$"
+)
+_GO_BINARY = re.compile(r"0[bB](?:_?[01])+")
 _DECIMAL = re.compile(r"0|[1-9][0-9]{0,8}")
 _JAVA = re.compile(
     r"(?:[0-9](?:_*[0-9])*|0[xX][a-fA-F0-9](?:_*[a-fA-F0-9])*|0[bB][01](?:_*[01])*)[Ll]?"
@@ -30,13 +35,18 @@ _JAVA = re.compile(
 _CONTINUATION = re.compile(r"[-+*/%&|^<>=!?:.,(\[]|(?:as|in|instanceof|satisfies)\b")
 _MAX_LOOKAHEAD = 32
 _MAX_VALUE = 999_999_999
+# Wider Go integer types can represent every value in the reader's range.
+_GO_MAX = {
+    **dict.fromkeys(("int", "uint", "int32", "uint32", "int64", "uint64", "uintptr", "rune"), _MAX_VALUE),
+    "int8": 127, "uint8": 255, "byte": 255, "int16": 32_767, "uint16": 65_535,
+}
 _MAX_EXPRESSION = 256
 _MAX_TERMS = 8
 _MAX_DEPTH = 4
 _PRECEDENCE = {
     "py": {"<<": 1, ">>": 1, "+": 2, "*": 3, "//": 3},
     "java": {"+": 2, "-": 2, "*": 3},
-    "ts": {"*": 3},
+    "ts": {"+": 2, "*": 3},
 }
 _TOKEN = re.compile(r"[0-9][a-zA-Z0-9_]*|[A-Z][A-Z0-9_]*|<<|>>|//|\S")
 
@@ -53,6 +63,8 @@ def _integer_value(path: str, token: str) -> int | None:
         if digits.startswith("0") and digits.isdecimal():
             base = 8
     elif path.endswith(".py") and re.fullmatch("[0-9][a-zA-Z0-9_]*", token):
+        digits = token
+    elif path.endswith(".go") and _GO_BINARY.fullmatch(token):
         digits = token
     elif path.endswith(".ts") and re.fullmatch(r"0[xX][0-9a-fA-F]+", token):
         digits = token
@@ -96,8 +108,8 @@ def integer_expression(path: str, expression: str, *, multiline: bool = False,
         token = next(tokens, "")
         while (precedence := operators.get(token, 0)) >= minimum:
             op = token
-            # Keep abstaining on Java subtraction across declaration/operand lines.
-            if op == "-" and multiline:
+            # Require a single line for Java subtraction and TypeScript addition.
+            if multiline and (op == "-" or (op == "+" and path.endswith(".ts"))):
                 return None
             token = next(tokens, "")
             # Operators at the same precedence associate left to right.
@@ -170,13 +182,20 @@ def assignments(path: str, lines: list[str]) -> Iterator[Assignment]:
             depth += _nesting(line)
             if nested:
                 continue
-        match = _ASSIGNMENT.fullmatch(line)
-        if not match:
+        maximum = _MAX_VALUE
+        if path.endswith(".go") and (typed := _GO_TYPED_CONST.fullmatch(line)):
+            name, kind, rhs = typed.groups()
+            modifiers = "const"
+            maximum = _GO_MAX.get(kind)
+        elif match := _ASSIGNMENT.fullmatch(line):
+            modifiers, name, rhs = match.groups()
+        else:
             continue
-        modifiers, name, rhs = match.groups()
         expression, locations = _expression(path, lines, index, rhs)
         constant = path.endswith(".py") or bool(re.search(r"\b(?:const|final|val)\b", modifiers))
         value = None
-        if expression.endswith(";") or not path.endswith((".java", ".php")):
+        if maximum is not None and (expression.endswith(";") or not path.endswith((".java", ".php"))):
             value = integer_expression(path, expression.removesuffix(";").strip(), multiline=len(locations) > 1)
+            if value is not None and value > maximum:
+                value = None
         yield Assignment(name, value, locations, constant, expression)

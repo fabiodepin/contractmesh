@@ -776,7 +776,10 @@ class PullRequestTests(unittest.TestCase):
         source = "const MAX_ITEMS: number = {};\nexport class ExampleService {{}}\n"
         self.write(path, source.format("0x50"))
         base = self.commit()
-        for expr, expected, status in (("9 * 10", 90, "blocked"), ("0X10 * 4", 64, "passed")):
+        for expr, expected, status in (
+            ("9 * 10", 90, "blocked"), ("0X10 * 4", 64, "passed"),
+            ("(7 + 2) * 10", 90, "blocked"), ("7 + 2 * 10", 27, "passed"),
+        ):
             with self.subTest(expr=expr):
                 self.write(path, source.format(expr))
                 self.commit()
@@ -784,6 +787,29 @@ class PullRequestTests(unittest.TestCase):
                 self.assertEqual(report["status"], status)
                 comparison, = report["code_limits"]
                 self.assertEqual((comparison["previous"], comparison["value"]), (80, expected))
+
+    def test_go_typed_limits_compare_both_revisions_and_keep_unreadable_values_as_gaps(self):
+        (self.root / CODE).unlink()
+        self.write("contractmesh.yml", self.read("contractmesh.yml").replace(
+            "  include:", "  include:\n    - internal/sample/**"))
+        path = "internal/sample/ExampleService.go"
+        source = "package sample\nconst MAX_ITEMS int = {}\ntype ExampleService struct{{}}\n"
+        self.write(path, source.format("0b101_0000"))
+        base = self.commit()
+        for expr, expected in (("0B1010001", 81), ("0b1001111", 79), ("0b10 + 1", None)):
+            self.write(path, source.format(expr))
+            self.commit()
+            for strict in (False, True):
+                with self.subTest(expr=expr, strict=strict):
+                    report = check_pull_request(self.root, base, fail_on_conflict=strict)
+                    if expected is None:
+                        self.assertEqual((report["status"], report["comparisons"]), ("not_assessed", 0))
+                        gap, = report["coverage"]["paths"][0]["gaps"]
+                        self.assertEqual(gap["reason"], "unsupported_expression")
+                        continue
+                    check, = report["code_limits"]
+                    self.assertEqual((check["previous"], check["value"], check["line"]), (80, expected, 2))
+                    self.assertEqual(report["status"], "passed" if expected < 80 else "blocked" if strict else "review")
 
     def test_sum_in_baseline_and_change_with_a_compatible_proposal(self):
         self.write(CODE, self.read(CODE).replace("= 80", "= 40 + 40"))

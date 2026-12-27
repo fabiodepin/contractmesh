@@ -72,8 +72,16 @@ In the development checkout, the engine checks both revisions without
 running project code. Operators follow the language's precedence rules.
 
 - In TypeScript `.ts` files, the reader accepts decimal and hexadecimal
-  integers and multiplication. For example, `0x10 * 3` yields 48. Numeric
-  separators, BigInt suffixes and other operators leave a gap.
+  integers, multiplication and single-line addition. For example,
+  `3 + 4 * 7` yields 31 and `(3 + 4) * 7` yields 49. Sums spanning
+  operand lines, string concatenation, numeric separators, BigInt suffixes
+  and other operators leave a gap.
+- In Go, a single `const` declaration can specify a built-in integer type.
+  The reader accepts decimal and binary literals. For example,
+  `const MAX_ITEMS int = 0b101_0000` yields 80. Binary literals accept
+  `0b` or `0B` with an optional underscore after the prefix or between
+  digits. An unknown type, a value outside its type's range or a computed
+  expression leaves a gap.
 - Java supports addition and multiplication. Binary subtraction requires
   the declaration name and all operands on the same line. For example,
   `100 - 5 * 6` yields 70. In Java `//` starts a comment.
