@@ -66,6 +66,36 @@ class InlineLimitTests(unittest.TestCase):
             with self.subTest(token=token):
                 self.assertIsNone(change(original, token))
 
+    def test_removed_java_field_requires_a_unique_unchanged_read_site(self):
+        path = "Fetch.java"
+        field = "    private static final int MAX_COUNT = 40;\n"
+        before = ("class Fetch {\n" + field + "    int read(int count, boolean enabled) {\n"
+                  "        return Math.min(count, MAX_COUNT);\n    }\n}\n")
+
+        def inline(source, literal="0x29"):
+            return source.replace(field, "").replace(", MAX_COUNT);", f", {literal});")
+
+        def check(source, after):
+            return inlined_java_limit(path, source, after, _literals(path, source))
+
+        hit = check(before, inline(before))
+        self.assertEqual((hit["owner"], hit["method"], hit["value"]), ("Fetch", "read", 41))
+        self.assertEqual((hit["declaration_line"], hit["baseline_line"], hit["line"]), (2, 4, 3))
+        for head in (inline(before, "bad"), inline(before, "41 + 1"), inline(before, "0xFFFFFFFF"),
+                     inline(before).replace("count,", "other,"), inline(before).replace("read", "fetch"),
+                     inline(before).replace("min(", "max("), inline(before).replace("int count", "long count")):
+            with self.subTest(head=head):
+                self.assertIsNone(check(before, head))
+        for source in (before.replace("boolean enabled", "int extra"),
+                       before.replace("boolean enabled", "boolean MAX_COUNT"),
+                       before.replace("int read", "int copy() { return MAX_COUNT; }\n    int read"),
+                       before.replace("int read", "int read(int n) { return n; }\n    int read"),
+                       before.replace("int read", "Object Math;\n    int read"),
+                       before.replace("count, MAX_COUNT", "other, MAX_COUNT"),
+                       "import custom.*;\n" + before):
+            with self.subTest(source=source):
+                self.assertIsNone(check(source, inline(source)))
+
 
 class EnforcementTests(unittest.TestCase):
     TS = ("export const MAX_COUNT = 40;\nexport class PageService {\n"
@@ -239,6 +269,38 @@ class EnforcementTests(unittest.TestCase):
                 within, = self.check(self.TS, after, context="Inputs range from 0 to 40.")[0]
                 self.assertFalse(within["potential_conflict"])
 
+    def test_typescript_shadow_checks_only_the_immutable_bound_read_by_this_method(self):
+        for expr, value in (("0x29", 41), ("3 * (15 - 2)", 39), ("40", 40)):
+            after = self.TS.replace("    return", f"    const MAX_COUNT: number = {expr};\n    return")
+            for high in (40, 60):
+                with self.subTest(expr=expr, high=high):
+                    checks, gaps = self.check(self.TS, after, context=f"Requests range from 0 to {high}.")
+                    self.assertFalse(gaps)
+                    check, = checks
+                    self.assertEqual((check["binding_line"], check["line"], check["baseline_line"]), (4, 5, 4))
+                    self.assertEqual((check["binding_scope"], check["binding_value"]), ("local", value))
+                    self.assertEqual(check["potential_conflict"], value > 40 and high > 40)
+                    if check["potential_conflict"]:
+                        self.assertEqual(check["counterexample"], {"input": 41, "returned": 41})
+
+    def test_typescript_shadow_abstains_on_ambiguity_or_a_different_method(self):
+        after = self.TS.replace("    return", "    const MAX_COUNT = 49;\n    return")
+        for head in (after.replace("const MAX_COUNT = 49", "let MAX_COUNT = 49"),
+                     after.replace("49", "getLimit()"), after.replace("49", "MAX_COUNT + 9"),
+                     after.replace("49", "'49'"), after.replace("49", "49; mutate()"),
+                     after.replace("49", "49;\n    const MAX_COUNT = 52"),
+                     after.replace("take(", "fetch("), after.replace("size: number", "other: number"),
+                     after.replace("size, MAX_COUNT", "size, Other.MAX_COUNT"),
+                     after.replace("MAX_COUNT = 40", "MAX_COUNT = 38"),
+                     after.replace("const MAX_COUNT = 49", "const MAX_COUNT: string = 49"),
+                     after.replace("return Math.min", "return Math.max"),
+                     after.replace("    const MAX_COUNT = 49;\n    return", "    return").replace(
+                         "  take", "  other() {\n    const MAX_COUNT = 49;\n  }\n  take")):
+            with self.subTest(head=head):
+                checks, gaps = self.check(self.TS, head)
+                self.assertFalse(checks)
+                self.assertTrue(gaps)
+
     def test_typescript_uncertain_local_or_cap_leaves_a_gap(self):
         for body in (
             "let capped = Math.min(size, MAX_COUNT);\n    return capped;",
@@ -401,6 +463,29 @@ class RenameEvidenceTests(unittest.TestCase):
         ):
             with self.subTest(after=after[:80]):
                 self.assertIsNone(self.infer(CODE, before, after))
+
+    def test_typescript_rename_needs_a_unique_module_const_and_matching_read(self):
+        before = EnforcementTests.TS
+        after = before.replace("MAX_COUNT", "PAGE_CAP").replace("40", "5 * (10 - 1)")
+        finding = self.infer("PageService.ts", before, after)
+        self.assertEqual((finding["name"], finding["new_name"], finding["value"]), ("MAX_COUNT", "PAGE_CAP", 45))
+        self.assertEqual(finding["uses"], [{"baseline_line": 4, "line": 4}])
+        for head in (after.replace("const", "let"), after.replace("min", "max"),
+                     after.replace("size, PAGE_CAP", "size, obj.PAGE_CAP"),
+                     after.replace("take(", "load("), after.replace("size, PAGE_CAP", "size, PAGE_CAP + 1"),
+                     after.replace("10 - 1", "10 - delta"), after.replace("5 * (10 - 1)", "5 * (10 - 11)"),
+                     after.replace("    return", "    const PAGE_CAP = 45;\n    return"),
+                     after + "const OTHER = 123;\n", after + "log(PAGE_CAP);\n"):
+            with self.subTest(head=head):
+                self.assertIsNone(self.infer("PageService.ts", before, head))
+        for source in ("import { Math } from 'custom';\n" + before,
+                       before.replace("size, MAX_COUNT", "size, obj.MAX_COUNT"),
+                       before.replace("const MAX_COUNT", "let MAX_COUNT"),
+                       before.replace("return Math.min", "throw Math.min"),
+                       before.replace("const MAX_COUNT", "const MAX_COUNT: any"),
+                       before.replace("return Math.min(size, MAX_COUNT);", "return size; // MAX_COUNT")):
+            with self.subTest(source=source):
+                self.assertIsNone(self.infer("PageService.ts", source, source.replace("MAX_COUNT", "PAGE_CAP")))
 
     def test_java_field_requires_simple_reads_without_shadowing(self):
         before = ("class ExampleService {\n    private static final int MAX_ITEMS = 80;\n"
@@ -823,6 +908,103 @@ class PullRequestTests(unittest.TestCase):
             report = check_pull_request(self.root, base, fail_on_conflict=True)
             self.assertFalse(report["code_limits"])
             self.assertEqual(report["status"], "not_assessed")
+
+    def test_removed_field_compares_the_java_literal_once_and_honors_input_ranges(self):
+        (self.root / CODE).unlink()
+        path = "src/main/java/ExampleService.java"
+        field = "    private static final int MAX_ITEMS = 80;\n"
+        source = ("public class ExampleService {\n" + field + "    int take(int n, boolean enabled) {\n"
+                  "        return Math.min(n, MAX_ITEMS);\n    }\n}\n")
+        rule = self.read(RULE)
+        for high in (80, 120):
+            self.write(RULE, rule + f"Requests are integers from 0 to {high}.\n")
+            self.write(path, source)
+            base = self.commit()
+            for token, value in (("0x51", 81), ("0117", 79), ("80", 80)):
+                with self.subTest(high=high, token=token):
+                    self.write(path, source.replace(field, "").replace("n, MAX_ITEMS", "n, " + token))
+                    self.commit()
+                    report = check_pull_request(self.root, base, fail_on_conflict=True)
+                    risk = value > 80 and high > 80
+                    self.assertEqual(report["status"], "blocked" if risk else "passed")
+                    self.assertEqual((report["comparisons"], report["potential_conflicts"]), (1, int(risk)))
+                    item, = report["code_limits"]
+                    self.assertTrue(item["declaration_removed"])
+                    self.assertEqual((item["line"], item["declaration_line"], item["value"]), (3, 2, value))
+                    self.assertEqual(item["input_range"]["max"], high)
+                    self.assertFalse(report["inferred_renames"])
+                    self.assertFalse(report["limit_enforcement"])
+
+    def test_inlined_lower_bound_needs_a_reachable_violation(self):
+        (self.root / CODE).unlink()
+        path = "src/main/java/ExampleService.java"
+        field = "    static final int MIN_ITEMS = 8;\n"
+        source = ("public class ExampleService {\n" + field + "    int take(int n) {\n"
+                  "        return Math.max(n, MIN_ITEMS);\n    }\n}\n")
+        rule = self.read(RULE).replace("Maximum 80 (`MAX_ITEMS`)", "Minimum 8 (`MIN_ITEMS`)")
+        for domain, expected in (("0 to 20", "blocked"), ("8 to 20", "passed"), ("30 to 20", "not_assessed")):
+            with self.subTest(domain=domain):
+                self.write(RULE, rule + f"Requests range from {domain}.\n")
+                self.write(path, source)
+                base = self.commit()
+                self.write(path, source.replace(field, "").replace("n, MIN_ITEMS", "n, 6"))
+                self.commit()
+                report = check_pull_request(self.root, base, fail_on_conflict=True)
+                self.assertEqual(report["status"], expected)
+                if expected == "not_assessed":
+                    self.assertFalse(report["comparisons"])
+                    gap, = report["coverage"]["paths"][0]["gaps"]
+                    self.assertEqual(gap["reason"], "unsupported_enforcement")
+                    self.assertTrue(gap["input_range_lines"])
+
+    def test_local_in_another_method_cannot_replace_a_removed_module_limit(self):
+        (self.root / CODE).unlink()
+        path = "src/ExampleService.ts"
+        body = ("export class ExampleService {\n"
+                "  take(n: number) {\n    return Math.min(n, MAX_ITEMS);\n  }\n}\n")
+        self.write(path, "const MAX_ITEMS = 80;\n" + body)
+        base = self.commit()
+        unrelated = "  other() {\n    const MAX_ITEMS = 10 * (12 - 2);\n    return MAX_ITEMS;\n  }\n"
+        self.write(path, body.replace("MAX_ITEMS", "80").replace("  take", unrelated + "  take"))
+        self.commit()
+        report = check_pull_request(self.root, base, fail_on_conflict=True)
+        self.assertEqual((report["status"], report["comparisons"]), ("not_assessed", 0))
+        gap, = report["coverage"]["paths"][0]["gaps"]
+        self.assertEqual((gap["reason"], gap["line"]), ("unsupported_scope", 3))
+
+    def test_typescript_shadow_and_rename_have_different_trust_in_strict_mode(self):
+        (self.root / CODE).unlink()
+        path = "src/ExampleService.ts"
+        source = ("const MAX_ITEMS: number = 80;\nexport class ExampleService {\n"
+                  "  take(n: number) {\n    return Math.min(n, MAX_ITEMS);\n  }\n}\n")
+        self.write(path, source)
+        base = self.commit()
+        self.git("branch", "-f", "main", base)
+        for expr, risk in (("3 * (30 - 1)", True), ("3 * (28 - 2)", False)):
+            self.write(path, source.replace("MAX_ITEMS", "PAGE_LIMIT").replace("80", expr))
+            self.commit()
+            rename = self.check(fail_on_conflict=True)
+            self.assertEqual((rename["status"], rename["comparisons"], rename["potential_conflicts"]),
+                             ("review", 0, 0))
+            item, = rename["inferred_renames"]
+            self.assertEqual((item["potential_conflict"], item["trust_level"]), (risk, "inferred"))
+            self.assertEqual(self.cli("--fail-on-conflict")[0], 0)
+            self.assertIn("possible conflict" if risk else "verify binding", markdown_report(rename))
+            self.write(path, source.replace("    return", f"    const MAX_ITEMS = {expr};\n    return"))
+            self.commit()
+            shadow = self.check(fail_on_conflict=True)
+            self.assertEqual(shadow["status"], "blocked" if risk else "passed")
+            self.assertEqual((shadow["comparisons"], shadow["coverage"]["status"]), (1, "assessed"))
+            self.assertFalse(shadow["code_limits"])
+            self.assertFalse(shadow["inferred_renames"])
+            check, = shadow["limit_enforcement"]
+            self.assertEqual((check["binding_line"], check["line"]), (4, 5))
+            code, text = self.cli("--fail-on-conflict")
+            self.assertEqual(code, int(risk))
+            self.assertIn("local", text)
+            if risk:
+                self.assertIn("local", markdown_report(shadow))
+                self.assertIn("input 81 returns 81", markdown_report(shadow))
 
     def test_complete_assignments_in_both_revisions_and_modes(self):
         java = "src/main/java/ExampleService.java"

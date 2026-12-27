@@ -26,9 +26,12 @@ def comparison_text(finding: dict) -> str:
 
 
 def enforcement_text(item: dict) -> str:
+    prefix = ""
+    if item.get("binding_scope") == "local":
+        prefix = f"local {item['binding_value']} at line {item['binding_line']}, "
     if example := item.get("counterexample"):
-        return f"input {example['input']} returns {example['returned']}, maximum {item['limit']}"
-    return f"return stays within maximum {item['limit']}"
+        return f"{prefix}input {example['input']} returns {example['returned']}, maximum {item['limit']}"
+    return f"{prefix}return stays within maximum {item['limit']}"
 
 
 def dependency_text(item: dict) -> str:

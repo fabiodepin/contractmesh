@@ -154,33 +154,74 @@ def python_module_limits(text: str, groups: dict[str, list[Assignment]]) -> dict
 
 
 _RETURN = re.compile(r"\s*return\s+Math\.(min|max)\(\s*(\w+)\s*,\s*([\w]+)\s*\)\s*;\s*")
+_SIGNATURE = re.compile(
+    r"\s*(?:(?:public|private|protected|static|final)\s+)*(int|long)\s+(\w+)\s*\(([^()]*)\)\s*\{\s*"
+)
+
+
+def _java_clamp_owner(lines: list[str], index: int, operand: str) -> tuple[str, str] | None:
+    """Require one numeric input. Unused boolean flags do not affect a direct return."""
+    if index < 1 or not (signature := _SIGNATURE.fullmatch(lines[index - 1])):
+        return None
+    kind, method, parameters = signature.groups()
+    numeric = []
+    names = set()
+    for param in parameters.split(","):
+        arg = re.fullmatch(r"\s*(?:final\s+)?(int|long|boolean)\s+(\w+)\s*", param)
+        if not arg or arg[2] in names:
+            return None
+        names.add(arg[2])
+        if arg[1] != "boolean":
+            numeric.append((arg[1], arg[2]))
+    if numeric != [(kind, operand)]:
+        return None
+    if sum(row.count("{") - row.count("}") for row in lines[:index - 1]) != 1:
+        return None
+    code = "\n".join(lines)
+    owners = re.findall(r"\bclass\s+(\w+)\b", code)
+    if (len(owners) != 1 or len(re.findall(rf"\b{method}\s*\(", code)) != 1
+            or re.search(r"\bMath\b(?!\.)|\bimport\s+[^;]+\.\*\s*;", code)):
+        return None
+    return owners[0], method
 
 
 def inlined_java_limit(path: str, before: str, after: str, old: dict) -> dict | None:
-    """A sole read of a static final field becomes a literal in the same return statement."""
+    """Align the sole changed read, allowing deletion of its static final field."""
     if not path.endswith(".java") or not old or max(len(before), len(after)) > _MAX_CHARS:
         return None
     left, right = before.split("\n"), after.split("\n")
-    if len(left) != len(right) or len(left) > _MAX_LINES:
+    removed = len(left) - len(right)
+    if removed not in (0, 1) or len(left) > _MAX_LINES:
         return None
-    changes = [i for i, (a, b) in enumerate(zip(left, right)) if a != b]
+    # A field must precede its only use. The first difference must be the
+    # declaration itself if the two revisions differ by one physical line.
+    first = next((i for i, (a, b) in enumerate(zip(left, right)) if a != b), None)
+    if first is None:
+        return None
+    aligned = left[:first] + left[first + removed:] if removed else left
+    changes = [i for i, (a, b) in enumerate(zip(aligned, right, strict=True)) if a != b]
     if len(changes) != 1:
         return None
-    i = changes[0]
-    prior, current = _RETURN.fullmatch(left[i]), _RETURN.fullmatch(right[i])
+    j = changes[0]
+    i = j + removed
+    prior, current = _RETURN.fullmatch(left[i]), _RETURN.fullmatch(right[j])
     if not prior or not current or prior.groups()[:2] != current.groups()[:2]:
         return None
     function, operand, name = prior.groups()
     value = integer_expression(path, current[3])
-    if name not in old or value is None or value == old[name][0]:
-        return None
-    lines = masked_lines(path, before)
-    if (not _RETURN.fullmatch(lines[i]) or any(re.search(r"\bMath\b(?!\.)", line) for line in lines)
-            or not re.search(rf"\b(?:int|long)\s+\w+\(\s*(?:int|long)\s+{operand}\s*\)\s*\{{\s*$", lines[i-1])):
+    if name not in old or value is None or (not removed and value == old[name][0]):
         return None
     declaration = old[name][1]
-    shape = java_field_shape(before, name, declaration)
-    if not shape or shape[1] != [i + 1]:
+    if removed and declaration != first + 1:
         return None
-    return {"name": name, "value": value, "line": i + 1, "declaration_line": declaration,
-            "clamp": "Math." + function, "rule": "upper_bound" if function == "min" else "lower_bound"}
+    lines = masked_lines(path, before)
+    if not _RETURN.fullmatch(lines[i]) or not _RETURN.fullmatch(masked_lines(path, after)[j]):
+        return None
+    owner = _java_clamp_owner(lines, i, operand)
+    shape = java_field_shape(before, name, declaration)
+    if not owner or not shape or shape[1] != [i + 1]:
+        return None
+    return {"name": name, "value": value, "line": j + 1, "baseline_line": i + 1,
+            "declaration_line": declaration, "declaration_removed": bool(removed),
+            "owner": owner[0], "method": owner[1], "clamp": "Math." + function,
+            "rule": "upper_bound" if function == "min" else "lower_bound"}

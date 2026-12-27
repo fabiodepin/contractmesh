@@ -72,10 +72,10 @@ In the development checkout, the engine checks both revisions without
 running project code. Operators follow the language's precedence rules.
 
 - In TypeScript `.ts` files, the reader accepts decimal and hexadecimal
-  integers, multiplication and single-line addition. For example,
-  `3 + 4 * 7` yields 31 and `(3 + 4) * 7` yields 49. Sums spanning
-  operand lines, string concatenation, numeric separators, BigInt suffixes
-  and other operators leave a gap.
+  integers, multiplication, and single-line addition and subtraction.
+  For example, `3 + 4 * 7` yields 31 and `5 * (17 - 1)` yields 80.
+  Sums and differences spanning operand lines, string concatenation,
+  numeric separators, BigInt suffixes and other operators leave a gap.
 - In Go, package constants can stand alone or appear on separate lines
   in a `const (...)` block. Each entry needs its own literal and may name
   a built-in integer type. The reader accepts decimal, binary (`0b`, `0B`)
@@ -122,10 +122,15 @@ The PR check also recognizes these patterns.
   The checker requires a later read and rejects earlier reads, intervening
   statements and ambiguous bindings. It cites the final assignment.
 - A Java PR can replace the only read of a `static final` integer field
-  in `return Math.min(count, MAX_ITEMS);` with a literal. The checker
-  requires a single changed line, the same method parameter and a matching
-  upper bound. `Math.max` works for lower bounds. The report includes
-  `clamp` and `declaration_line` and points `line` at the return statement.
+  in `return Math.min(count, MAX_ITEMS);` with a literal. The PR may
+  also remove the field's declaration line. All other lines must match.
+  The checker requires one class, a unique method with one numeric input
+  and the same direct return. Unused boolean parameters are allowed.
+  `Math.min` checks an upper bound and `Math.max` checks a lower bound.
+  The input range restricts which results can violate the rule.
+  In `code_limits`, `declaration_line` and `baseline_line` refer to the
+  original field and return. `declaration_removed` records the deletion,
+  `clamp` identifies the operation and `line` points to the new return.
 
 Python `60 / 2`, Java `5 - 6 + 2` and expressions that depend on an
 imported value or project function produce `unsupported_expression`. If the base assignment itself cannot
@@ -162,6 +167,17 @@ following uses in the original method.
   a return. Returning `count` bypasses the cap. Returning the local keeps
   it. JSON identifies the assignment in `binding_line` and the return
   in `line`. Mutable variables and extra statements require review.
+
+  A local `const` can also hide a module constant. Suppose the module
+  still declares `MAX_ITEMS = 80`. Inserting `const MAX_ITEMS = 84;`
+  immediately before the same `return Math.min(count, MAX_ITEMS);`
+  makes input 81 return 81. The checker requires the same class,
+  method and parameter, an unchanged module declaration and a unique
+  read. It reports one enforcement check with `binding_scope` set to
+  `local`, `binding_value` set to 84 and the lines for both declarations
+  and the return. A local in another method cannot establish the binding.
+  A lone local in place of a removed module constant leaves an
+  `unsupported_scope` gap.
 - **Go** checks a method with one `int` parameter and an `int` result.
   A guard like `if n > MAX_ITEMS { return MAX_ITEMS }` followed by
   `return n` caps the result. With a maximum of 80, changing the condition
@@ -273,6 +289,13 @@ At least one matching read is required. Ambiguity, unsupported expressions,
 changes to control flow or missing reads leave the original gap unresolved.
 The scan skips files above 512,000 characters, files with 10,000 or more
 newlines and candidates with more than 32 read sites.
+
+In TypeScript, the checker looks for a module `const` with one direct
+`Math.min` read in the same class and method. Only the name and initializer
+may change. For a maximum of 80, replacing `MAX_ITEMS = 80` with
+`PAGE_LIMIT = 3 * (30 - 1)` and updating the read produces an advisory
+about 87. A value of 78 still requires a reviewer to confirm the new
+name, with no conflict flag. Neither rename blocks by itself.
 
 In Python, a rename can introduce up to four consecutive local assignments.
 For example, a method returning `min(requested, MAX_ITEMS)` might now

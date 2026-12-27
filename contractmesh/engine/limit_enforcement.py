@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from typing import NamedTuple
 
-from .integer_literals import go_declarations
+from .integer_literals import go_declarations, integer_expression
 from .source_mask import mask_source
 
 _NAME = r"[A-Za-z_]\w{0,79}"
@@ -167,6 +167,32 @@ def _ts_clamp(method: _Method) -> _TsClamp | None:
     return _TsClamp(bound, offset, int(floor[1]) if floor else 0, ret[1] == method.arg)
 
 
+def typescript_limit_shape(text: str, name: str, line: int):
+    """Normalize just the module const and its unique, direct Math.min read."""
+    source = _source("module.ts", text)
+    if (not source or source.shadowed_math or source.mentions[name] != 2
+            or (name, line, None) not in source.constants):
+        return None
+    raw = text.split("\n")
+    declaration = re.fullmatch(
+        rf"(\s*(?:export\s+)?const\s+){name}(\s*(?::\s*number\s*)?=\s*)([^;]+?)(;?\s*)", raw[line - 1])
+    if not declaration or integer_expression("module.ts", declaration[3].strip()) is None:
+        return None
+    for (owner, method), body in source.methods.items():
+        if not body or body.line <= line or len(body.body) != 1:
+            continue
+        clamp = _ts_clamp(body)
+        if not clamp or clamp.name != name or clamp.offset or clamp.floor:
+            continue
+        read = raw[body.line - 1]
+        if read.count(name) != 1:
+            return None
+        raw[line - 1] = declaration[1] + "<limit>" + declaration[2] + "<value>" + declaration[4]
+        raw[body.line - 1] = read.replace(name, "<limit>")
+        return "\n".join(raw), [body.line], owner, method
+    return None
+
+
 class _GoGuard(NamedTuple):
     name: str
     offset: int
@@ -228,6 +254,29 @@ class _Return(NamedTuple):
         return max(self.floor, min(value + self.inside, self.cap) + self.outside)
 
 
+def _domain(result: dict, ranges: dict) -> tuple[int, int | None] | None:
+    """Record the input evidence for both named and inlined clamps."""
+    if not ranges:
+        return 0, None
+    if len(ranges) != 1 or None in ranges:
+        result["input_range_lines"] = sorted(set(ranges.values()))
+        return None
+    (low, high), line = next(iter(ranges.items()))
+    result["input_range"] = {"min": low, "max": high, "line": line}
+    return low, high
+
+
+def check_inline(inline: dict, limit: int, ranges: dict) -> dict:
+    """Test the extremum reachable through a Java literal clamp."""
+    if inline["rule"] == "upper_bound":
+        return check_return({**inline, "return_check": _Return(inline["value"])}, limit, ranges)
+    result = inline.copy()
+    domain = _domain(result, ranges)
+    if domain is not None:
+        result["potential_conflict"] = max(domain[0], inline["value"]) < limit
+    return result
+
+
 def check_return(use: dict, limit: int, ranges: dict) -> dict:
     """Choose a witness only within the range of the linked decision section."""
     result = use.copy()
@@ -235,13 +284,11 @@ def check_return(use: dict, limit: int, ranges: dict) -> dict:
     # Java can add to a capped result. In that case the limit itself
     # can already witness the increase, even for an unchanged constant.
     probe = limit if formula.outside and formula.cap is not None and formula.cap <= limit else limit + 1
-    low, high = 0, None
-    if ranges:
-        if len(ranges) != 1 or None in ranges:
-            result["input_range_lines"] = sorted(set(ranges.values()))
-            return result
-        (low, high), line = next(iter(ranges.items()))
-        result["input_range"] = {"min": low, "max": high, "line": line}
+    domain = _domain(result, ranges)
+    if domain is None:
+        return result
+    low, high = domain
+    if high is not None:
         probe = min(max(probe, low), high)
     # The regular path is capped or passes the input through up to a
     # threshold. Equality branches can bypass that threshold at isolated inputs.
@@ -294,16 +341,32 @@ def changed_return_reads(path: str, before: str, after: str, names: set[str]) ->
     return changes
 
 
+def _local_cap(left: _Method, right: _Method, name: str) -> int | None:
+    """Prove that one immutable local now supplies the same return's bound."""
+    if (left.arg != right.arg or len(left.body) != 1 or len(right.body) != 2
+            or left.body[0] != right.body[1] or len(right.body[0]) > 1024):
+        return None
+    local = _LOCAL.fullmatch(right.body[0].removesuffix(";").rstrip())
+    if not local or local[1] != name:
+        return None
+    return integer_expression("method.ts", local[2].strip())
+
+
 def enforcement_changes(path: str, before: str, after: str, old: dict, new: dict) -> dict:
     """Match a unique, previously enforced module constant to the same method in the PR."""
-    if not path.endswith((".ts", ".go", ".java")) or old.keys().isdisjoint(new):
-        return {}
     ts = path.endswith(".ts")
+    if not old or not path.endswith((".ts", ".go", ".java")):
+        return {}
     java = path.endswith(".java")
     base = _source(path, before)
     if not base or base.shadowed_math:
         return {}
     head = _source(path, after)
+    # Only a duplicate hiding an unchanged module declaration can be a local shadow.
+    unchanged = set()
+    if ts and head and old.keys() - new.keys():
+        pairs = zip(before.split("\n"), after.split("\n"))
+        unchanged = {n for n, (a, b) in enumerate(pairs, 1) if a == b}
     changes = {}
     mentions = 2 if ts or java else 3  # declaration plus one clamp or a guard and its return
     for (owner, method), left in base.methods.items():
@@ -325,13 +388,25 @@ def enforcement_changes(path: str, before: str, after: str, old: dict, new: dict
             if not guard or guard.offset > 0 or guard.early:
                 continue
             name = guard.name
-        if name not in old or name not in new or base.mentions[name] != mentions:
+        if name not in old or base.mentions[name] != mentions:
             continue
         limit, declaration = old[name]
         field_owner = owner if java else None
         if (name, declaration, field_owner) not in base.constants or floor > limit:
             continue
         right = head.methods.get((owner, method)) if head else None
+        if name not in new:
+            # The file-wide reader deliberately declines duplicate names. Resolve
+            # only a new method-local binding above an otherwise unchanged read.
+            if (ts and right and not head.shadowed_math and head.mentions[name] == 3
+                    and declaration in unchanged and (name, declaration, None) in head.constants):
+                value = _local_cap(left, right, name)
+                if value is not None:
+                    changes[name] = {"owner": owner, "method": method, "baseline_line": left.line,
+                                     "line": right.lines[-1], "declaration_line": declaration,
+                                     "binding_scope": "local", "binding_line": right.line,
+                                     "binding_value": value, "return_check": _Return(value, floor=floor)}
+            continue
         binding = (name, new[name][1], field_owner)
         if (right and right.arg == left.arg and right.body == left.body and not head.shadowed_math
                 and (not java or (binding in head.constants and head.mentions[name] == mentions))):

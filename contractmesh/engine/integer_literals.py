@@ -44,7 +44,7 @@ _MAX_DEPTH = 4
 _PRECEDENCE = {
     "py": {"<<": 1, ">>": 1, "+": 2, "-": 2, "*": 3, "//": 3},
     "java": {"+": 2, "-": 2, "*": 3},
-    "ts": {"+": 2, "*": 3},
+    "ts": {"+": 2, "-": 2, "*": 3},
 }
 _TOKEN = re.compile(r"[0-9][a-zA-Z0-9_]*|[A-Z][A-Z0-9_]*|<<|>>|//|\S")
 
@@ -106,8 +106,8 @@ def integer_expression(path: str, expression: str, *, multiline: bool = False,
         token = next(tokens, "")
         while (precedence := operators.get(token, 0)) >= minimum:
             op = token
-            # Require a single line for Java subtraction and TypeScript addition.
-            if multiline and ((op == "-" and path.endswith(".java")) or (op == "+" and path.endswith(".ts"))):
+            # Keep Java subtraction and TypeScript sums and differences on one line.
+            if multiline and ((op == "-" and path.endswith(".java")) or (op in ("+", "-") and path.endswith(".ts"))):
                 return None
             token = next(tokens, "")
             # Operators at the same precedence associate left to right.

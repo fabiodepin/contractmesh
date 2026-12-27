@@ -98,6 +98,14 @@ class IntegerLiteralTests(unittest.TestCase):
             with self.subTest(expr=expr):
                 self.check_readers("ts", f"export const MAX_SIZE: number = {expr};", expected, expected)
 
+    def test_typescript_subtraction_is_bounded_and_single_line(self):
+        for expression, value in (("8 - 3", 5), ("5 * (0x11 - 1)", 80), ("10 - 2 * 3 - 4", 0)):
+            self.check_readers("ts", f"const MAX_SIZE: number = {expression};", value, value)
+        for expression in ("2 - 3 + 5", "3 - -1", "9--1", "2 - 1n", "5 - '1'", "9 - n",
+                           "9 -\n 3", "9\n - 3", "0x40000000 - 4", "500000000 * 2 - 2"):
+            with self.subTest(expression=expression):
+                self.check_readers("ts", f"const MAX_SIZE = {expression};", None, 8)
+
     def test_typescript_computed_guard_requires_the_definition_and_use(self):
         path = "Upload.ts"
         lines = ["const MAX_BYTES = 4 * (2 + 5);",
@@ -116,7 +124,7 @@ class IntegerLiteralTests(unittest.TestCase):
     def test_typescript_requires_a_complete_bounded_number_expression(self):
         for expr in (
             "0x", "0x10n", "0x10L", "0x1_0", "0x3b9aca00", "0x10 as number", "0x10\n + 5",
-            "0x10 ** 2", "1 << 2", "8 - 3", "2 * rate", "2 * getSize()", "2 * '9'",
+            "0x10 ** 2", "1 << 2", "3 - 8", "2 * rate", "2 * getSize()", "2 * '9'",
             "2 * 3.5", "2 * 3n", "2 * -3", "2 *", "2 * 9\n * factor",
             "7 + '5'", "'5' + 7", "7 + `2` + 4", "7 + 2n", "7 + cost()", "7 + OTHER",
             "7 +", "+7", "7 ++ 2", "(7 + 2", "7 + 2)", "7 + 2\n * 3", "7 + 2\n + suffix",

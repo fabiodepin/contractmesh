@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import re
 
+from .limit_enforcement import typescript_limit_shape
 from .referenced_anchors import masked_lines
 
 _MAX_CHARS = 512_000
@@ -141,7 +142,7 @@ def java_field_shape(text: str, name: str, line: int):
 def infer_rename(path: str, before: str, after: str, old: dict, new: dict,
                  old_skipped: dict, new_skipped: dict) -> dict | None:
     """Require a unique replacement, unchanged structure and corresponding read sites."""
-    if not path.endswith((".py", ".java")) or max(len(before), len(after)) > _MAX_CHARS:
+    if not path.endswith((".py", ".java", ".ts")) or max(len(before), len(after)) > _MAX_CHARS:
         return None
     previous = old.keys() | old_skipped.keys()
     current = new.keys() | new_skipped.keys()
@@ -157,7 +158,10 @@ def infer_rename(path: str, before: str, after: str, old: dict, new: dict,
             or "\ufffd" in before or "\ufffd" in after
             or re.search(rf"\b{replacement}\b", before) or re.search(rf"\b{name}\b", after)):
         return None
-    shape = _python_shape if path.endswith(".py") else java_field_shape
+    if path.endswith(".ts"):
+        shape = typescript_limit_shape
+    else:
+        shape = _python_shape if path.endswith(".py") else java_field_shape
     previous_value, previous_line = old[name]
     value, line = new[replacement]
     alias_lines = None
@@ -185,4 +189,5 @@ def infer_rename(path: str, before: str, after: str, old: dict, new: dict,
         "path": path, "name": name, "new_name": replacement, "trust_level": "inferred",
         "baseline_line": previous_line, "line": line, "previous": previous_value, "value": value,
         "uses": uses,
+        **({"owner": left[2], "method": left[3]} if path.endswith(".ts") else {}),
     }

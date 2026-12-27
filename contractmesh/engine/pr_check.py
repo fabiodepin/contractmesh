@@ -15,7 +15,7 @@ from .check_coverage import CheckCoverage
 from .documentation_impact import compute_documentation_impact
 from .git_workspace_tools import GitCommandError
 from .index_policy import load_index_policy
-from .limit_enforcement import changed_return_reads, check_return, enforcement_changes
+from .limit_enforcement import changed_return_reads, check_inline, check_return, enforcement_changes
 from .limit_renames import infer_rename
 from .limit_values import inlined_java_limit, python_module_limits, resolved_assignments
 from .obligations import CompletionCheckError, WorkspaceState, completion_check, load_workspace_state
@@ -39,14 +39,27 @@ def _literals(path: str, text: str, *, skipped: dict[str, _Skipped] | None = Non
               dependencies: dict | None = None) -> dict:
     """Read complete integer limits and retain gaps for ambiguous values."""
     values = defaultdict(list)
-    for entry in resolved_assignments(path, masked_lines(path, text), source=text):
+    lines = masked_lines(path, text)
+    for entry in resolved_assignments(path, lines, source=text):
         values[entry.name].append(entry)
+    # A single function-local const can replace a removed module name in
+    # the file-wide list without ever reaching the original return.
+    local_lines = set()
+    if values and path.endswith(".ts"):
+        depth = 0
+        for number, code in enumerate(lines, 1):
+            if depth and re.match(r"\s*const\s+", code):
+                local_lines.add(number)
+            depth += code.count("{") - code.count("}")
     literals = python_module_limits(text, values) if path.endswith(".py") else {}
     for name, entries in values.items():
         if name in literals:
             continue
         value, line = entries[0].value, entries[0].lines[0]
-        if len(entries) == 1 and value is not None:
+        if len(entries) == 1 and line in local_lines:
+            if skipped is not None:
+                skipped[name] = _Skipped("unsupported_scope", line, (entries[0].expression,))
+        elif len(entries) == 1 and value is not None:
             literals[name] = (value, line)
             if dependencies is not None and entries[0].dependencies:
                 dependencies[name] = [{"name": ref, "line": n} for ref, n in entries[0].dependencies]
@@ -100,10 +113,14 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
         changed = {k for k in old if k not in new or old[k][0] != new[k][0]}
         changed.update(k for k, gap in baseline_gaps.items()
                        if k not in skipped or gap.expressions != skipped[k].expressions)
-        inline = None if changed else inlined_java_limit(path, previous[path], current, old)
+        inline = inlined_java_limit(path, previous[path], current, old)
+        if inline and changed and changed != {inline["name"]}:
+            inline = None
         if inline:
             changed.add(inline["name"])
         uses = enforcement_changes(path, previous[path], current, old, new)
+        # A proven local shadow changes the return, not the module declaration.
+        changed.difference_update(name for name, use in uses.items() if use.get("binding_scope") == "local")
         if inline:
             # The literal replacement already has a comparison and an exact return line.
             uses.pop(inline["name"], None)
@@ -119,7 +136,7 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
             if not doc or not is_authority(doc):
                 continue
             text = (workspace / doc["path"]).read_text(encoding="utf-8", errors="replace")
-            ranges = _input_ranges(text) if uses else {}
+            ranges = _input_ranges(text) if uses or inline else {}
             for rule, source in constraints(text):
                 if rule.rule not in ("upper_bound", "lower_bound"):
                     continue
@@ -132,7 +149,8 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                     use = None
                 if name not in changed and not use:
                     continue
-                if inline and inline["rule"] != rule.rule:
+                if inline and (inline["name"] != name or inline["rule"] != rule.rule
+                               or inline["owner"] not in links[path][doc_id]):
                     continue
                 evidence = {"path": doc["path"], "line": source["line"],
                             "doc_id": doc_id, "trust_level": doc["trust_level"]}
@@ -143,6 +161,15 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                     continue
                 if old[name][0] != rule.value:
                     coverage.skipped(path, "baseline_mismatch", name=name, evidence=evidence)
+                    continue
+                if inline:
+                    result = check_inline(inline, rule.value, ranges.get(source["line"], {}))
+                    if "potential_conflict" not in result:
+                        coverage.skipped(path, "unsupported_enforcement", evidence=evidence, **result)
+                    else:
+                        coverage.checked(path, "code_limit")
+                        comparisons.append({"path": path, "previous": old[name][0], "limit": rule.value,
+                                            "unit": rule.unit, "evidence": evidence, **result})
                     continue
                 if use:
                     if "return_check" in use:
@@ -159,7 +186,9 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                 if name not in new and name not in skipped and not rename_checked:
                     rename = infer_rename(path, previous[path], current, old, new, baseline_gaps, skipped)
                     rename_checked = True
-                if rename and rename["name"] == name:
+                if (rename and rename["name"] == name
+                        and ("owner" not in rename or
+                             (rule.rule == "upper_bound" and rename["owner"] in links[path][doc_id]))):
                     renames.append({
                         **rename, "rule": rule.rule, "limit": rule.value, "unit": rule.unit,
                         "potential_conflict": violates_bound(rule.rule, rename["value"], rule.value),
@@ -172,11 +201,10 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                     coverage.skipped(path, gap.reason if gap else "removed_or_renamed", name=name,
                                      line=gap.line if gap else None, evidence=evidence)
                     continue
-                value, line = (inline["value"], inline["line"]) if inline else new[name]
+                value, line = new[name]
                 coverage.checked(path, "code_limit")
                 comparisons.append({
                     "path": path, "line": line, "name": name, "previous": old[name][0], "value": value,
-                    **({"clamp": inline["clamp"], "declaration_line": inline["declaration_line"]} if inline else {}),
                     **({"baseline_dependencies": baseline_deps[name]} if name in baseline_deps else {}),
                     **({"dependencies": deps[name]} if name in deps else {}),
                     "rule": rule.rule, "limit": rule.value, "unit": rule.unit,
