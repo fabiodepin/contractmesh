@@ -421,11 +421,34 @@ to decide whether the declaration contradicts the document.
 | `chime-member` | This module declares the class `ChimePlayer`. | Its `stop` method is absent. |
 | `trail-destination` | `src/TrailIndex.py` declares `TrailIndex`. | The declaration is missing from `src/old_index.py`. |
 
-The development checkout detects **16/40 risks directly and 19/40 including
-advisories**. It separates 16 pairs. Coverage remains 44/80 because a link
+At `70ff0ab` the run detected **16/40 risks directly and 19/40 including
+advisories**. It separated 16 pairs. Coverage remained 44/80 because a link
 already counted as an assessment. All 40 control outcomes stayed the same,
 with zero alarms and 18 inconclusive results. Six remaining risks still
 received ordinary symbol links. Another 15 received no decisive assessment.
+
+### Checking compound absence claims
+
+The development checkout changes five more outcomes from `linked` to
+`contradiction`. The [compound claim checks](../docs/retrieval-model.md#compound-absence-claims)
+compare each statement with a unique indexed declaration in the document's
+repository. The other 75 outcomes are unchanged.
+
+| Pair | Evidence for the warning | Compatible statement |
+|---|---|---|
+| `tide-exception` | Excluding `Legacy.go` leaves the declaration in `TideGauge.go`. | The claim excludes `TideGauge.go` itself. |
+| `chime-coordination` | “Neither … nor” denies both definitions, including `ChimePlayer`. | “Unlike” singles out the class as present. |
+| `chime-report` | The author confirms the quoted deletion and explicitly says the class is absent. | The author rejects the report and confirms presence. |
+| `scanner-timeline` | After a return and a second removal the class is described as still absent. | The class returned and remains present. |
+| `scanner-negation` | The author denies that the class still exists in the codebase. | The author denies its removal. |
+
+The same 40 pairs now yield **21 direct detections and 24 including
+advisories**. The check separates 21 pairs, including 9 of the 10 symbol
+pairs. Coverage stays at 44/80. All 40 controls retain their previous
+outcomes, with zero alarms and 18 inconclusive results. Of the 16 risks
+without a signal, 15 remain inconclusive. In `trail-referent` the document
+uses an ordinal to refer back to one of two subjects. Both versions still
+link to the class.
 
 ## Comparing future changes
 

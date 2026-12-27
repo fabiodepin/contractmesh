@@ -11,7 +11,8 @@ from pathlib import Path
 
 from .symbol_resolution import Candidate
 from .symbol_context import (
-    MENTION_SUFFIX_LIMIT, context_issue, context_only, display_mentions, has_host_route, mention_category,
+    MENTION_PREFIX_LIMIT, MENTION_SUFFIX_LIMIT, context_issue, context_only, display_mentions,
+    has_host_route, mention_category,
 )
 
 CROSSLINK_SOURCE_KINDS = frozenset({"contract", "architecture", "integrations", "adr"})
@@ -123,12 +124,18 @@ def iter_document_mentions(text: str) -> Iterator[tuple[str, int, int, dict]]:
     mentions = []
     for name, start, end in _mentions(text):
         line = bisect_right(starts, start)
-        prefix = text[max(starts[line - 1], start - 120):start]
+        prefix = text[max(0, start - MENTION_PREFIX_LIMIT):start]
         suffix = text[end:end + MENTION_SUFFIX_LIMIT]
         details = {}
         category = mention_category(name, prefix, suffix, host_route=host_route, details=details)
         if category == "reference":
             category = display.get(start, category)
+        # The excluded filename precedes the subject and can look like a service.
+        if excluded := details.get("excluded_file"):
+            offset = prefix.rfind(excluded)
+            if offset >= 0:
+                first = start - len(prefix) + offset
+                scope_offsets.update(range(first, first + len(excluded)))
         if scope := details.get("source_path") or details.get("go_package"):
             # A qualifying path or package can itself look like a symbol.
             # Exclude only that occurrence, never a later reference.

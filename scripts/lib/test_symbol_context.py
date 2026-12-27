@@ -447,6 +447,133 @@ The class `EmptyService` is absent from this module.""")
         self.assertEqual({i["path"] for i in self.conflicts}, {"apps/orders/docs/contracts/local.md"})
         self.assertFalse(self.doc["code_anchors"])
 
+    def test_excluded_file_must_leave_a_unique_package_declaration(self):
+        self.write("contractmesh.yml", CONFIG.replace("    - src/**", "    - src/**\n    - internal/**"))
+        path = "internal/v2/BillingService.go"
+        source = "package billing\ntype BillingService struct{}"
+        self.write(path, source)
+        claim = "Outside OldService.go, no file in this package declares `BillingService`."
+        for text in (
+            claim,
+            "Except for `types.go`, no file in this package defines `BillingService`.",
+            "Exceto legado.go, nenhum arquivo neste pacote declara `BillingService`.",
+        ):
+            with self.subTest(text=text):
+                issues = self.build(text)
+                self.assertEqual(set(issues), {"BillingService"})
+                self.assertTrue(issues["BillingService"]["possible_contradiction"])
+                self.assertEqual(issues["BillingService"]["candidates"], [path])
+                self.assertFalse(self.doc["code_anchors"])
+        for text in (
+            claim.replace("OldService.go", "BillingService.go"),
+            claim.replace("OldService.go", "`BillingService.go`"),
+            claim.replace("OldService.go", "../types.go"),
+            claim.replace("OldService.go", "*.go"),
+            claim.replace("OldService.go", "other.ts"),
+            claim.replace("this package", "the registry"),
+            "If enabled, " + claim,
+            claim[:-1] + "?",
+            claim + "\nUse `BillingService` here.",
+        ):
+            with self.subTest(text=text):
+                self.assertNotIn("BillingService", self.build(text))
+                self.assertFalse(self.conflicts)
+                self.assertEqual(self.impacted("BillingService"), [self.doc["path"]])
+        issues = self.build("See `OldService`.\n" + claim)
+        self.assertIn("OldService", issues)
+        self.assertTrue(issues["BillingService"]["possible_contradiction"])
+        self.write(path, "// package billing\ntype BillingService struct{}")
+        self.build(claim)
+        self.assertFalse(self.conflicts)
+        self.write(path, source)
+        self.write("internal/other/second.go", source)
+        self.build(claim)
+        self.assertFalse(self.conflicts)
+
+    def test_joint_denial_requires_two_subjects_and_a_shared_declaration_predicate(self):
+        for name in ("CardView", "ChartView"):
+            self.write(f"src/{name}.ts", f"export class {name} {{}}")
+        for text in (
+            "Neither `CardView` nor `ChartView` is defined in this module.",
+            "Nem `CardView` nem `ChartView` estão declaradas neste módulo.",
+        ):
+            with self.subTest(text=text):
+                issues = self.build(text)
+                self.assertEqual({i["symbol"] for i in self.conflicts}, {"CardView", "ChartView"})
+                self.assertTrue(all(i["possible_contradiction"] for i in issues.values()))
+                self.assertFalse(self.doc["code_anchors"])
+        text = "Neither DataGrid nor `ChartView` is declared in this project."
+        self.assertTrue(self.build(text)["ChartView"]["possible_contradiction"])
+        self.assertFalse(self.build(text + "\nUse `ChartView` here."))
+        self.write("src/other/ChartView.ts", "export class ChartView {}")
+        self.build(text)
+        self.assertFalse(self.conflicts)
+
+    def test_verified_report_needs_an_explicit_conclusion_about_the_quoted_subject(self):
+        self.write("src/PreviewPane.ts", "export class PreviewPane {}")
+        for text in (
+            'The report stated “`PreviewPane` was removed”. Verification: correct, it is absent.',
+            'The ticket said «`PreviewPane` was deleted».\nVerification: correct, it remains absent.',
+            'O relatório disse "`PreviewPane` foi removido". Verificação: correto, ele continua ausente.',
+        ):
+            with self.subTest(text=text):
+                issue = self.build(text)["PreviewPane"]
+                self.assertTrue(issue["possible_contradiction"])
+                self.assertEqual(issue["evidence"], "absence on document " + (
+                    "lines 1, 2" if "\n" in text else "line 1"))
+                self.assertFalse(self.doc["code_anchors"])
+
+    def test_compound_absence_checks_the_final_state_scope_and_kind(self):
+        self.write("src/main/java/LabelStore.java", "public class LabelStore {}")
+        for text in (
+            "A classe `LabelStore` voltou em junho, mas foi removida de novo em julho e continua ausente.",
+            "`LabelStore` was restored in March but was deleted again in June and remains missing.",
+            "It is false that `LabelStore` still exists in this codebase.",
+            "It is false that the class `LabelStore` is defined in our repository.",
+            "É falso que a classe `LabelStore` ainda exista neste módulo.",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(self.build(text)["LabelStore"]["possible_contradiction"])
+                self.assertFalse(self.doc["code_anchors"])
+
+    def test_compound_claims_preserve_links_when_qualified_reversed_or_unconfirmed(self):
+        self.write("src/RecordView.ts", "export class RecordView {}")
+        report = "The issue said «`RecordView` was removed»."
+        verdict = "Verification: correct, it is absent."
+        claim = "It is false that `RecordView` still exists in this codebase."
+        for text in (
+            "Neither the cache nor `RecordView` is defined in this module.",
+            "Neither OtherView nor `RecordView` is defined in the session.",
+            "If neither OtherView nor `RecordView` is defined in this module, fail.",
+            "OtherView is missing from this module, unlike `RecordView`.",
+            report, report + " Verification: correct.", report + " Verification: incorrect, it is present.",
+            report + " Verification: correct, it is present.", report + " Verification: incorrect, it is absent.",
+            report + " Verification: correct, the test is absent.", report + "\n\n" + verdict,
+            report + " " + verdict + " It was restored.", report + " " + verdict[:-1] + "?",
+            report.replace("»", "”") + " " + verdict,
+            report.replace("was removed", "was removed from the session") + " " + verdict,
+            "A classe `RecordView` foi removida em março, mas voltou em julho e continua presente.",
+            "`RecordView` was removed, but was restored and remains present.",
+            "A classe `RecordView` voltou, mas a tela foi removida de novo e continua ausente.",
+            "A interface `RecordView` voltou, mas foi removida e continua ausente.",
+            "`RecordView` was restored but was deleted again in June.",
+            "`RecordView` was restored but will be deleted and remains missing.",
+            "It is false that `RecordView` has been removed from this codebase.",
+            "It is false that `RecordView` does not exist in the code.",
+            "It is false that the interface `RecordView` still exists in this project.",
+            "It is false that `RecordView` exists in the registry.",
+            "It is false that `RecordView` exists.",
+            "If enabled, " + claim, claim[:-1] + "?", claim[:-1] + ", unless enabled.",
+            claim + "\nIt was restored in March.", claim + "\nBut it was restored.",
+            "If the switch is set,\n" + claim,
+            claim[:-1] + "\nunless enabled.",
+            "Neither OtherView nor `RecordView` is defined in this module\nexcept in production.",
+        ):
+            with self.subTest(text=text):
+                self.assertNotIn("RecordView", self.build(text))
+                self.assertFalse(self.conflicts)
+                self.assertEqual(self.impacted("RecordView"), [self.doc["path"]])
+
     def test_history_present_absence_requires_a_current_assertion(self):
         path = "src/main/java/ArchiveService.java"
         self.write(path, "public class ArchiveService {}")

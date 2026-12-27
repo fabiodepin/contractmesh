@@ -38,6 +38,7 @@ _REMOVAL_MARKER = re.compile(
 # A negative statement must be about the declaration itself. Use both sides
 # of the mention, bounded by the current clause, to distinguish e.g. deleting
 # a class from deleting a registry entry for it.
+MENTION_PREFIX_LIMIT = 120
 MENTION_SUFFIX_LIMIT = 256
 _CLAUSE = re.compile(r"[|;,]|[.!:](?=\s|$)")
 _CODE_EN = r"(?:repository|repo|codebase|project|source tree|source code|code|package|module)"
@@ -389,8 +390,124 @@ def _declaration_update(name: str, before: str, after: str, details: dict | None
     return "absence"
 
 
+# Compound claims must account for both sides of the mention. Keep commas,
+# qualifiers and intervening subjects that a simple clause split would lose.
+_EXCEPT_FILE = re.compile(
+    r"(?:outside|except for|exceto|fora de) (?P<quote>`?)(?P<file>[\w-][\w.-]*\.go)(?P=quote), "
+    r"(?:no file in this package (?:declares|defines)|nenhum arquivo neste pacote (?:declara|define))", re.I
+)
+_OTHER_NAME = r"(?-i:`[A-Z]\w*`|[A-Z]\w*)"
+_JOINT_DENIAL = (
+    ("neither", "nor", r"(?:is|are) (?:defined|declared)"),
+    ("nem", "nem", r"(?:está|estão) (?:definid|declarad)[ao]s?"),
+)
+_DENIAL = re.compile(rf"(?:it is false that|é falso que)(?: (?P<subject>{_DECL_SUBJECT.pattern}))?", re.I)
+_EXISTENCE = re.compile(
+    rf"(?:(?:still )?exists|is (?:still )?(?:defined|declared)|(?:ainda )?exist[ae]) {_SOURCE_SCOPE.pattern}", re.I
+)
+_REPORT = re.compile(
+    r"(?:(?:the )?(?:issue|ticket|report) (?:said|stated|reported)|"
+    r'(?:o )?(?:chamado|relatório) (?:disse|afirmou)) (?P<open>[«“"])', re.I
+)
+_CLOSE_QUOTE = {"«": "»", "“": "”", '"': '"'}
+_VERDICT = re.compile(
+    r'(?P<claim>.+?)(?P<close>[»”"])\. (?:verification: correct, it |verificação: corret[ao], (?:ele|ela) )'
+    rf"(?:is absent|está ausente|{_STILL_ABSENT})", re.I
+)
+_RETURNED = re.compile(r"(?:was (?:restored|reintroduced)|returned|voltou|foi (?:restaurad|reintroduzid)[ao])", re.I)
+_REMOVED = re.compile(
+    r"(?:was (?:removed|deleted)(?: again)?|foi (?:removid|excluíd)[ao](?: de novo| novamente)?)", re.I
+)
+
+
+def _joint_denial(left: str, right: str) -> bool:
+    # Either side can be the indexed name. The other must be a single
+    # identifier, never a member expression or another assertion.
+    for first, join, predicate in _JOINT_DENIAL:
+        if not left.lower().startswith(first):
+            continue
+        if left.lower() == first:
+            predicate = rf"{join} {_OTHER_NAME} {predicate}"
+        elif not re.fullmatch(rf"{first} {_OTHER_NAME} {join}", left, re.I):
+            continue
+        if re.fullmatch(rf"{predicate} {_SOURCE_SCOPE.pattern}", right, re.I):
+            return True
+    return False
+
+
+def _timeline(right: str) -> str | None:
+    events = re.split(r",? (?:but|mas|porém|and|e) ", right, flags=re.I)
+    if len(events) != 3:
+        return None
+    first, second, current = events
+    first, second = _MONTH.sub("", first), _MONTH.sub("", second)
+    if _RETURNED.fullmatch(first) and _REMOVED.fullmatch(second) and re.fullmatch(_STILL_ABSENT, current, re.I):
+        return "absence"
+    if _REMOVED.fullmatch(first) and _RETURNED.fullmatch(second) and re.fullmatch(
+            r"remains present|is still present|(?:continua|permanece|segue) presente", current, re.I):
+        return "reference"
+    return None
+
+
+def _compound_claim(prefix: str, after: str, details: dict | None) -> str | None:
+    """Require a complete proposition and one local declaration for each subject."""
+    prior, _, before = prefix.rpartition("\n")
+    sentences = _SENTENCE.split(before)
+    if len(sentences) == 1:
+        previous = _SENTENCE.split(prior.rpartition("\n")[2])[-1].rstrip()
+        if len(before) >= MENTION_PREFIX_LIMIT or previous.endswith(","):
+            return None
+        if not previous.endswith((".", "!", "?")) and _NON_ASSERTION.search(previous):
+            return None
+    left = " ".join(sentences[-1].lstrip(" \t#*-").split())
+    line, _, rest = after.partition("\n")
+    report = _REPORT.fullmatch(left)
+    continued = bool(report and re.match(r"[ \t]*(?:verification|verificação):", rest, re.I))
+    if continued:
+        extra, _, rest = rest.partition("\n")
+        line += "\n" + extra
+    # A soft wrap can hide a qualification or a later correction.
+    follow = rest.partition("\n")[0].strip()
+    if len(line) >= MENTION_SUFFIX_LIMIT or (follow and not line.rstrip().endswith(".")):
+        return None
+    if _RESUMPTION.match(follow) or re.match(r"(?:but|however|mas|porém|unless|exceto|except)\b", follow, re.I):
+        return None
+    right = " ".join(line.split()).removesuffix(".")
+    subject = ""
+    claim = {}
+    if not right and (exception := _EXCEPT_FILE.fullmatch(left)):
+        claim["excluded_file"] = exception["file"]
+    elif report:
+        verdict = _VERDICT.fullmatch(right)
+        if not verdict or verdict["close"] != _CLOSE_QUOTE[report["open"]]:
+            return None
+        if not _REMOVED.fullmatch(verdict["claim"]):
+            return None
+        if continued:
+            claim["continued"] = True
+    elif denial := _DENIAL.fullmatch(left):
+        subject = denial["subject"] or ""
+        if not _EXISTENCE.fullmatch(right):
+            return None
+    elif not left or _DECL_SUBJECT.fullmatch(left):
+        state = _timeline(right)
+        if state != "absence":
+            return state
+        subject = left
+    elif not _joint_denial(left, right):
+        return None
+
+    if details is not None:
+        details.update(claim, local_scope=True)
+        if kind := _subject_kind(subject):
+            details["declaration_kind"] = kind
+    return "absence"
+
+
 def mention_category(name: str, before: str, after: str, *, host_route: bool = False,
                      details: dict | None = None) -> str:
+    prefix = before
+    before = before.rpartition("\n")[2]
     # Keep the emphasis signal in **no** before normalizing Markdown for other cues.
     emphasized_absence = "**" in before and _ABSENCE.search(before)
     before = before.replace("**", "")
@@ -405,6 +522,8 @@ def mention_category(name: str, before: str, after: str, *, host_route: bool = F
     if re.search(r"\bnão (?:entra|inclui)\s+$", before, re.I) and re.match(
             r"\s*\(campo inexistente na UI\b", after, re.I):
         return "absence"
+    if compound := _compound_claim(prefix.replace("**", ""), continuation, details):
+        return compound
     if update := _declaration_update(name, before, continuation, details):
         return update
     # Avoid accepting the first part of a longer path at the suffix window boundary.
@@ -522,6 +641,9 @@ def context_issue(doc: dict, name: str, category: str, matches: list[Candidate],
         for candidate in candidates:
             if mention.get("go_package") and candidate.go_package != mention["go_package"]:
                 continue
+            if excluded := mention.get("excluded_file"):
+                if not candidate.go_package or PurePosixPath(candidate.path).name == excluded:
+                    continue
             actual = candidate.declaration_kind
             if (expected or local or scope) and not actual:
                 continue

@@ -310,6 +310,36 @@ the association. When an absence spans two lines, the diagnostic cites
 both. Review longer histories manually. This check reads the document
 and the current index without reconstructing events from Git.
 
+### Compound absence claims
+
+The development checkout checks a small set of English and Portuguese
+statements with multiple clauses. A warning requires a unique matching
+declaration in the document's repository. An explicit declaration kind
+must agree with the indexed kind. An independent ordinary mention keeps
+the symbol eligible for linking.
+
+Suppose `orders.go` declares `Order` in a Go package and the repository
+also defines the class `OrderView`.
+
+| Document text | Result |
+|---|---|
+| Outside `legacy.go`, no file in this package declares `Order`. | Possible contradiction |
+| Outside `orders.go`, no file in this package declares `Order`. | Eligible for linking |
+| Neither OldView nor `OrderView` is defined in this module. | Possible contradiction |
+| The ticket said «`OrderView` was deleted». | Eligible for linking |
+| The ticket said «`OrderView` was deleted». Verification: correct, it is absent. | Possible contradiction |
+| A classe `OrderView` voltou em abril, mas foi removida em maio e continua ausente. | Possible contradiction |
+| It is false that `OrderView` still exists in this codebase. | Possible contradiction |
+| It is false that `OrderView` has been removed from this codebase. | Eligible for linking |
+
+File exceptions accept one literal Go filename and require an indexed
+package clause. Joint denials need two identifiers sharing a declaration
+predicate and a code location. A quoted removal needs both confirmation
+and a statement of current absence. The verdict can follow on the next
+line. A two-event history needs a single subject and an explicit final
+state. Review longer histories and indirect references such as “the first
+of the two” manually.
+
 Run `contractmesh sync` after updating. The first sync refreshes an older
 index even if no workspace files changed.
 
