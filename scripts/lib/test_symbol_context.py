@@ -152,6 +152,130 @@ Sem `OldContext`. Não reintroduzir `OldContext`.""")
                 self.assertFalse(self.conflicts)
                 self.assertEqual(self.impacted(name), [self.doc["path"]])
 
+    def test_scoped_missing_predicates_require_the_declaration_as_subject(self):
+        self.write("src/widgets/ClockView.ts", "export class ClockView { start() {} }")
+        self.write("src/history/AuditService.py", "class AuditService:\n    pass")
+        issues = self.build("""A classe `ClockView` não está mais definida neste módulo.
+The declaration of `AuditService` is missing from src/history/AuditService.py.
+A definição de `AuditService` está ausente em `src/history`.""")
+        self.assertEqual(issues["ClockView"]["evidence"], "absence on document line 1")
+        self.assertEqual(issues["AuditService"]["evidence"], "absence on document lines 2, 3")
+        self.assertEqual(issues["AuditService"]["candidates"], ["src/history/AuditService.py"])
+        self.assertEqual(len(self.doc["symbol_mentions"]["AuditService"]), 2)
+        self.assertEqual({i["symbol"] for i in self.conflicts}, {"ClockView", "AuditService"})
+        self.assertFalse(self.doc["code_anchors"])
+        for claim in (
+            "O método stop da classe `ClockView` não está mais definido neste módulo.",
+            "A classe `ClockView` não está mais definida na sessão.",
+            "Se a classe `ClockView` não está mais definida neste módulo, avise.",
+            "A interface `ClockView` não está mais definida neste módulo.",
+            "A classe `ClockView` não está mais definida neste módulo?",
+            "A classe `ClockView` não está mais definida neste módulo, exceto na versão atual.",
+            "If disabled, the class `ClockView` is missing from this module.",
+            "The declaration of `ClockView` is missing from src/widgets, unless enabled.",
+            "The declaration of `ClockView` is missing from src/archive/ClockView.ts.",
+            "The declaration of `ClockView` is missing from the registry.",
+            "The last instance of `ClockView` is missing from this module.",
+            "`ClockView` is missing.",
+            "A definição de `ClockView` está ausente em src/widget.",
+            "A definição de `ClockView` está ausente em src/widgets-old.",
+            "A definição de `ClockView` está ausente em src/../src/widgets.",
+            "A definição de `ClockView` está ausente em src/widgets, mas voltou.",
+        ):
+            with self.subTest(claim=claim):
+                self.assertNotIn("ClockView", self.build(claim))
+                self.assertFalse(self.conflicts)
+                self.assertEqual(self.impacted("ClockView"), [self.doc["path"]])
+
+    def test_scoped_absence_honors_a_restoration_and_an_independent_reference(self):
+        self.write("src/history/AuditService.py", "class AuditService:\n    pass")
+        missing = "The declaration of `AuditService` is missing from src/history/AuditService.py."
+        for claim in (
+            missing + " It was restored.",
+            missing + "\nIt has since been restored.",
+            "A classe `AuditService` não está mais definida neste módulo. Ela foi restaurada.",
+            "A definição de `AuditService` está ausente em src/history.\nEla foi reintroduzida.",
+            missing + " Use `AuditService` for new events.",
+        ):
+            with self.subTest(claim=claim):
+                self.assertNotIn("AuditService", self.build(claim))
+                self.assertFalse(self.conflicts)
+                self.assertEqual(self.impacted("AuditService"), [self.doc["path"]])
+        missing = "The class `AuditService` is missing from src/history/AuditService.py."
+        for tail in (" It may be restored.", " The interface was restored.", " Another service was restored."):
+            with self.subTest(tail=tail):
+                self.assertTrue(self.build(missing + tail)["AuditService"]["possible_contradiction"])
+
+    def test_named_package_uses_masked_go_source_and_exact_kind(self):
+        self.write("contractmesh.yml", CONFIG.replace("    - src/**", "    - src/**\n    - internal/**"))
+        path = "internal/v2/types.go"
+        self.write(path, "// package legacy\n/* comment */\npackage orders // public API\n"
+                   "var example = `\npackage legacy\n`\ntype Parcel struct{}\nfunc SendParcel() {}")
+        issues = self.build("The struct `Parcel` no longer exists in package orders.\n"
+                            "A função `SendParcel` não está mais definida no pacote orders.")
+        for name in ("Parcel", "SendParcel"):
+            self.assertTrue(issues[name]["possible_contradiction"])
+            self.assertEqual(issues[name]["candidates"], [path])
+            self.assertEqual(self.doc["symbol_mentions"][name][0]["go_package"], "orders")
+            anchor, = [d for d in self.manifest["documents"] if d.get("symbol") == name]
+            self.assertEqual(anchor["go_package"], "orders")
+        for claim in (
+            "The struct `Parcel` no longer exists in package v2.",
+            "The struct `Parcel` no longer exists in package legacy.",
+            "The struct `Parcel` no longer exists in package Orders.",
+            "The interface `Parcel` no longer exists in package orders.",
+            "The struct `Parcel` no longer exists in package orders. It was restored.",
+            "The struct `Parcel` no longer exists in package orders?",
+            "The struct `Parcel` no longer exists in package orders, except in production.",
+            "If the struct `Parcel` no longer exists in package orders, investigate.",
+        ):
+            with self.subTest(claim=claim):
+                self.assertNotIn("Parcel", self.build(claim))
+                self.assertFalse(self.conflicts)
+                self.assertEqual(self.impacted("Parcel"), [self.doc["path"]])
+
+    def test_named_package_stays_local_and_does_not_guess_from_the_directory(self):
+        self.write("contractmesh.yml", CONFIG.replace("    - src/**", "    - src/**\n    - internal/**"))
+        claim = "The struct `OrderRecord` is absent from package billing."
+        path = "internal/billing/order.go"
+        for prefix in ("// package billing\n", "package shipping\n", "package billing\npackage shipping\n"):
+            self.write(path, prefix + "type OrderRecord struct{}")
+            self.build(claim)
+            self.assertFalse(self.conflicts)
+        # A named integer type and a function-local struct cannot disprove
+        # a claim about a struct declared at package scope.
+        for source in ("type structuredCount int\ntype OrderRecord structuredCount",
+                       "func build() {\ntype OrderRecord struct{}\n}"):
+            self.write(path, "package billing\n" + source)
+            self.build(claim)
+            self.assertFalse(self.conflicts)
+        self.write(path, "package billing\ntype OrderRecord struct{}")
+        self.write("internal/old/order.go", "package billing\ntype OrderRecord struct{}")
+        self.build(claim)
+        self.assertFalse(self.conflicts)
+        self.assertFalse(self.doc["code_anchors"])
+
+    def test_go_package_qualifier_is_not_a_separate_symbol(self):
+        self.write("contractmesh.yml", CONFIG.replace("    - src/**", "    - src/**\n    - internal/**"))
+        self.write("internal/billing/orders.go", "package BillingService\ntype Parcel struct{}")
+        self.write("src/BillingService.ts", "export class BillingService {}")
+        claim = "The type `Parcel` no longer exists in package `BillingService`."
+        issues = self.build(claim)
+        self.assertTrue(issues["Parcel"]["possible_contradiction"])
+        self.assertNotIn("BillingService", issues)
+        self.assertFalse(self.doc["code_anchors"])
+        self.build(claim + " Call `BillingService`.")
+        self.assertEqual(len(self.doc["code_anchors"]), 1)
+
+    def test_generic_go_struct_carries_package_through_reference_discovery(self):
+        self.write("src/queue.go", "package spool\ntype BufferBox[T any] struct { Value T }")
+        claim = "The type `BufferBox` is missing from package spool."
+        self.assertTrue(self.build(claim)["BufferBox"]["possible_contradiction"])
+        self.assertNotIn("BufferBox", self.build(claim.replace("spool", "other")))
+        self.assertEqual(self.impacted("BufferBox"), [self.doc["path"]])
+        anchor, = [d for d in self.manifest["documents"] if d.get("symbol") == "BufferBox"]
+        self.assertEqual(anchor["go_package"], "spool")
+
     def test_declaration_kind_is_independent_of_anchor_ranking_and_discovery(self):
         self.write("src/main/java/OrderService.java", "public interface OrderService {}")
         self.write("src/Auth.java", "public class SessionKey {}")

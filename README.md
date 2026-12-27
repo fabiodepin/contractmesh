@@ -393,11 +393,14 @@ that required additional reasoning. No compatible example raised an alarm,
 but 19 were inconclusive.
 
 [Rechecking those same cases](benchmarks/README.md#rechecking-shared-totals-and-java-returns)
-in the development checkout raises the result to **12 direct detections
-and 15 including advisories**. The PR check catches a proposal that splits
-43 cells across two sections sharing a 42-cell limit and a Java return
-that adds one after applying a cap. No controls raised an alarm and 18
-remained inconclusive. Run
+in the development checkout gives **16 direct detections and 19 including
+advisories**. The PR check catches a proposal that splits 43 cells across
+two sections sharing a 42-cell limit and a Java return that adds one after
+applying a cap. The [symbol checks](benchmarks/README.md#checking-scoped-absence-claims)
+flag four more contradictions. For example, a Go struct can contradict a
+claim that the struct is missing from its package while leaving a claim
+about a missing interface unchallenged. No controls raised an alarm and
+18 remained inconclusive. Run
 `python -m scripts.benchmark --dataset generalization-v3` to inspect the misses.
 
 ## Spec-driven development

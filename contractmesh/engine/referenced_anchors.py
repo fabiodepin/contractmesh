@@ -195,7 +195,7 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
 
     def materialize(candidate: Candidate, *, scoped: bool = False,
                     documented: bool = True) -> dict | None:
-        repo, rel, line, atype, qualified, declaration = candidate
+        repo, rel, line, atype, qualified, declaration, go_package = candidate
         if atype == "java_type" and "." in qualified:
             # Both spellings may be requested in this pass, in either order.
             short = qualified.rsplit(".", 1)[1]
@@ -222,7 +222,7 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
                         ".vue": "vue", ".php": "php", ".go": "go"}[Path(rel).suffix]
             entry = write_anchor(workspace, chunks, repo, rel, qualified, f"{qualified} ({repo})",
                                  excerpt, atype, language, line, end, roles, weight,
-                                 declaration_kind=declaration)
+                                 declaration_kind=declaration, go_package=go_package)
             entry[0]["discovery"] = "document_reference"
         if used >= cap:
             entry[0]["uses_reserve"] = True

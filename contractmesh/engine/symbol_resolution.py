@@ -19,6 +19,7 @@ class Candidate(NamedTuple):
     kind: str
     qualified: str
     declaration_kind: str = ""
+    go_package: str = ""
 
     @property
     def is_go_method(self) -> bool:
@@ -31,7 +32,8 @@ class Candidate(NamedTuple):
     @classmethod
     def from_anchor(cls, anchor: dict) -> Candidate:
         return cls(anchor["repo"], anchor["path"], anchor.get("line_start", 1),
-                   anchor.get("anchor_type", ""), anchor["symbol"], anchor.get("declaration_kind", ""))
+                   anchor.get("anchor_type", ""), anchor["symbol"], anchor.get("declaration_kind", ""),
+                   anchor.get("go_package", ""))
 
 
 class LocalImports:

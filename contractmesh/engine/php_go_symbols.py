@@ -29,6 +29,15 @@ _GO_INTERFACE = re.compile(
 _GO_SIGNATURE = re.compile(r"(?:^|;)\s*([A-Z]\w*)\s*\(", re.MULTILINE)
 
 
+def declared_go_package(masked: str) -> str:
+    """Read a single leading package clause after comments and literals were masked."""
+    code = masked.removeprefix("\ufeff").lstrip()
+    match = re.match(r"package[ \t]+([^\W\d]\w*)[ \t]*;?[ \t]*(?:\n|$)", code)
+    if not match or match[1] == "_" or re.search(r"(?m)^[ \t]*package\b", code[match.end():]):
+        return ""
+    return match[1]
+
+
 def mask_php(raw: str, *, mask: Callable[[re.Match], str] | None = None) -> str:
     masked = _PHP_NON_CODE.sub(mask or (lambda m: re.sub(r"[^\n]", " ", m[0])), raw)
     return masked.replace("<?php", "     ")

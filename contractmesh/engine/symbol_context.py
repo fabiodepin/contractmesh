@@ -67,7 +67,7 @@ _STILL_ABSENT = (
 )
 _MISSING_AFTER = re.compile(
     r"(?:no longer exists|does not exist(?: anymore)?|is absent|(?:has (?:already )?been|was|is) (?:deleted|removed)|"
-    rf"{_STILL_ABSENT}|"
+    rf"{_STILL_ABSENT}|(?P<scoped>is missing|está ausente|não está mais definid[ao])|"
     r"não existe(?: mais)?|(?:já )?deixou de existir|(?:já )?foi (?:removid|excluíd|apagad)[ao])\b", re.I
 )
 _REMOVAL_BEFORE = re.compile(r"\b(?:removed|deleted)\s+(?P<others>" + _LIST + r")$", re.I)
@@ -78,6 +78,14 @@ _VERSION = re.compile(r"(?:in|since|em|desde) (?:version |versão |v)?\d+(?:\.\d
 _SOURCE_SCOPE = re.compile(
     rf"(?:(?:in|from) (?:(?:the|this|our) )?{_CODE_EN}|"
     rf"(?:n[oa]|d[oa]|nest[ae]|dest[ae]|ness[ae]|dess[ae]) {_CODE_PT})", re.I
+)
+
+_DECLARATION = re.compile(rf"(?:{_DECL_EN}|{_DECL_PT})$", re.I)
+_QUALIFIED = re.compile(
+    r",\s*(?:if|when|unless|except|excepting|depending|se|quando|caso|exceto|salvo|dependendo|a menos que)\b", re.I
+)
+_NAMED_PACKAGE = re.compile(
+    r"(?:(?:in|from) (?:the )?package|(?:no|do) pacote) (?P<quote>`?)(?P<name>[^\W\d]\w*)(?P=quote)", re.I
 )
 
 # Accept literal relative paths only. Never expand globs, traverse ".." or
@@ -246,18 +254,31 @@ def _declaration_absence(before: str, after: str, details: dict | None) -> bool:
             after = after[tail.end():]
     left = _left_clause(before)
     right = " ".join(_CLAUSE.split(after, maxsplit=1)[0].split())
+    scoped = False
     if removal:
         if _NEGATION.search(left) or _NON_ASSERTION.search(left):
             return False
     elif predicate := _MISSING_AFTER.match(right):
         if left and not (_DECL_SUBJECT.fullmatch(left) or _VERSION.fullmatch(left)):
             return False
+        scoped = bool(predicate["scoped"])
         right = right[predicate.end():].strip()
     elif not _MISSING_BEFORE.fullmatch(left):
         return False
     # A session, registry or request can lose an instance while the type survives.
     path = _source_path(right) if right else None
-    if right and not (path or _SOURCE_SCOPE.fullmatch(right) or _VERSION.fullmatch(right)):
+    package = _NAMED_PACKAGE.fullmatch(right)
+    source = _SOURCE_SCOPE.fullmatch(right)
+    # "Missing" alone may describe a runtime value. Require the declaration
+    # as the grammatical subject and an explicit code location.
+    if scoped or package:
+        if not (path or package or source) or not (_subject_kind(left) or _DECLARATION.search(left)):
+            return False
+        # The subject may follow a conditional introduction separated by a comma.
+        prior = re.split(r"[|;]|[.!:](?=\s|$)", before)[-1]
+        if _NON_ASSERTION.search(prior) or _QUALIFIED.search(after):
+            return False
+    if right and not (path or package or source or _VERSION.fullmatch(right)):
         return False
     local = (not path and _LOCAL_SCOPE.search(right)) or (not removal and _LOCAL_SCOPE.search(left))
     # A qualification after a comma may reverse a scoped removal claim.
@@ -268,6 +289,8 @@ def _declaration_absence(before: str, after: str, details: dict | None) -> bool:
             details["declaration_kind"] = kind
         if local:
             details["local_scope"] = True
+        if package:
+            details["go_package"] = package["name"]
         if path:
             details["source_path"] = path
     return True
@@ -349,8 +372,10 @@ def _declaration_update(name: str, before: str, after: str, details: dict | None
         if prior.get("declaration_kind", kind) != kind:
             return None
     if _PRESENT.fullmatch(_MONTH.sub("", fact)):
-        if details is not None and "source_path" in prior:
-            details["source_path"] = prior["source_path"]
+        if details is not None:
+            for key in ("source_path", "go_package"):
+                if key in prior:
+                    details[key] = prior[key]
         return "reference"
 
     current = {}
@@ -495,6 +520,8 @@ def context_issue(doc: dict, name: str, category: str, matches: list[Candidate],
         candidates = _in_scope(exact, scope, doc["repo"], repo_root) if scope else exact
         expected = mention.get("declaration_kind")
         for candidate in candidates:
+            if mention.get("go_package") and candidate.go_package != mention["go_package"]:
+                continue
             actual = candidate.declaration_kind
             if (expected or local or scope) and not actual:
                 continue

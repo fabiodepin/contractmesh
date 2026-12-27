@@ -5,6 +5,7 @@ import re
 from collections import defaultdict
 from pathlib import PurePosixPath
 
+from .php_go_symbols import declared_go_package
 from .symbol_resolution import Candidate
 
 _JAVA = re.compile(r"\b(?:class|interface|enum|record)\s+(\w+)\b[^;{}]*\{")
@@ -112,6 +113,7 @@ class ScopedDeclarations:
                     self.names[name].append(_candidate(repo, path, text, name, inner.start(1), "java_type"))
 
     def _go(self, repo: str, path: str, text: str) -> None:
+        package = declared_go_package(text)
         for const in _CONST.finditer(text):
             if const[1] in self.wanted and _direct(text, 0, const.start()):
                 self.names[const[1]].append(_candidate(repo, path, text, const[1], const.start(1), "go_const"))
@@ -125,7 +127,8 @@ class ScopedDeclarations:
             if end is None:
                 continue
             if struct[2] and owner in self.wanted:
-                self.names[owner].append(_candidate(repo, path, text, owner, struct.start(1), "go_type", "struct"))
+                item = _candidate(repo, path, text, owner, struct.start(1), "go_type", "struct")
+                self.names[owner].append(item._replace(go_package=package))
             for field in _FIELD.finditer(text[struct.end():end]):
                 name = f"{owner}.{field[1]}"
                 pos = struct.end() + field.start(1)

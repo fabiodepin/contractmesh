@@ -119,7 +119,7 @@ def iter_document_mentions(text: str) -> Iterator[tuple[str, int, int, dict]]:
     starts = [0] + [match.end() for match in re.finditer("\n", text)]
     host_route = has_host_route(text)
     display = display_mentions(text)
-    path_offsets = set()
+    scope_offsets = set()
     mentions = []
     for name, start, end in _mentions(text):
         line = bisect_right(starts, start)
@@ -129,19 +129,19 @@ def iter_document_mentions(text: str) -> Iterator[tuple[str, int, int, dict]]:
         category = mention_category(name, prefix, suffix, host_route=host_route, details=details)
         if category == "reference":
             category = display.get(start, category)
-        if path := details.get("source_path"):
-            # Prose extraction also sees e.g. BillingService inside BillingService.go.
-            # Exclude only the path qualifying this claim, never a later reference.
-            offset = suffix.find(path)
+        if scope := details.get("source_path") or details.get("go_package"):
+            # A qualifying path or package can itself look like a symbol.
+            # Exclude only that occurrence, never a later reference.
+            offset = suffix.find(scope)
             if offset >= 0:
                 first = offset - 1 if offset and suffix[offset - 1] == "`" else offset
-                path_offsets.update(range(end + first, end + offset + len(path)))
+                scope_offsets.update(range(end + first, end + offset + len(scope)))
         mentions.append((name, start, end, {
             "line": line, "column": start - starts[line - 1] + 1,
             "category": category, **details,
         }))
     for item in mentions:
-        if item[1] not in path_offsets:
+        if item[1] not in scope_offsets:
             yield item
 
 

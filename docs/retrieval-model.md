@@ -258,6 +258,31 @@ The check compares known declarations only. It never opens a path from
 prose, expands wildcards or follows `..`. A link outside the named path
 cannot establish that the file exists or that the absence claim is true.
 
+### Scoped absence claims
+
+The development checkout recognizes `is missing`, `está ausente` and
+`não está mais definido` or `definida` when the subject names a declaration
+and the claim specifies a code location. For example, if `src/ui/ClockView.ts`
+declares a class with a `start` method, the following distinctions apply.
+
+| Document text | Result |
+|---|---|
+| The declaration of `ClockView` is missing from `src/ui/ClockView.ts`. | Possible contradiction |
+| A definição de `ClockView` está ausente em `src/ui`. | Possible contradiction |
+| A classe `ClockView` não está mais definida neste módulo. | Possible contradiction |
+| O método stop da classe `ClockView` não está mais definido neste módulo. | Eligible for linking |
+| The class `ClockView` is missing from this module. It was restored. | Eligible for linking |
+
+For a named Go package, the index reads the `package` clause from eligible
+source files and records `go_package` on the declaration. For example,
+`internal/v2/types.go` might declare `package orders` and `type Parcel struct{}`.
+The claim “The struct `Parcel` no longer exists in package orders” conflicts
+with that declaration. A claim about package `v2`, package `Orders` or an
+interface of the same name supplies no such evidence. Package names are
+case-sensitive. Comments, string literals and directory names cannot establish
+the package. Competing declarations or a missing package clause prevent
+a warning based on a named package.
+
 ### Removals, restorations and corrections
 
 ContractMesh compares the document's statement about the current state

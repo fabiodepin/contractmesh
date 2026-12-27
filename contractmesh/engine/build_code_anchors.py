@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .chunk_ids import chunk_id_for
+from .php_go_symbols import declared_go_package
 from .source_mask import mask_source
 from .workspace_paths import chunk_rel_path
 from .index_policy import IndexPolicy, load_index_policy
@@ -76,7 +77,7 @@ TS_EXPORT_VALUE_RE = re.compile(
     re.MULTILINE,
 )
 TS_EXPORT_TYPE_RE = re.compile(r"export\s+(type|interface)\s+(\w+)", re.MULTILINE)
-GO_TYPE_RE = re.compile(r"^type\s+(\w+)\s+struct", re.MULTILINE)
+GO_TYPE_RE = re.compile(r"^type\s+(\w+)\s+struct\s*\{", re.MULTILINE)
 GO_FUNC_RE = re.compile(r"^func\s+(\w+)\s*\(", re.MULTILINE)
 PYTHON_CLASS_RE = re.compile(r"^class\s+(\w+)", re.MULTILINE)
 PASCAL_RE = re.compile(r"^[A-Z][a-zA-Z0-9]+$")
@@ -308,7 +309,7 @@ def write_anchor(
     roles: dict[str, str],
     weight: int,
     kind: str = "code_anchor",
-    *, declaration_kind: str = "",
+    *, declaration_kind: str = "", go_package: str = "",
 ) -> tuple[dict, dict, int]:
     doc_id = anchor_id_for(repo, rel_path, symbol)
     keywords = curated_anchor_keywords(repo, symbol, anchor_type, language)
@@ -347,6 +348,8 @@ def write_anchor(
     }
     if declaration_kind:
         manifest["declaration_kind"] = declaration_kind
+    if go_package:
+        manifest["go_package"] = go_package
     if line_start is not None:
         manifest["line_start"] = line_start
     if line_end is not None:
@@ -566,6 +569,7 @@ def index_go_file(
     text = abs_path.read_text(encoding="utf-8", errors="replace")
     out: list[tuple[dict, dict, int]] = []
     code = mask_source(rel_path, text)
+    package = declared_go_package(code)
     for m in GO_TYPE_RE.finditer(code):
         name = m.group(1)
         line = text[: m.start()].count("\n") + 1
@@ -586,6 +590,7 @@ def index_go_file(
                 roles,
                 weight,
                 declaration_kind="struct",
+                go_package=package if code.count("{", 0, m.start()) == code.count("}", 0, m.start()) else "",
             )
         )
     for m in GO_FUNC_RE.finditer(code):
@@ -610,6 +615,7 @@ def index_go_file(
                 roles,
                 weight,
                 declaration_kind="function",
+                go_package=package,
             )
         )
     return out

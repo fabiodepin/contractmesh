@@ -392,8 +392,9 @@ runs on these inputs measure progress against this first observation.
 
 ### Rechecking shared totals and Java returns
 
-On the same 40 pairs, the development checkout now detects **12 risks
-directly and 15 including advisories**. Exactly three outcomes changed.
+With the PR checks in `79df646`, ContractMesh detected **12 risks
+directly and 15 including advisories** on the same 40 pairs. Exactly
+three outcomes changed.
 
 - In `panel-shared` the [display total](../docs/spec-driven.md) now
   combines both sections. Strict PR checks block `7 + 36 = 43 > 42`.
@@ -405,6 +406,26 @@ directly and 15 including advisories**. Exactly three outcomes changed.
 The run assessed 44/80 inputs and separated 12/40 pairs. None of the
 40 controls raised an alarm and 18 remained inconclusive. These gains
 measure progress on known cases. The tables above preserve the initial run.
+
+### Checking scoped absence claims
+
+The next run changed four outcomes from `linked` to `contradiction`.
+The index already contained each declaration. The new checks use the
+[subject and location of the claim](../docs/retrieval-model.md#scoped-absence-claims)
+to decide whether the declaration contradicts the document.
+
+| Pair | Evidence for the warning | Compatible statement |
+|---|---|---|
+| `tide-kind` | `TideGauge` is a struct in Go package `sample`. | The interface is absent. |
+| `tide-tree` | The declaration is under `internal/sample`. | It is absent from `internal/mock`. |
+| `chime-member` | This module declares the class `ChimePlayer`. | Its `stop` method is absent. |
+| `trail-destination` | `src/TrailIndex.py` declares `TrailIndex`. | The declaration is missing from `src/old_index.py`. |
+
+The development checkout detects **16/40 risks directly and 19/40 including
+advisories**. It separates 16 pairs. Coverage remains 44/80 because a link
+already counted as an assessment. All 40 control outcomes stayed the same,
+with zero alarms and 18 inconclusive results. Six remaining risks still
+received ordinary symbol links. Another 15 received no decisive assessment.
 
 ## Comparing future changes
 
