@@ -51,6 +51,18 @@ _DAY_SCALE = re.compile(
     r"(?:(?:retention is measured in elapsed hours|a retenção é medida em horas corridas)\. )?"
     rf"(?:one day equals|1 day =|um dia equivale a|1 dia =) ({_INT}) (?:hours|horas)\.?"
 )
+# Shared capacity needs an explicit total and a shared resource in the same decision section.
+_DISPLAY_TOTAL = re.compile(
+    rf"(?:(?:the )?{_WORD} returns (?:the )?)?total (?:number of )?displayed ({_WORD})"
+    r"(?: (?:for each|per) (?:nonnegative integer )?request)?\.?"
+)
+_SHARED = re.compile(rf"both sections share (?:a single|the same) ({_WORD})\.?")
+_DISPLAY = re.compile(
+    rf"(?P<verb>display|show) ({_INT}) ({_WORD}) in the ({_WORD}) and "
+    rf"(?:(?P=verb) )?({_INT}) ({_WORD}) in the ({_WORD}) (?:simultaneously|at the same time)\.?"
+)
+_RESOURCE = re.compile(rf"when the ({_WORD}) (?:opens|loads|is displayed)(?:, | then )")
+_ANOTHER_NUMBER = re.compile(r"(?<![\w-])\d")
 _REFUND = re.compile(
     rf"(?:after refunding|após reembolsar) ({_NUM}) ({_WORD}) (?:to a balance of|a um saldo de) "
     rf"({_NUM}) ({_WORD}), (?:create|criar) ({_NUM}) ({_WORD})\.?"
@@ -112,8 +124,8 @@ class Constraint:
     item: str = ""
 
 
-def constraints(text: str, *, include_scales: bool = False):
-    """Extract limits with an explicit field or unit. Ignore examples and code."""
+def decision_lines(text: str):
+    """Keep bounds and their supporting statements inside the same active section."""
     skip_depth = 0
     section = ""
     section_start = 0
@@ -128,7 +140,12 @@ def constraints(text: str, *, include_scales: bool = False):
             continue
         if skip_depth or len(raw) > 2000 or text_line.startswith(">"):
             continue
-        source = {"line": line, "text": raw, "section": section}
+        yield text_line, {"line": line, "text": raw, "section": section}, section_start
+
+
+def constraints(text: str, *, include_scales: bool = False):
+    """Extract limits with an explicit field or unit. Ignore examples and code."""
+    for text_line, source, section_start in decision_lines(text):
         if include_scales:
             source["section_start"] = section_start
             if m := _DAY_SCALE.fullmatch(text_line):
@@ -178,10 +195,50 @@ def _comparison_unit(rule: str, unit: str) -> str:
     return "characters" if rule != "capacity" and unit in _CHARACTERS else unit
 
 
+def _total_bound(raw: str) -> bool:
+    """A conditional or per-section maximum cannot bound the combined display."""
+    line = raw.replace("`", "").replace("**", "").strip()
+    table = line.startswith("|")
+    if table:
+        cells = line.strip("|").split("|")
+        if len(cells) != 2:
+            return False
+        line = cells[1].strip()
+    # A named constant is evidence, not a qualifier such as "(per section)".
+    line = re.sub(r"\s+\([A-Z][A-Z0-9_]{2,}\)$", "", line.removesuffix("."))
+    line = line.lower().removesuffix(" in total")
+    if table:
+        return bool(_TABLE_MAX.fullmatch(line))
+    return bool(_PROSE_MAX.fullmatch(line) or _FIELD_MAX.fullmatch(line))
+
+
+def _display_total(text: str, outcome: str):
+    """Bind two disjoint, simultaneous sections to the resource named by the request."""
+    match = _DISPLAY.fullmatch(_MODAL.sub("", outcome))
+    if not match:
+        return None
+    _, a, unit, first, b, other, second = match.groups()
+    if unit != other or first == second or int(a) + int(b) > 999_999_999:
+        return None
+    request = re.sub(r"^requirement \d+\s*[:.–—-]?\s*", "", text)
+    resource = _RESOURCE.match(request)
+    if not resource and request == outcome:
+        resource = re.match(rf"the ({_WORD}) (?:must|shall) ", request)
+    if not resource:
+        return None
+    parts = [{"section": first, "count": int(a)}, {"section": second, "count": int(b)}]
+    return ("upper_bound", unit, int(a) + int(b), None), {"resource": resource[1], "parts": parts}
+
+
 def _quantities(statement: dict, steps: list[dict]):
     text = _plain(statement["text"])
     outcome = _outcome(text)
     if not outcome or _NEGATIVE.search(outcome) or "?" in outcome:
+        # Commas and qualifications can prevent isolation of the response.
+        # An unread compound must remain visible alongside any successful checks.
+        request = _REQUEST.search(text)
+        if request and _ANOTHER_NUMBER.search(text, request.end()):
+            yield None, {"unit": request["unit"]}
         return
     # A completed refund and the starting balance must belong to one outcome.
     # Do not reuse a pre-refund balance from a separate scenario step.
@@ -207,7 +264,11 @@ def _quantities(statement: dict, steps: list[dict]):
         return
     if m := _REQUEST.search(outcome):
         unit = m["unit"]
-        if _ALTERNATIVE.search(outcome) or _REQUEST.search(outcome, m.end()):
+        # A second quantity can inherit the first verb. Never silently check only the prefix.
+        if _ANOTHER_NUMBER.search(outcome, m.end()) or _REQUEST.search(outcome, m.end()):
+            yield _display_total(text, outcome) or (None, {"unit": unit})
+            return
+        if _ALTERNATIVE.search(outcome):
             return
         if m["subject"] and (unit not in _CHARACTERS or m["subject"].startswith("no ")):
             return
@@ -226,6 +287,9 @@ def _quantities(statement: dict, steps: list[dict]):
             yield (rule, unit, count, None), details
     created = _CREATE.search(outcome) or _CREATE_DIRECT.search(outcome)
     if not created:
+        # In "display 12 tiles, then 19 tiles" the second part has no verb.
+        if re.match(r"^\d+\s", outcome) and outcome != text and (request := _REQUEST.search(text)):
+            yield None, {"unit": request["unit"]}
         return
     context = " ".join([*(_plain(s["text"]) for s in steps), text])
     if re.search(r"\b(?:refund\w*|reembols\w*)\b", context):
@@ -278,9 +342,20 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
     scopes = decision_scopes(files, refs, decisions)
     by_unit = defaultdict(list)
     scales = defaultdict(dict)
+    totals = defaultdict(dict)
+    resources = defaultdict(dict)
+    proposals = list(_claims(files))
+    needs_total = any("parts" in claim for _, claim in proposals)
     for doc in sources:
         if not is_authority(doc):
             continue
+        if needs_total:
+            for line, source, start in decision_lines(texts[doc["path"]]):
+                section = doc["path"], start
+                if not _NEGATIVE.search(line) and (total := _DISPLAY_TOTAL.fullmatch(line)):
+                    totals[section][total[1]] = source
+                if shared := _SHARED.fullmatch(line):
+                    resources[section][shared[1]] = source
         for constraint, source in constraints(texts[doc["path"]], include_scales=True):
             unit = _comparison_unit(constraint.rule, constraint.unit)
             key = constraint.rule, unit, constraint.item
@@ -300,7 +375,11 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
     claims = set()
     checked = set()
     ambiguous = set()
-    for (rule, unit, count, capacity), claim in _claims(files):
+    for quantity, claim in proposals:
+        if quantity is None:
+            coverage.skipped(claim["path"], "unsupported_compound", line=claim["line"], unit=claim["unit"])
+            continue
+        rule, unit, count, capacity = quantity
         location = (claim["path"], claim["line"], unit)
         claims.add(location)
         scope = scopes[claim["path"]]
@@ -312,6 +391,12 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         for value, source, section in by_unit[rule, match_unit, item]:
             if source["doc_id"] not in scope:
                 continue
+            if "parts" in claim:
+                shared = resources[section]
+                if (unit not in totals[section] or len(shared) != 1 or claim["resource"] not in shared
+                        or not _total_bound(source["text"])):
+                    continue
+                source = {**source, "support": [totals[section][unit], shared[claim["resource"]]]}
             if days:
                 factors = scales.get(section, {})
                 if len(factors) > 1:
@@ -332,7 +417,7 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
             count *= conversion["multiplier"]
         proposed = count * value if capacity else count
         limit = capacity[1] if capacity else value
-        key = rule, match_unit, item, proposed, limit, value, frozenset(scope)
+        key = rule, match_unit, item, proposed, limit, value, frozenset(scope), claim.get("resource")
         comparisons.add(key)
         if not violates_bound(rule, proposed, limit):
             continue
@@ -348,19 +433,24 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         finding["proposal"].append(claim)
     for finding in findings.values():
         citations = _closest(finding["evidence"], finding["proposal"])
-        # Keep the scale with its bound even when lexical ranking prefers the bound.
+        # Rank bounds first, then retain the supporting lines from their sections.
         finding["evidence"] = []
         for source in citations:
             source = source.copy()
             scale = source.pop("scale", None)
+            support = source.pop("support", [])
             finding["evidence"].append(source)
+            for line in support:
+                citation = {**source, **line}
+                if citation not in finding["evidence"]:
+                    finding["evidence"].append(citation)
             if scale and scale not in finding["evidence"]:
                 finding["evidence"].append(scale)
     for location in sorted((claims - checked) | ambiguous):
         path, line, unit = location
         reason = "ambiguous_constraint" if location in ambiguous else "no_matching_constraint"
         coverage.skipped(path, reason, line=line, unit=unit)
-    for path in sorted(set(scopes) - {claim[0] for claim in claims}):
+    for path in sorted(set(scopes) - {claim["path"] for _, claim in proposals}):
         coverage.skipped(path, "no_supported_quantity")
     status = "no_conflict_detected" if comparisons else "not_assessed"
     return {

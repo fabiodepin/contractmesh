@@ -14,6 +14,8 @@ def comparison_text(finding: dict) -> str:
         prefix = f"{finding['count']} × {finding['per_item']} = "
         if balance := claim.get("balance"):
             suffix = f" ({balance['initial']} + {balance['refund']})"
+    elif parts := claim.get("parts"):
+        prefix = " + ".join(str(part["count"]) for part in parts) + " = "
     elif conversion := claim.get("conversion"):
         prefix = f"{conversion['count']} × {conversion['multiplier']} = "
     return f"{prefix}{finding['proposed']} {finding['operator']} {finding['limit']}{suffix}"

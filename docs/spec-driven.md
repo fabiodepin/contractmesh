@@ -164,6 +164,24 @@ The CLI and PR report show the calculation. In JSON, `proposed` is the
 converted value. Each scaled citation in `proposal` keeps the original text
 and a `conversion` object with `count` and `multiplier`.
 
+The development checkout can add simultaneous display counts when a
+decision ties them to one total. For example, a confirmed section says
+
+```markdown
+Render returns the total number of displayed tiles.
+Both sections share a single board.
+Maximum 30 tiles.
+```
+
+A proposal such as `When the board opens, the app shall display 12 tiles
+in the tray and 19 tiles in the rack simultaneously.` yields
+`12 + 19 = 31 > 30`. The JSON proposal records both counts and section
+names in `parts` and the shared `resource`. The finding cites the maximum,
+the total and the sharing statement. The English pattern requires
+distinct sections, the same unit and an explicit shared resource.
+A missing decision link or support split across sections leaves the
+comparison open.
+
 Two more checks in the development checkout keep the inputs to each
 calculation with the proposed outcome.
 
@@ -195,7 +213,10 @@ In the development checkout, `spec validate --json` and the MCP tool
 for each artifact in the feature. A file with no recognized quantity gets
 `no_supported_quantity`. For a recognized quantity, `no_matching_constraint`
 means the engine found no applicable limit and `ambiguous_constraint` means
-it found competing limits. Check the unit and line in `gaps`. One compatible
+it found competing limits. `unsupported_compound` marks a request with
+multiple quantities that could not be combined safely, for example,
+alternatives, different units or different times. Check the unit and
+line in `gaps`. One compatible
 comparison can coexist with an unchecked quantity in the same file. In that
 case `behavior_checked` is true and `coverage.status` is `partial`.
 

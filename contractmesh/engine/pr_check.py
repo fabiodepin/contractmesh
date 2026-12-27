@@ -15,7 +15,7 @@ from .check_coverage import CheckCoverage
 from .documentation_impact import compute_documentation_impact
 from .git_workspace_tools import GitCommandError
 from .index_policy import load_index_policy
-from .limit_enforcement import enforcement_changes
+from .limit_enforcement import check_java_return, enforcement_changes
 from .limit_renames import infer_rename
 from .limit_values import inlined_java_limit, python_module_limits, resolved_assignments
 from .obligations import CompletionCheckError, WorkspaceState, completion_check, load_workspace_state
@@ -23,7 +23,7 @@ from .obligations.registry_loader import load_obligation_registry
 from .pr_snapshot import Snapshot, build_snapshot
 from .pr_semantic import review_packet, validate_feedback
 from .referenced_anchors import masked_lines
-from .spec_conflicts import constraints, decision_scopes, is_authority, violates_bound
+from .spec_conflicts import constraints, decision_lines, decision_scopes, is_authority, violates_bound
 from .spec_validation import validate_change_spec
 from .workspace_manifest import load_workspace_manifest, repo_specs
 from .workspace_search import load_index
@@ -56,6 +56,21 @@ def _literals(path: str, text: str, *, skipped: dict[str, _Skipped] | None = Non
     return literals
 
 
+def _input_ranges(text: str) -> dict:
+    """Associate explicit input ranges with rule lines, even under repeated headings."""
+    sections = {}
+    ranges = defaultdict(dict)
+    for line, source, section in decision_lines(text):
+        sections[source["line"]] = section
+        if "inputs range from" in line:
+            match = re.search(r"(?:^|\. )inputs range from (\d{1,9}) to (\d{1,9})\.?$", line)
+            bounds = (int(match[1]), int(match[2])) if match else None
+            if bounds and bounds[0] > bounds[1]:
+                bounds = None
+            ranges[section][bounds] = source["line"]
+    return {line: ranges[section] for line, section in sections.items() if section in ranges}
+
+
 def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str],
                  coverage: CheckCoverage) -> tuple[list[dict], list[dict], list[dict]]:
     """Compare declarations and changes to their enforcement independently."""
@@ -82,6 +97,9 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
         if inline:
             changed.add(inline["name"])
         uses = enforcement_changes(path, previous[path], current, old, new)
+        if inline:
+            # The literal replacement already has a comparison and an exact return line.
+            uses.pop(inline["name"], None)
         if not changed and not uses:
             continue
         rename = None
@@ -91,6 +109,7 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
             if not doc or not is_authority(doc):
                 continue
             text = (workspace / doc["path"]).read_text(encoding="utf-8", errors="replace")
+            ranges = _input_ranges(text) if uses and path.endswith(".java") else {}
             for rule, source in constraints(text):
                 if rule.rule not in ("upper_bound", "lower_bound"):
                     continue
@@ -116,6 +135,8 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                     coverage.skipped(path, "baseline_mismatch", name=name, evidence=evidence)
                     continue
                 if use:
+                    if "java_return" in use:
+                        use = check_java_return(use, rule.value, ranges.get(source["line"], {}))
                     details = {"name": name, "evidence": evidence, **use}
                     if "potential_conflict" not in use:
                         coverage.skipped(path, "unsupported_enforcement", **details)

@@ -130,10 +130,19 @@ ambiguous numeric formats and incomplete statements require review.
 
 In the development checkout, a PR can trigger a separate comparison
 when it changes how a method applies a documented maximum. The check
-requires a linked class or receiver type and a unique file-level
-constant whose original value matches the approved maximum. The original
-method must use the constant in one of two supported patterns.
+requires a linked class or receiver type and a unique constant whose
+original value matches the approved maximum. The check recognizes the
+following uses in the original method.
 
+- **Java** checks a single `int` argument and an `int` result capped by
+  a `static final int` field in the same class. With a maximum of 80,
+  `Math.min(n, MAX_ITEMS) + 1` returns 81 for input 80.
+  `Math.min(n + 1, MAX_ITEMS)` keeps the cap. Lowering the field to 79
+  and adding 2 after the cap still returns 81. The checker handles
+  nonnegative decimal increments on the input and result, in either
+  argument order. An explicit `Inputs range from 0 to 200.` in the same
+  decision section restricts the witness and adds `input_range` with
+  the endpoints and source line. Conflicting ranges require review.
 - **TypeScript (`.ts`)** checks a single-line return such as
   `return Math.min(count, MAX_ITEMS);` in a method with one `number`
   parameter. An outer `Math.max(0, ...)` preserves the maximum. A literal
@@ -144,7 +153,7 @@ method must use the constant in one of two supported patterns.
   to `n > MAX_ITEMS + 1` lets 81 through. Using `n >= MAX_ITEMS + 1`
   still caps integer requests at 80.
 
-For both patterns, returning the parameter directly removes the cap.
+Returning the parameter directly removes the cap.
 The checker derives a counterexample from the two method bodies without
 executing PR code. Suppose the PR lowers `MAX_ITEMS` from 80 to 79 while
 removing the cap. The report counts two comparisons. The declaration

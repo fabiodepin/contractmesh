@@ -112,6 +112,75 @@ class ConflictTests(unittest.TestCase):
         row, = ambiguous["coverage"]["paths"]
         self.assertEqual(row["gaps"][0]["reason"], "ambiguous_constraint")
 
+    DISPLAY = ("## Board\nPaint returns the total number of displayed tiles.\n"
+               "Both sections share a single board.\nMaximum 30 tiles.")
+    REQUEST = "When the board opens, the app shall display 12 tiles in the tray and 19 tiles in the rack simultaneously."
+
+    def test_shared_display_preserves_operands_and_destination_section(self):
+        for request, counts in (
+            (self.REQUEST, [12, 19]),
+            (self.REQUEST.replace("12", "19").replace("and 19", "and display 12"), [19, 12]),
+            (self.REQUEST.replace("simultaneously", "at the same time").replace("19", "100"), [12, 100]),
+            (self.REQUEST.replace("When the board opens, the app shall display", "The board must show"), [12, 19]),
+        ):
+            with self.subTest(request=request):
+                result = compare("FR-032: " + request, self.DISPLAY)
+                finding, = result["potential_conflicts"]
+                self.assertEqual((finding["proposed"], finding["limit"]), (sum(counts), 30))
+                claim, = finding["proposal"]
+                self.assertEqual(claim["parts"], [{"section": "tray", "count": counts[0]},
+                                                  {"section": "rack", "count": counts[1]}])
+                self.assertEqual(claim["resource"], "board")
+                self.assertEqual([s["line"] for s in finding["evidence"]], [4, 2, 3])
+                self.assertEqual(comparison_text(finding), f"{counts[0]} + {counts[1]} = {sum(counts)} > 30")
+        ok = compare("FR-032: " + self.REQUEST.replace("19", "18"), self.DISPLAY)
+        self.assertEqual(ok["coverage"]["status"], "assessed")
+        self.assertFalse(ok["potential_conflicts"])
+
+    def test_display_requires_explicit_shared_total_for_this_resource(self):
+        for rule in (
+            "Maximum 30 tiles.", self.DISPLAY.replace("total", "average"),
+            self.DISPLAY.replace("a single board", "a single printer"),
+            self.DISPLAY.replace("30 tiles.", "30 tiles per section."),
+            self.DISPLAY.replace("Maximum", "Each section has a maximum of"),
+            self.DISPLAY.replace("Maximum", "If enabled, maximum"),
+            self.DISPLAY.replace("Maximum 30 tiles.", "| tiles | Maximum 30 (per section) |"),
+            self.DISPLAY.replace("displayed tiles", "displayed buttons"),
+            self.DISPLAY.replace("Maximum", "## Board\nMaximum"),
+            self.DISPLAY.replace("Both sections", "> Both sections"),
+            self.DISPLAY.replace("Both sections", "If enabled, both sections"),
+            self.DISPLAY + "\nBoth sections share a single printer.",
+            self.DISPLAY + "\nMaximum 45 tiles.",
+        ):
+            with self.subTest(rule=rule):
+                result = compare("FR-012: " + self.REQUEST, rule)
+                self.assertEqual(result["coverage"]["status"], "not_assessed")
+                self.assertFalse(result["potential_conflicts"])
+        spec = {"path": "feature.md", "change_spec": extract({"artifact": "spec"}, "FR-012: " + self.REQUEST)}
+        docs = [{"id": k, "path": k, "kind": "contract", "trust_level": "confirmed"} for k in ("a", "b")]
+        texts = {"a": self.DISPLAY.split("Both")[0] + "Maximum 30 tiles.",
+                 "b": "## Board\nBoth sections share a single board.\nMaximum 30 tiles."}
+        self.assertFalse(check_conflicts([spec], docs, texts, [])["behavior_checked"])
+
+    def test_unclear_composites_cannot_pass_via_one_quantity_or_another_statement(self):
+        for text in (
+            self.REQUEST.replace("and", "or"), self.REQUEST.replace("rack", "tray"),
+            self.REQUEST.replace("19 tiles", "19 seats"), self.REQUEST.replace(" simultaneously", ""),
+            self.REQUEST.replace("19", "999999999"), self.REQUEST.replace("and 19", "and show 19"),
+            self.REQUEST.replace("19 tiles", "19 tiles and 8 tiles"),
+            "Display 12 tiles today and 19 tiles tomorrow.", "Show 7 tiles and 44 seats.",
+            "Display 50 tiles or 4 tiles.", "Display 7 tiles and display 44 tiles.",
+            "When the board opens, display 12 tiles, then 19 tiles in the rack.",
+            "When the board opens, display 12 tiles, 19 tiles in the rack and 5 more.",
+        ):
+            with self.subTest(text=text):
+                result = compare("FR-002: " + text + "\nFR-003: Display 5 tiles.", self.DISPLAY)
+                self.assertEqual(result["coverage"]["status"], "partial")
+                gap, = result["coverage"]["paths"][0]["gaps"]
+                self.assertEqual((gap["reason"], gap["line"]), ("unsupported_compound", 1))
+                self.assertEqual(result["conflict_check"]["comparisons"], 1)
+                self.assertFalse(result["potential_conflicts"])
+
     def test_retention_uses_the_documented_scale_and_takes_only_the_outcome(self):
         contract = ("## Archiving\nRetention is measured in elapsed hours. One day equals 24 hours.\n"
                     "| `hours` | Minimum 96 |")
@@ -157,6 +226,12 @@ class ConflictTests(unittest.TestCase):
                      "Retain it for 2 days and then 5 days.", "Retain it for up to 2 days."):
             with self.subTest(text=text):
                 self.assertFalse(compare("FR-003: " + text, contract)["behavior_checked"])
+
+    def test_numeric_passive_outcome_still_checks_capacity(self):
+        claim = "FR-002: 3 boxes are created when 5 credits remain."
+        result = compare(claim, "Each box consumes 2 credits.")
+        finding, = result["potential_conflicts"]
+        self.assertEqual((finding["rule"], finding["proposed"], finding["limit"]), ("capacity", 6, 5))
 
     def test_completed_refund_changes_capacity_before_creation(self):
         rule = "Each box consumes 3 tokens."

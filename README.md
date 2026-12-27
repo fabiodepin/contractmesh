@@ -390,8 +390,14 @@ On the [third set of 40 new pairs](benchmarks/README.md#generalization-v3),
 the same engine flagged **10 risks directly and 13 including advisories**.
 It signaled 12 of 20 risks that varied familiar checks and 1 of 20
 that required additional reasoning. No compatible example raised an alarm,
-but 19 were inconclusive. One missed proposal split 43 cells between a
-header and a body sharing a 42-cell limit. Run
+but 19 were inconclusive.
+
+[Rechecking those same cases](benchmarks/README.md#rechecking-shared-totals-and-java-returns)
+in the development checkout raises the result to **12 direct detections
+and 15 including advisories**. The PR check catches a proposal that splits
+43 cells across two sections sharing a 42-cell limit and a Java return
+that adds one after applying a cap. No controls raised an alarm and 18
+remained inconclusive. Run
 `python -m scripts.benchmark --dataset generalization-v3` to inspect the misses.
 
 ## Spec-driven development

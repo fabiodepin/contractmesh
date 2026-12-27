@@ -74,8 +74,10 @@ class EnforcementTests(unittest.TestCase):
           "func (s PageService) Take(size int) int {\n    if size > MAX_COUNT {\n"
           "        return MAX_COUNT\n    }\n    return size\n}\n")
 
-    def check(self, before, after, *, symbol="PageService", trust="confirmed", rule="Maximum 40"):
-        path = "src.go" if before.startswith("package") else "src.ts"
+    def check(self, before, after, *, symbol="PageService", trust="confirmed", rule="Maximum 40", context=""):
+        path = "src.go" if before.startswith("package app") else "src.ts"
+        if "static final" in before:
+            path = "src.java"
         docs = [{"kind": "code_anchor", "id": "anchor", "path": path, "symbol": symbol,
                  "related_doc_ids": ["contract"]},
                 {"kind": "contract", "id": "contract", "path": "rule.md", "trust_level": trust}]
@@ -83,9 +85,87 @@ class EnforcementTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / path).write_text(after)
-            (root / "rule.md").write_text(f"| `items` | {rule} (`MAX_COUNT`) |\n")
+            (root / "rule.md").write_text(f"| `items` | {rule} (`MAX_COUNT`) |\n" + context)
             _, _, checks = _code_limits(root, docs, {path: before}, coverage)
         return checks, coverage.report()["paths"][0]["gaps"]
+
+    JAVA = ("package example;\npublic final class PageService {\n"
+            "    static final int MAX_COUNT = 40;\n    public int take(int size) {\n"
+            "        return Math.min(size, MAX_COUNT);\n    }\n}\n")
+
+    def test_java_compute_the_effective_return_with_bounded_decimal_offsets(self):
+        for expr, cap, expected in (
+            ("Math.min(size, MAX_COUNT) + 3", 38, 41),
+            ("Math.min(size, MAX_COUNT) + 2", 38, None),
+            ("Math.min(MAX_COUNT, size + 1)", 40, None),
+            ("Math.min(MAX_COUNT, size + 2) + 1", 40, 41),
+            ("Math.min(size /* request */, MAX_COUNT) + 4", 40, 44),
+            ("Math.min(size + 1, MAX_COUNT) /* + 4 */", 40, None),
+        ):
+            with self.subTest(expr=expr):
+                after = self.JAVA.replace("= 40", f"= {cap}").replace("Math.min(size, MAX_COUNT)", expr)
+                checks, gaps = self.check(self.JAVA, after)
+                self.assertFalse(gaps)
+                item, = checks
+                self.assertEqual((item["owner"], item["method"]), ("PageService", "take"))
+                self.assertEqual(item["potential_conflict"], expected is not None)
+                if expected:
+                    self.assertEqual(item["counterexample"], {"input": 40, "returned": expected})
+                else:
+                    self.assertNotIn("counterexample", item)
+
+    def test_java_field_initializer_can_span_several_lines(self):
+        changed = self.JAVA.replace("= 40;", "= (20 +\n        /* second part */ 19);")
+        self.assertEqual(self.check(self.JAVA, changed), ([], []))
+        checks, gaps = self.check(self.JAVA, changed.replace("COUNT);", "COUNT) + 2;"))
+        self.assertFalse(gaps)
+        item, = checks
+        self.assertEqual((item["baseline_line"], item["line"]), (5, 6))
+        self.assertEqual(item["counterexample"], {"input": 40, "returned": 41})
+
+    def test_java_uses_the_input_domain_from_the_bound_section(self):
+        after = self.JAVA.replace("MAX_COUNT);", "MAX_COUNT) + 2;")
+        for limits, witness in (("0 to 37", None), ("0 to 39", 39), ("52 to 90", 52)):
+            with self.subTest(limits=limits):
+                context = f"Inputs range from {limits}.\n## Other\nInputs range from 0 to 1."
+                checks, gaps = self.check(self.JAVA, after, context=context)
+                self.assertFalse(gaps)
+                item, = checks
+                self.assertEqual(item["input_range"]["line"], 2)
+                self.assertEqual(item["potential_conflict"], witness is not None)
+                if witness is not None:
+                    self.assertEqual(item["counterexample"], {"input": witness, "returned": min(witness, 40) + 2})
+        for context in ("Inputs range from 20 to 10.", "Inputs range from 0 to n.",
+                        "Inputs range from 0 to 90.\nInputs range from 1 to 10."):
+            checks, gaps = self.check(self.JAVA, after, context=context)
+            self.assertFalse(checks)
+            self.assertEqual(gaps[0]["reason"], "unsupported_enforcement")
+
+    def test_java_cap_needs_a_unique_binding_and_a_supported_replacement(self):
+        for original in (
+            self.JAVA.replace("static final int", "static final long"),
+            self.JAVA.replace("int take", "int read() { return MAX_COUNT; }\n    int take"),
+            self.JAVA.replace("int take", "Object Math;\n    int take"),
+            self.JAVA.replace("public final", "import other.Math;\npublic final"),
+            self.JAVA.replace("int size", "int other"),
+            self.JAVA.replace("int take", "long take"),
+            self.JAVA.replace("int take", "int take(int size, int count) { return size; }\n    int take"),
+        ):
+            with self.subTest(original=original):
+                self.assertFalse(self.check(original, original.replace("COUNT);", "COUNT) + 1;"))[0])
+        for change in (
+            self.JAVA.replace("= 40", "= 39").replace("COUNT);", "COUNT) + adjustment;"),
+            self.JAVA.replace("COUNT);", "COUNT) + 012;"),
+            self.JAVA.replace("COUNT);", "COUNT) + 1 + 2;"),
+            self.JAVA.replace("return Math", "if (active) return size;\n        return Math"),
+            self.JAVA.replace("int take", "int fetch"),
+            self.JAVA.replace("static final int", "static final long"),
+            self.JAVA.replace("public final", "import custom.Math;\npublic final"),
+        ):
+            with self.subTest(change=change):
+                checks, gaps = self.check(self.JAVA, change)
+                self.assertFalse(checks)
+                self.assertEqual([g["reason"] for g in gaps], ["unsupported_enforcement"])
 
     def test_requires_a_linked_authority_and_an_enforced_matching_upper_bound(self):
         bypass = self.TS.replace("Math.min(size, MAX_COUNT)", "size")
@@ -505,6 +585,57 @@ class PullRequestTests(unittest.TestCase):
             comparison, = result["code_limits"]
             self.assertEqual((comparison["value"], comparison["line"]), (value, line))
             self.assertEqual(result["status"], "blocked" if value > 80 else "passed")
+
+    def test_java_checks_the_post_clamp_return_even_when_the_field_is_stricter(self):
+        path = "src/main/java/ExampleService.java"
+        (self.root / CODE).unlink()
+        original = ("public class ExampleService {\n    private static final int MAX_ITEMS = 80;\n"
+                    "    int page(int count) {\n        return Math.min(count, MAX_ITEMS);\n    }\n}\n")
+        self.write(path, original)
+        self.write(RULE, self.read(RULE) + "Inputs range from 0 to 200.\n")
+        base = self.commit()
+        for expression, status in (("Math.min(count, MAX_ITEMS) + 2", "blocked"),
+                                   ("Math.min(count + 2, MAX_ITEMS)", "passed"),
+                                   ("adjust(count)", "review")):
+            with self.subTest(expression=expression):
+                text = original.replace("= 80", "= 79").replace("Math.min(count, MAX_ITEMS)", expression)
+                self.write(path, text)
+                self.commit()
+                result = check_pull_request(self.root, base, fail_on_conflict=True)
+                self.assertEqual(result["status"], status)
+                self.assertFalse(result["code_limits"][0]["potential_conflict"])
+                if status == "review":
+                    self.assertEqual(result["coverage"]["status"], "partial")
+                    self.assertEqual(result["coverage"]["paths"][0]["gaps"][0]["reason"], "unsupported_enforcement")
+                else:
+                    self.assertEqual(result["comparisons"], 2)
+                    self.assertEqual(result["coverage"]["status"], "assessed")
+                    item, = result["limit_enforcement"]
+                    self.assertEqual((item["baseline_line"], item["line"]), (4, 4))
+                    if status == "blocked":
+                        self.assertIn("input 80 returns 81", markdown_report(result))
+                        self.assertEqual(check_pull_request(self.root, base)["status"], "review")
+
+    def test_kiro_partial_coverage_and_shared_total_in_strict_mode(self):
+        self.write("contractmesh.yml", self.read("contractmesh.yml").replace(
+            "    - spec-kit", "    - spec-kit\n    - kiro").replace("    - specs/**", "    - specs/**\n    - .kiro/**"))
+        self.write(RULE, self.read(RULE) + "Render returns the total number of displayed items.\n"
+                   "Both sections share a single screen.\n")
+        base = self.commit()
+        path = ".kiro/specs/screen/requirements.md"
+        proposal = ("### Requirement 1: Display\n#### Acceptance Criteria\n"
+                    "1. WHEN the screen opens, the app SHALL display 16 items in the tray "
+                    "and 65 items in the list simultaneously.\n2. The app SHALL display 10 items.\nAPP-CONTRACT-001\n")
+        for text, status, coverage in ((proposal, "blocked", "assessed"),
+                                       (proposal.replace("65", "64"), "passed", "assessed"),
+                                       (proposal.replace("and 65", "or 65"), "review", "partial")):
+            self.write(path, text)
+            self.commit()
+            report = check_pull_request(self.root, base, fail_on_conflict=True)
+            self.assertEqual((report["status"], report["coverage"]["status"]), (status, coverage))
+            if status == "blocked":
+                self.assertIn("16 + 65 = 81 > 80", markdown_report(report))
+                self.assertNotIn("tray", markdown_report(report))
 
     def test_java_inlined_clamp_compares_the_actual_return(self):
         path = "src/main/java/ExampleService.java"

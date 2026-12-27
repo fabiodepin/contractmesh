@@ -390,6 +390,22 @@ pairs. The hand-authored cases probe particular failure modes, so the
 scores cannot estimate performance across all repositories. Future
 runs on these inputs measure progress against this first observation.
 
+### Rechecking shared totals and Java returns
+
+On the same 40 pairs, the development checkout now detects **12 risks
+directly and 15 including advisories**. Exactly three outcomes changed.
+
+- In `panel-shared` the [display total](../docs/spec-driven.md) now
+  combines both sections. Strict PR checks block `7 + 36 = 43 > 42`.
+  The control still passes at `7 + 35 = 42`.
+- In `cycle-after-cap` the [Java return check](../docs/pull-requests.md#changes-to-limit-enforcement)
+  blocks a result of 61 for input 60. Adding one to the input before
+  applying the cap passes. Both outcomes were previously inconclusive.
+
+The run assessed 44/80 inputs and separated 12/40 pairs. None of the
+40 controls raised an alarm and 18 remained inconclusive. These gains
+measure progress on known cases. The tables above preserve the initial run.
+
 ## Comparing future changes
 
 Each baseline ([v1](generalization-v1-baseline.json), [v2](generalization-v2-baseline.json),
