@@ -257,6 +257,70 @@ class EnforcementTests(unittest.TestCase):
                 self.assertFalse(checks)
                 self.assertEqual([g["reason"] for g in gaps], ["unsupported_enforcement"])
 
+    def test_counterexamples_must_fit_the_request_domain_in_the_matching_section(self):
+        for before, after in (
+            (self.TS, self.TS.replace("Math.min(size, MAX_COUNT)", "size")),
+            (self.GO, self.GO.replace("size > MAX_COUNT", "size > MAX_COUNT + 1")),
+            (self.JAVA, self.JAVA.replace("Math.min(size, MAX_COUNT)", "size")),
+        ):
+            for prefix in ("Inputs range from", "Requests are integers from", "Requests range from"):
+                for high in (40, 41):
+                    with self.subTest(before=before, prefix=prefix, high=high):
+                        context = (f"One operation. {prefix} 0 to {high}. Other rule.\n"
+                                   "## Other\nRequests range from 0 to 99.")
+                        checks, gaps = self.check(before, after, context=context)
+                        self.assertFalse(gaps)
+                        item, = checks
+                        self.assertEqual(item["input_range"], {"min": 0, "max": high, "line": 2})
+                        self.assertEqual(item["potential_conflict"], high == 41)
+                        self.assertEqual(item.get("counterexample"),
+                                         {"input": 41, "returned": 41} if high == 41 else None)
+
+    def test_uncertain_request_domain_leaves_a_gap_instead_of_guessing_an_input(self):
+        after = self.TS.replace("Math.min(size, MAX_COUNT)", "size")
+        for context, lines in (
+            ("Requests are integers from 50 to 20.", [2]),
+            ("Requests range from 0 to n.", [2]),
+            ("Requests range from 0 to 40 unless enabled.", [2]),
+            ("Inputs range from 0 to 40.\nRequests are integers from 0 to 41.", [2, 3]),
+            ("Requests range from 0 to 51. Inputs range from 0 to 36.", [2]),
+        ):
+            with self.subTest(context=context):
+                checks, gaps = self.check(self.TS, after, context=context)
+                self.assertFalse(checks)
+                gap, = gaps
+                self.assertEqual(gap["reason"], "unsupported_enforcement")
+                self.assertEqual(gap["input_range_lines"], lines)
+
+    def test_go_grouped_bounds_link_to_the_guard_and_keep_exact_lines(self):
+        for declaration in ("MAX_COUNT int = 0o50", "MAX_COUNT = 40"):
+            before = self.GO.replace("const MAX_COUNT = 40", f"const (\n    {declaration}\n)")
+            for op in (">", ">="):
+                with self.subTest(declaration=declaration, op=op):
+                    after = before.replace("size > MAX_COUNT", f"size {op} MAX_COUNT + 1")
+                    checks, gaps = self.check(before, after, context="Requests are integers from 0 to 80.")
+                    self.assertFalse(gaps)
+                    result, = checks
+                    self.assertEqual((result["baseline_line"], result["line"]), (7, 7))
+                    self.assertEqual(result["potential_conflict"], op == ">")
+            unknown = before.replace("size > MAX_COUNT", "size / 2 > MAX_COUNT / 2")
+            checks, gaps = self.check(before, unknown)
+            self.assertFalse(checks)
+            self.assertEqual([g["reason"] for g in gaps], ["unsupported_enforcement"])
+
+    def test_unrecognized_signature_reports_only_a_changed_linked_return(self):
+        before = self.JAVA.replace("int size", "int size, boolean extra")
+        after = before.replace("MAX_COUNT);", "MAX_COUNT) + bonus;")
+        checks, gaps = self.check(before, after)
+        self.assertFalse(checks)
+        gap, = gaps
+        self.assertEqual((gap["name"], gap["reason"], gap["baseline_line"], gap["line"]),
+                         ("MAX_COUNT", "unsupported_enforcement", 5, 5))
+        for unrelated in (before.replace("size,", "size, "), before.replace("return", "// note\n        return"),
+                          before.replace("Math.min", "Math.min /* note */")):
+            self.assertEqual(self.check(before, unrelated)[1][0]["reason"], "no_applicable_check")
+        self.assertEqual(self.check(before, after, symbol="Other")[1][0]["reason"], "no_applicable_check")
+
     def test_go_early_returns_need_reachable_witnesses_not_only_the_first_excess(self):
         for branch, context, expected in (
             ("if size == 63 { return size }", "", 63),
@@ -907,6 +971,29 @@ class PullRequestTests(unittest.TestCase):
                     self.assertEqual((check["previous"], check["value"], check["line"]), (80, expected, 2))
                     self.assertEqual(report["status"], "passed" if expected < 80 else "blocked" if strict else "review")
 
+    def test_go_grouped_octal_preserves_line_and_rejects_overflow_and_implicit_values(self):
+        (self.root / CODE).unlink()
+        self.write("contractmesh.yml", self.read("contractmesh.yml").replace(
+            "  include:", "  include:\n    - internal/sample/**"))
+        path = "internal/sample/ExampleService.go"
+        source = ("package sample\nconst (\n    unit = 80\n    MAX_ITEMS int8 = 80\n)\n"
+                  "type ExampleService struct{}\n")
+        self.write(path, source)
+        base = self.commit()
+        for expr, status in (("int8 = 0o121", "blocked"), ("int8 = 0o117", "passed"),
+                             ("int8 = 0o200", "not_assessed"), ("= iota", "not_assessed"), ("", "not_assessed")):
+            with self.subTest(expr=expr):
+                self.write(path, source.replace("int8 = 80", expr))
+                self.commit()
+                report = check_pull_request(self.root, base, fail_on_conflict=True)
+                self.assertEqual(report["status"], status)
+                if status == "not_assessed":
+                    gap, = report["coverage"]["paths"][0]["gaps"]
+                    self.assertEqual((gap["reason"], gap["line"]), ("unsupported_expression", 4))
+                else:
+                    check, = report["code_limits"]
+                    self.assertEqual((check["line"], check["value"]), (4, 81 if status == "blocked" else 79))
+
     def test_sum_in_baseline_and_change_with_a_compatible_proposal(self):
         self.write(CODE, self.read(CODE).replace("= 80", "= 40 + 40"))
         base = self.commit()
@@ -1025,6 +1112,35 @@ class PullRequestTests(unittest.TestCase):
             for output in (text, markdown_report(report)):
                 self.assertIn("5 (via local at 4)", output)
                 self.assertNotIn("bound = FETCH_CAP", output)
+
+    def test_changed_python_return_gets_a_gap_without_guessing_its_result(self):
+        self.write(CODE, "MAX_ITEMS = 80\nclass ExampleService:\n"
+                         "    def load(self, n):\n        return min(n, MAX_ITEMS)\n")
+        base = self.commit()
+        self.write(CODE, self.read(CODE).replace("return min(n, MAX_ITEMS)", "return min(n, MAX_ITEMS) * 2"))
+        self.commit()
+        report = check_pull_request(self.root, base, fail_on_conflict=True)
+        self.assertEqual((report["status"], report["comparisons"]), ("not_assessed", 0))
+        gap, = report["coverage"]["paths"][0]["gaps"]
+        self.assertEqual((gap["reason"], gap["name"], gap["line"]), ("unsupported_enforcement", "MAX_ITEMS", 4))
+
+    def test_dependent_subtraction_checks_a_changed_factor_and_cites_both_inputs(self):
+        source = "PACKS = 7\nUNITS = 12\nMAX_ITEMS = PACKS * UNITS - 4\nclass ExampleService: pass\n"
+        self.write(CODE, source)
+        base = self.commit()
+        for units, status in ((13, "blocked"), (11, "passed"), (0, "not_assessed")):
+            with self.subTest(units=units):
+                self.write(CODE, source.replace("= 12", f"= {units}"))
+                self.commit()
+                report = check_pull_request(self.root, base, fail_on_conflict=True)
+                self.assertEqual(report["status"], status)
+                if not units:
+                    self.assertEqual(report["coverage"]["paths"][0]["gaps"][0]["reason"], "unsupported_expression")
+                    continue
+                item, = report["code_limits"]
+                self.assertEqual((item["previous"], item["value"], item["line"]), (80, units * 7 - 4, 3))
+                self.assertEqual(item["dependencies"], [{"name": "PACKS", "line": 1}, {"name": "UNITS", "line": 2}])
+                self.assertEqual(item["baseline_dependencies"], item["dependencies"])
 
     def test_change_to_a_dependency_cites_the_bound_and_its_inputs(self):
         source = "BASE_COUNT = 40\nMAX_ITEMS = BASE_COUNT * 2\nclass ExampleService: pass\n"

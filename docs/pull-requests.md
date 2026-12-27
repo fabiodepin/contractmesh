@@ -76,18 +76,21 @@ running project code. Operators follow the language's precedence rules.
   `3 + 4 * 7` yields 31 and `(3 + 4) * 7` yields 49. Sums spanning
   operand lines, string concatenation, numeric separators, BigInt suffixes
   and other operators leave a gap.
-- In Go, a single `const` declaration can specify a built-in integer type.
-  The reader accepts decimal and binary literals. For example,
-  `const MAX_ITEMS int = 0b101_0000` yields 80. Binary literals accept
-  `0b` or `0B` with an optional underscore after the prefix or between
-  digits. An unknown type, a value outside its type's range or a computed
-  expression leaves a gap.
+- In Go, package constants can stand alone or appear on separate lines
+  in a `const (...)` block. Each entry needs its own literal and may name
+  a built-in integer type. The reader accepts decimal, binary (`0b`, `0B`)
+  and explicit octal (`0o`, `0O`) literals. Binary and octal digits allow
+  an underscore after the prefix or between digits. For example, both
+  `MAX_ITEMS int = 0b101_0000` and `MAX_ITEMS int = 0o120` yield 80.
+  Implicit initializers, `iota`, unknown types, out-of-range values and
+  computed expressions leave a gap.
 - Java supports addition and multiplication. Binary subtraction requires
   the declaration name and all operands on the same line. For example,
   `100 - 5 * 6` yields 70. In Java `//` starts a comment.
-- Python supports addition, multiplication, floor division (`//`) and
-  shifts (`<<` and `>>`) by 0 through 29 bits. For example, `60 // 2 + 95`
-  yields 125.
+- Python supports addition, subtraction, multiplication, floor division
+  (`//`) and shifts (`<<` and `>>`) by 0 through 29 bits. For example,
+  `60 // 2 + 95` yields 125. With `PACKS = 7` and `UNITS = 12`, the limit
+  `PACKS * UNITS - 4` changes from 80 to 87 when `UNITS` increases to 13.
 
 Arithmetic is limited to eight nonnegative integer literals, four levels
 of parentheses and 256 characters in the normalized expression. Every
@@ -168,10 +171,15 @@ following uses in the original method.
   checking 81 alone would miss the bypass. The checker also evaluates 97
   and cites the matching branch if it produces a counterexample.
 
-For all three languages, an explicit `Inputs range from 0 to 200.` in
-the same decision section restricts the counterexample. JSON records
-the endpoints and source line in `input_range`. Conflicting ranges
-require review.
+For all three languages, the checker restricts counterexamples to the
+input range in the same decision section. It recognizes sentences such
+as `Inputs range from 0 to 200.`, `Requests range from 0 to 200.` and
+`Requests are integers from 0 to 200.`. JSON records both inclusive
+endpoints and the source line in `input_range`. With a maximum of 80 and
+requests from 0 to 80, a direct return cannot produce 81. Increasing
+the input range to 0 through 81 makes that counterexample reachable.
+A recognized range with invalid endpoints, qualifications or conflicting
+bounds leaves an `unsupported_enforcement` gap with `input_range_lines`.
 
 Returning the parameter directly removes the cap.
 The checker derives a counterexample from the two method bodies without
@@ -188,8 +196,12 @@ destination rule. A conflict includes `counterexample.input` and
 The check requires a single use pattern in the original file and simple
 method signatures. For a recognized cap whose replacement cannot be
 verified, such as `return adjust(count);`, the report records an
-`unsupported_enforcement` gap. A passing declaration comparison in that
-file then gives `partial` coverage and requests review. Other languages,
+`unsupported_enforcement` gap. The same gap can identify a changed
+single-line return in a Java or Python file with a single class when both
+versions reference the same unchanged limit in a unique return. This
+diagnostic cites the lines without inferring a result. A passing declaration
+comparison in that file then gives `partial` coverage and requests review.
+Other languages,
 multiple uses, lower bounds and arbitrary control flow need separate tests.
 
 ## Decide what blocks a merge

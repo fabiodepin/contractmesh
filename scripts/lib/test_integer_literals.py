@@ -159,6 +159,41 @@ class IntegerLiteralTests(unittest.TestCase):
                 self.assertFalse(_literals(path, source))
                 self.assertFalse(list(extract(path, source, "App", False, set())))
 
+    def test_go_package_constant_groups_preserve_type_and_source_line(self):
+        for spec, expected in (("= 53", 53), ("int = 0o65", 53), ("uint8 = 0O_3_77", 255),
+                               ("int16 = 0b1_000", 8), ("byte = 0o400", None), ("int8 = 0o200", None),
+                               ("Count = 3", None), ("int = iota", None), ("= 5 + 2", None), ("", None)):
+            with self.subTest(spec=spec):
+                source = ("package app\nconst /* group */ (\n    unit = 1\n    // in bytes\n"
+                          f"    MAX_SIZE {spec} // value\n)\n")
+                self.check_readers("go", source, expected, expected or 1, lines=(5,))
+        self.check_readers("go", "const MAX_SIZE = 0O_1_00", 64, 64)
+        for bad in ("0o", "0o8", "0o_7_", "0o1__7", "0o__21", "0o30i", "077", "0o1 << 3",
+                    oct(1_000_000_000), "0o" + "0" * 65):
+            with self.subTest(bad=bad):
+                self.check_readers("go", "const MAX_SIZE int = " + bad, None, 3)
+
+    def test_go_groups_do_not_promote_locals_strings_or_incomplete_declarations(self):
+        group = "const (\n MAX_SIZE int = 0o20\n)"
+        for code in (f"func run() {{\n{group}\n}}", f"var doc = `\n{group}\n`",
+                     f"/*\n{group}\n*/", group[:-1], group.replace("const", "var")):
+            with self.subTest(code=code):
+                self.assertFalse(_literals("app.go", code))
+                self.assertFalse(list(extract("app.go", code, "App", False, set())))
+        self.check_readers("go", group + "\nconst MAX_SIZE int = 16", None, 16)
+        self.check_readers("go", "const MAX_SIZE = 16\nconst (\n MAX_SIZE = iota\n)", None, 16)
+
+    def test_python_subtraction_preserves_bounds_and_precedence(self):
+        for expr, expected in (("1 + 2 - 3", 0), ("18 - 3 - 2", 13), ("3 * (12 - 4) - 1", 23),
+                               ("12 - 6 // 2", 9), ("1 << 5 - 2", 8)):
+            with self.subTest(expr=expr):
+                self.check_readers("py", f"MAX_SIZE = {expr}", expected, expected)
+        self.check_readers("py", "MAX_SIZE = (17 * 2\n - 3)", 31, 31, lines=(1, 2))
+        for expr in ("1 - 2 + 3", "10 - -1", "1_000_000_000 - 3", "500000000 * 2 - 1",
+                     "-1 + 2", "3 - load()", "10 - 1.0", "10 -", "1 - True"):
+            with self.subTest(expr=expr):
+                self.check_readers("py", f"MAX_SIZE = {expr}", None, 10)
+
     def test_java_binary_subtraction_preserves_precedence_and_bounds(self):
         for expr, expected in (
             ("96 - 25", 71), ("100 - 10 - 2", 88), ("10 + 2 - 3 * 4", 0),
@@ -174,7 +209,7 @@ class IntegerLiteralTests(unittest.TestCase):
     def test_arithmetic_never_executes_or_ignores_unsupported_terms(self):
         for expr in ("1 + fn()", "1 + OTHER", "1 + True", "1 + '40'", "1 + 2 + 'x'",
                      "1 // 0", "1 // (2 * 0)", "1 << 999999999", "1 ** 2", "1 / 2", "1 < < 3",
-                     "1 << 30 >> 1", "500000000 * 2 // 10", "1 << -2", "1 + 2 - 3", "1 + -2", "1 ++ 2", "+1 + 2",
+                     "1 << 30 >> 1", "500000000 * 2 // 10", "1 << -2", "1 + 2 - 4", "1 + -2", "1 ++ 2", "+1 + 2",
                      "1 + 0.5", "1 + 2e3", "1 + 0100", "1 + 0x", "1 +", "1 + ()",
                      "1 + (2", "1 + 2)", "1 + 2(3)", "1 + 2; OTHER = 1", "1 + 2 if ok else 3",
                      "999999999 + 1", "1+" * 8 + "1", "(" * 5 + "1 + 2" + ")" * 5,
@@ -242,6 +277,7 @@ class IntegerLiteralTests(unittest.TestCase):
             "BASE = 10\ndef f():\n    MAX_SIZE = BASE * 2",
             definition.replace("10", "False"), definition.replace("10", "load()"),
             definition.replace("10", "500000000"), definition.replace("BASE * 2", "BASE // 0"),
+            definition.replace("BASE * 2", "BASE - 11 + 2"), "BASE = MAX_SIZE - 1\nMAX_SIZE = BASE - 1",
             definition.replace("BASE * 2", "BASE ** 2"), definition.replace("BASE * 2", "obj.BASE * 2"),
             definition.replace("BASE * 2", "BASE + other()"), definition.replace("10", "'10'"),
             definition.replace("10", "10\nrefresh()"), definition + "if (",

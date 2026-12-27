@@ -380,8 +380,10 @@ For a Java declaration split after `=`, cite both the line naming the
 constant and the line with its value. For example, `MAX_SIZE =` followed
 by `1_000;` can support `MAX_SIZE = 1000`. For [bounded arithmetic](pull-requests.md#integer-limits),
 cite the declaration and every line containing an operand. The verifier
-reads the source again. Python `95 // 4` yields 23. A Go declaration
-`const MAX_SIZE int = 0b101_0000` supports a value of 80. In a TypeScript
+reads the source again. Python `95 // 4` yields 23 and `7 * 12 - 4` yields
+80. In Go, cite the member line inside a `const (...)` block. An explicit
+`MAX_SIZE int = 0o120` supports the same value of 80 as the standalone
+`const MAX_SIZE int = 0b101_0000`. In a TypeScript
 `.ts` file, `const MAX_BYTES = 4 * (2 + 5);` supports a value of 28.
 To check a claim that `data.length >= 28` triggers `RangeError`, cite
 both the declaration and the guard. A single-line Java declaration

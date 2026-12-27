@@ -5,13 +5,13 @@ import re
 from collections import Counter
 from typing import NamedTuple
 
+from .integer_literals import go_declarations
 from .source_mask import mask_source
 
 _NAME = r"[A-Za-z_]\w{0,79}"
 _BOUND = r"[A-Z][A-Z0-9_]{2,79}"
 _NUMBER = r"(?:0|[1-9][0-9]{0,8})"
 _CONST = re.compile(rf"(?:export\s+)?const\s+({_BOUND})\s*(?::\s*number\s*)?=")
-_GO_CONST = re.compile(rf"const\s+({_BOUND})(?:\s+int)?\s*=")
 _CLASS = re.compile(rf"(?:export\s+)?(?:default\s+)?class\s+({_NAME})\s*\{{")
 _TS = re.compile(rf"(?:public\s+)?({_NAME})\s*\(\s*({_NAME})\s*:\s*number\s*\)\s*(?::\s*number\s*)?\{{")
 _GO = re.compile(rf"func\s*\(\s*{_NAME}\s+\*?({_NAME})\s*\)\s*({_NAME})\s*\(\s*({_NAME})\s+int\s*\)\s+int\s*\{{")
@@ -71,12 +71,17 @@ def _source(path: str, text: str) -> _Source | None:
     lines = []
     start = 0
     depth = 0
-    for number, raw in enumerate(code.split("\n"), 1):
+    source_lines = code.split("\n")
+    if go:
+        # The guard accepts an int argument and must also return an int.
+        constants.update((d.name, d.line, None) for d in go_declarations(source_lines)
+                         if d.constant and d.kind in (None, "int"))
+    for number, raw in enumerate(source_lines, 1):
         line = raw.strip()
         if not line:
             continue
         if depth == 0:
-            if not java and (declaration := (_GO_CONST if go else _CONST).match(line)):
+            if ts and (declaration := _CONST.match(line)):
                 constants.add((declaration[1], number, None))
             if ts or java:
                 header = (_JAVA_CLASS if java else _CLASS).fullmatch(line)
@@ -233,6 +238,7 @@ def check_return(use: dict, limit: int, ranges: dict) -> dict:
     low, high = 0, None
     if ranges:
         if len(ranges) != 1 or None in ranges:
+            result["input_range_lines"] = sorted(set(ranges.values()))
             return result
         (low, high), line = next(iter(ranges.items()))
         result["input_range"] = {"min": low, "max": high, "line": line}
@@ -251,6 +257,41 @@ def check_return(use: dict, limit: int, ranges: dict) -> dict:
             result["counterexample"] = {"input": value, "returned": returned}
             break
     return result
+
+
+def changed_return_reads(path: str, before: str, after: str, names: set[str]) -> dict:
+    """Cite changed reads of a limit when the return cannot be evaluated.
+
+    This is only a coverage signal. A textual read cannot establish the
+    binding of a name, a method's semantics or a contract violation.
+    """
+    if not names or not path.endswith((".java", ".py")):
+        return {}
+
+    def reads(text):
+        if len(text) > 512_000 or text.count("\n") >= 10_000 or "\ufffd" in text:
+            return {}
+        code = mask_source(path, text)
+        owners = re.findall(rf"\bclass\s+({_NAME})\b", code)
+        if len(owners) != 1:
+            return {}
+        result = {}
+        for number, line in enumerate(code.split("\n"), 1):
+            if len(line) > 1024 or not re.match(r"\s*return\b", line):
+                continue
+            tokens = tuple(re.findall(r"\w+|\S", line))
+            for name in names.intersection(tokens):
+                result[name] = (owners[0], number, tokens) if name not in result else None
+        return result
+
+    previous = reads(before)
+    current = reads(after) if previous else {}
+    changes = {}
+    for name, left in previous.items():
+        right = current.get(name)
+        if left and right and left[0] == right[0] and left[2] != right[2]:
+            changes[name] = {"owner": left[0], "baseline_line": left[1], "line": right[1]}
+    return changes
 
 
 def enforcement_changes(path: str, before: str, after: str, old: dict, new: dict) -> dict:

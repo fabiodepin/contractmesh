@@ -23,11 +23,9 @@ _ASSIGNMENT = re.compile(
     r"^\s*((?:(?:public|private|protected|static|final|const|export|internal|int|long|var|val)\s+)*)"
     r"([A-Z][A-Z0-9_]{2,})\s*(?::\s*(?:int|number))?\s*=(?!=|>)\s*(.*)$"
 )
-# Keep unknown types visible as unsupported declarations, including duplicates.
-_GO_TYPED_CONST = re.compile(
-    r"^\s*const\s+([A-Z][A-Z0-9_]{2,})\s+([a-zA-Z_]\w*)\s*=(?!=|>)\s*(.*)$"
-)
-_GO_BINARY = re.compile(r"0[bB](?:_?[01])+")
+_GO_SPEC = re.compile(r"([A-Z][A-Z0-9_]{2,})(?:\s+([a-zA-Z_]\w*))?\s*=(?!=|>)\s*(.*)")
+_GO_GROUP = re.compile(r"const\s*\(")
+_GO_RADIX = re.compile(r"0(?:[bB](?:_?[01])+|[oO](?:_?[0-7])+)")
 _DECIMAL = re.compile(r"0|[1-9][0-9]{0,8}")
 _JAVA = re.compile(
     r"(?:[0-9](?:_*[0-9])*|0[xX][a-fA-F0-9](?:_*[a-fA-F0-9])*|0[bB][01](?:_*[01])*)[Ll]?"
@@ -44,7 +42,7 @@ _MAX_EXPRESSION = 256
 _MAX_TERMS = 8
 _MAX_DEPTH = 4
 _PRECEDENCE = {
-    "py": {"<<": 1, ">>": 1, "+": 2, "*": 3, "//": 3},
+    "py": {"<<": 1, ">>": 1, "+": 2, "-": 2, "*": 3, "//": 3},
     "java": {"+": 2, "-": 2, "*": 3},
     "ts": {"+": 2, "*": 3},
 }
@@ -64,7 +62,7 @@ def _integer_value(path: str, token: str) -> int | None:
             base = 8
     elif path.endswith(".py") and re.fullmatch("[0-9][a-zA-Z0-9_]*", token):
         digits = token
-    elif path.endswith(".go") and _GO_BINARY.fullmatch(token):
+    elif path.endswith(".go") and _GO_RADIX.fullmatch(token):
         digits = token
     elif path.endswith(".ts") and re.fullmatch(r"0[xX][0-9a-fA-F]+", token):
         digits = token
@@ -109,7 +107,7 @@ def integer_expression(path: str, expression: str, *, multiline: bool = False,
         while (precedence := operators.get(token, 0)) >= minimum:
             op = token
             # Require a single line for Java subtraction and TypeScript addition.
-            if multiline and (op == "-" or (op == "+" and path.endswith(".ts"))):
+            if multiline and ((op == "-" and path.endswith(".java")) or (op == "+" and path.endswith(".ts"))):
                 return None
             token = next(tokens, "")
             # Operators at the same precedence associate left to right.
@@ -151,7 +149,7 @@ def _expression(path: str, lines: list[str], index: int, rhs: str) -> tuple[str,
     locations = [index + 1]
     # Bound the lookahead even on malformed input. An incomplete scan is never a literal.
     for i in range(index + 1, len(lines)):
-        if ";" in parts[-1] or path.endswith(".go"):
+        if ";" in parts[-1]:
             break
         if python and depth <= 0 and not parts[-1].endswith("\\"):
             break
@@ -172,8 +170,59 @@ def _expression(path: str, lines: list[str], index: int, rhs: str) -> tuple[str,
     return " ".join(parts).strip(), tuple(locations)
 
 
+class GoDeclaration(NamedTuple):
+    line: int
+    name: str
+    kind: str | None
+    expression: str
+    constant: bool = True
+
+
+def go_declarations(lines: list[str]) -> Iterator[GoDeclaration]:
+    """Read package-level declarations from masked lines for both values and guards."""
+    depth = 0
+    group: list[GoDeclaration] | None = None
+    for number, raw in enumerate(lines, 1):
+        line = raw.strip()
+        if not line:
+            continue
+        level = depth
+        depth += _nesting(line)
+        if depth < 0:
+            return
+        if group is None:
+            if level:
+                continue
+            if _GO_GROUP.fullmatch(line):
+                group = []
+            elif single := re.fullmatch(r"(const|var)\s+(.+)", line):
+                spec = _GO_SPEC.fullmatch(single[2])
+                # Retain simple var initializers for comparison, never as guard constants.
+                if spec and (single[1] == "const" or not spec[2]):
+                    yield GoDeclaration(number, *spec.groups(), constant=single[1] == "const")
+        elif depth == 0:
+            # Wait for a complete declaration before trusting any of its members.
+            if line in (")", ");"):
+                yield from group
+            group = None
+        elif level == 1:
+            if spec := _GO_SPEC.fullmatch(line):
+                group.append(GoDeclaration(number, *spec.groups()))
+            elif re.fullmatch(r"[A-Z][A-Z0-9_]{2,};?", line):
+                # An omitted initializer repeats the previous spec and can depend on iota.
+                group.append(GoDeclaration(number, line.rstrip(";"), None, ""))
+
+
 def assignments(path: str, lines: list[str]) -> Iterator[Assignment]:
     """Include unreadable assignments so they cannot hide duplicate definitions."""
+    if path.endswith(".go"):
+        for decl in go_declarations(lines):
+            maximum = _GO_MAX.get(decl.kind) if decl.kind else _MAX_VALUE
+            value = integer_expression(path, decl.expression.removesuffix(";").strip())
+            if maximum is None or (value is not None and value > maximum):
+                value = None
+            yield Assignment(decl.name, value, (decl.line,), decl.constant, decl.expression)
+        return
     depth = 0
     for index, line in enumerate(lines):
         if path.endswith(".py"):
@@ -182,20 +231,12 @@ def assignments(path: str, lines: list[str]) -> Iterator[Assignment]:
             depth += _nesting(line)
             if nested:
                 continue
-        maximum = _MAX_VALUE
-        if path.endswith(".go") and (typed := _GO_TYPED_CONST.fullmatch(line)):
-            name, kind, rhs = typed.groups()
-            modifiers = "const"
-            maximum = _GO_MAX.get(kind)
-        elif match := _ASSIGNMENT.fullmatch(line):
-            modifiers, name, rhs = match.groups()
-        else:
+        if not (match := _ASSIGNMENT.fullmatch(line)):
             continue
+        modifiers, name, rhs = match.groups()
         expression, locations = _expression(path, lines, index, rhs)
         constant = path.endswith(".py") or bool(re.search(r"\b(?:const|final|val)\b", modifiers))
         value = None
-        if maximum is not None and (expression.endswith(";") or not path.endswith((".java", ".php"))):
+        if expression.endswith(";") or not path.endswith((".java", ".php")):
             value = integer_expression(path, expression.removesuffix(";").strip(), multiline=len(locations) > 1)
-            if value is not None and value > maximum:
-                value = None
         yield Assignment(name, value, locations, constant, expression)
