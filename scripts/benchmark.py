@@ -66,16 +66,15 @@ def _drafts(root, cases, fixture=None):
         raise ValueError(f"Unexpected citation source for {path}")
     title = "Contract check" if fixture else "Batch size"
     for case in cases:
-        proposal = {**context["proposal_template"], "title": title, "rules": [
-            {"text": case["claim"], "citations": [f"S1:{n}" for n in case["lines"]]},
-        ]}
+        rule = {"scenario": case["scenario"]} if "scenario" in case else {"text": case["claim"]}
+        rule["citations"] = [f"S1:{n}" for n in case["lines"]]
+        proposal = {**context["proposal_template"], "title": title, "rules": [rule]}
         result = bootstrap_draft(root, group, proposal=proposal)
         check, = result["verification"]["rules"]
         tip = check.get("citation_suggestion")
         advisory = None
         if tip:
             # Replay a separate proposal on the same snapshot. Keep the original verdict.
-            rule, = proposal["rules"]
             revised = {**rule, "citations": rule["citations"] + tip["missing_citations"]}
             replay = bootstrap_draft(root, group, proposal={**proposal, "rules": [revised]})
             outcome = replay["verification"]["status"]
@@ -253,6 +252,7 @@ def measure_generalization(version=1):
     results = {}
     by_input = {}
     by_cohort = {}
+    by_draft_format = {}
     with tempfile.TemporaryDirectory(prefix="contractmesh-generalization-") as folder:
         for name, suite in SUITES.items():
             rows = []
@@ -265,7 +265,11 @@ def measure_generalization(version=1):
                         "basis": case["basis"], "source": fixture["path"],
                         "actual": actual, "advisory": advisory, "diagnostic": diagnostic,
                     }
-                    if version == 3:
+                    if version == 4 and name == "drafts":
+                        form = "scenario" if "scenario" in case["input"] else "text"
+                        row["draft_format"] = form
+                        by_draft_format.setdefault(form, []).append(row)
+                    if version >= 3:
                         row["cohort"] = case["cohort"]
                         by_cohort.setdefault(row["cohort"], []).append(row)
                     if version >= 2:
@@ -283,6 +287,8 @@ def measure_generalization(version=1):
               "suites": results, "overall": overall, "comparison": challenge.compare(all_rows, digest, version)}
     if by_cohort:
         report["by_cohort"] = {key: metrics(rows, paired=True) for key, rows in by_cohort.items()}
+    if by_draft_format:
+        report["by_draft_format"] = {key: metrics(rows, paired=True) for key, rows in by_draft_format.items()}
     if by_input:
         report["by_input"] = {key: metrics(rows, paired=True) for key, rows in by_input.items()}
     return report
@@ -305,7 +311,7 @@ def _print_scores(scores, paired):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    challenges = {"generalization": 1, "generalization-v2": 2, "generalization-v3": 3}
+    challenges = {"generalization": 1, "generalization-v2": 2, "generalization-v3": 3, "generalization-v4": 4}
     parser.add_argument("--dataset", choices=("regression", *challenges), default="regression")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
@@ -325,6 +331,9 @@ def main():
         if "by_cohort" in report:
             print("By cohort (same cases)")
             _print_scores(report["by_cohort"], paired)
+        if "by_draft_format" in report:
+            print("By format (drafts only)")
+            _print_scores(report["by_draft_format"], paired)
         if paired:
             pairs = report["overall"]["paired"]
             for key in ("missed_with_advisories", "missed_despite_assessment", "false_alarms",

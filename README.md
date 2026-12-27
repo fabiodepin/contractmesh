@@ -410,6 +410,15 @@ subjects is absent from a module. None of the 40 controls raised an alarm
 and three remained inconclusive. Run
 `python -m scripts.benchmark --dataset generalization-v3` to inspect the results.
 
+On the [fourth challenge](benchmarks/README.md#generalization-v4), the
+same revision flagged **13 of 40 previously unseen risks**. It detected
+12 of 20 variations on familiar checks and one of 20 that called for
+additional reasoning. No control raised an alarm, but 24 controls were
+inconclusive. All 16 PR pairs received `not_assessed` on both sides.
+For example, the checker missed a preview lasting two minutes and
+31 seconds against a 150-second limit. Run
+`python -m scripts.benchmark --dataset generalization-v4` to inspect the gaps.
+
 ## Spec-driven development
 
 A spec asks for **1,000 rows** per page. The contract allows **500**.

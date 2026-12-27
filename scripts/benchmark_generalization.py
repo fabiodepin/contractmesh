@@ -12,6 +12,8 @@ DATA_V2 = DATA.with_name("generalization-v2.json")
 BASELINE_V2 = DATA.with_name("generalization-v2-baseline.json")
 DATA_V3 = DATA.with_name("generalization-v3.json")
 BASELINE_V3 = DATA.with_name("generalization-v3-baseline.json")
+DATA_V4 = DATA.with_name("generalization-v4.json")
+BASELINE_V4 = DATA.with_name("generalization-v4-baseline.json")
 LANGUAGES = {"java": "Java", "py": "Python", "ts": "TypeScript", "go": "Go"}
 SUITES = ("drafts", "pull_requests", "symbols")
 ALERTS = {"contradicted", "blocked", "contradiction"}
@@ -39,12 +41,19 @@ def _replace_once(source, old, new):
 def _input(suite, fixture, pair, variant, version):
     """Build the same input for either side of a pair, without passing labels to the engine."""
     value = pair[variant]
-    if not isinstance(value, str) or not value.strip():
+    scenario = version == 4 and suite == "drafts" and isinstance(value, dict)
+    if not scenario and (not isinstance(value, str) or not value.strip()):
         raise ValueError(f"Empty variant in {pair['id']}")
     if suite == "drafts":
         lines = pair["lines"]
         if not lines or any(type(n) is not int or not 1 <= n <= len(fixture["source"]) for n in lines):
             raise ValueError(f"Invalid source citation in {pair['id']}")
+        if scenario:
+            from contractmesh.engine.draft_scenarios import parse_scenario
+
+            # Validate the proposal shape without using a verifier outcome as its label.
+            parse_scenario(value)
+            return {"scenario": value, "lines": lines}
         return {"claim": value, "lines": lines}
     if suite == "symbols":
         if f"`{fixture['class']}`" not in value:
@@ -78,6 +87,8 @@ def _paths(version):
         return DATA_V2, BASELINE_V2
     if version == 3:
         return DATA_V3, BASELINE_V3
+    if version == 4:
+        return DATA_V4, BASELINE_V4
     raise ValueError("Unknown generalization version")
 
 
@@ -101,14 +112,16 @@ def load_groups(version=1):
                 key = pair["id"]
                 if key in seen or not re.fullmatch(r"[a-z0-9-]+", key) or not pair["basis"].strip():
                     raise ValueError(f"Invalid or duplicate pair: {key}")
-                if version == 3 and pair.get("cohort") not in {"transfer", "extension"}:
+                if version >= 3 and pair.get("cohort") not in {"transfer", "extension"}:
                     raise ValueError(f"Invalid cohort: {key}")
+                if type(pair["violation"]) is not type(pair["compatible"]):
+                    raise ValueError(f"Mixed input formats: {key}")
                 seen.add(key)
                 for variant in ("violation", "compatible"):
                     inputs = _input(suite, fixture, pair, variant, version)
                     cases.append({"id": f"{key}/{variant}", "pair": key, "risk": variant == "violation",
                                   "basis": pair["basis"], "input": inputs})
-                    if version == 3:
+                    if version >= 3:
                         cases[-1]["cohort"] = pair["cohort"]
                 if cases[-1]["input"] == cases[-2]["input"]:
                     raise ValueError(f"Identical pair inputs: {key}")

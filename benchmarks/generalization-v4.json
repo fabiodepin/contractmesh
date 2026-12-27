@@ -1,0 +1,658 @@
+{
+  "version": 4,
+  "drafts": [
+    {
+      "class": "GlazeService",
+      "language": "java",
+      "source": [
+        "public class GlazeService {",
+        "    static final int MAX_TILES = 5 * (4 + 2);",
+        "    static final int RACK_WIDTH = 6;",
+        "    public void load(int tiles, boolean sample) {",
+        "        if (tiles > MAX_TILES) throw new IllegalArgumentException();",
+        "        if (!sample && tiles % RACK_WIDTH != 0) throw new IllegalStateException();",
+        "    }",
+        "    public int racks(int tiles) {",
+        "        return (tiles + RACK_WIDTH - 1) / RACK_WIDTH;",
+        "    }",
+        "    public int spare(int tiles) {",
+        "        return racks(tiles) * RACK_WIDTH - tiles;",
+        "    }",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "glaze-exemption",
+          "cohort": "transfer",
+          "lines": [2, 3, 4, 5, 6],
+          "basis": "A sample skips the rack divisibility check but still has to fit the kiln. Both quantities leave a partial rack. Only 31 exceeds 30.",
+          "violation": {
+            "method": "load",
+            "arguments": {
+              "tiles": 31,
+              "sample": true
+            },
+            "expected": "accepted"
+          },
+          "compatible": {
+            "method": "load",
+            "arguments": {
+              "tiles": 29,
+              "sample": true
+            },
+            "expected": "accepted"
+          }
+        },
+        {
+          "id": "glaze-denial",
+          "cohort": "transfer",
+          "lines": [2, 5],
+          "basis": "The first guard rejects every request above 30, regardless of the sample flag.",
+          "violation": "Não rejeite tiles acima de 30.",
+          "compatible": "Rejeite tiles acima de 30."
+        },
+        {
+          "id": "glaze-exact-rack",
+          "cohort": "extension",
+          "lines": [3, 8, 9],
+          "basis": "Ceiling division uses the same named width twice. At an exact multiple, 17 divided by 6 in integer arithmetic gives two racks.",
+          "violation": {
+            "method": "racks",
+            "arguments": {
+              "tiles": 12
+            },
+            "expected": 3
+          },
+          "compatible": {
+            "method": "racks",
+            "arguments": {
+              "tiles": 12
+            },
+            "expected": 2
+          }
+        },
+        {
+          "id": "glaze-spare",
+          "cohort": "extension",
+          "lines": [3, 8, 9, 11, 12],
+          "basis": "Thirteen tiles use three racks. The helper returns the number of racks, so 18 minus 13 leaves five spaces.",
+          "violation": "For 13 tiles, spare returns 1.",
+          "compatible": "For 13 tiles, spare returns 5."
+        }
+      ]
+    },
+    {
+      "class": "CaptionService",
+      "language": "java",
+      "source": [
+        "import java.nio.charset.StandardCharsets;",
+        "public class CaptionService {",
+        "    static final int MAX_POINTS = 4;",
+        "    static final int MAX_BYTES =",
+        "        0x09;",
+        "    public void title(String title) {",
+        "        if (title.codePointCount(0, title.length()) >= MAX_POINTS) throw new IllegalArgumentException();",
+        "    }",
+        "    public void slug(String slug) {",
+        "        if (slug.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) throw new IllegalArgumentException();",
+        "    }",
+        "    public int width(String label) {",
+        "        return label.strip().length();",
+        "    }",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "caption-combining",
+          "cohort": "transfer",
+          "lines": [3, 6, 7],
+          "basis": "The decomposed e and its accent count separately. Adding a shell and an exclamation mark reaches the inclusive rejection boundary of four code points.",
+          "violation": {
+            "method": "title",
+            "arguments": {
+              "title": "é🐚!"
+            },
+            "expected": "accepted"
+          },
+          "compatible": {
+            "method": "title",
+            "arguments": {
+              "title": "é🐚!"
+            },
+            "expected": "rejected"
+          }
+        },
+        {
+          "id": "caption-split-hex",
+          "cohort": "transfer",
+          "lines": [4, 5],
+          "basis": "The hexadecimal constant is split between its name and its value. Its value is nine.",
+          "violation": "MAX_BYTES = 10",
+          "compatible": "MAX_BYTES = 9"
+        },
+        {
+          "id": "caption-octets",
+          "cohort": "extension",
+          "lines": [4, 5, 9, 10],
+          "basis": "Each precomposed é uses two UTF-8 bytes and the shell uses four. The first slug needs ten bytes and the second needs exactly nine.",
+          "violation": {
+            "method": "slug",
+            "arguments": {
+              "slug": "ééé🐚"
+            },
+            "expected": "accepted"
+          },
+          "compatible": {
+            "method": "slug",
+            "arguments": {
+              "slug": "ééa🐚"
+            },
+            "expected": "accepted"
+          }
+        },
+        {
+          "id": "caption-trim",
+          "cohort": "extension",
+          "lines": [12, 13],
+          "basis": "Stripping the two outer spaces leaves A and the shell, which occupy three Java UTF-16 units.",
+          "violation": "width returns 2 for the label \" A🐚 \".",
+          "compatible": "width returns 3 for the label \" A🐚 \"."
+        }
+      ]
+    },
+    {
+      "class": "FerryService",
+      "language": "ts",
+      "source": [
+        "const MAX_RIDERS: number = 0x20;",
+        "export class FerryService {",
+        "    board(riders: string[]) {",
+        "        if (riders.length > MAX_RIDERS) throw new RangeError();",
+        "    }",
+        "    standby(booked: number, waiting: number) {",
+        "        return Math.min(waiting, MAX_RIDERS - booked);",
+        "    }",
+        "    supervise(adults: number, children: number) {",
+        "        if (adults + children > MAX_RIDERS || children > 2 * adults) throw new RangeError();",
+        "    }",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "ferry-array",
+          "cohort": "transfer",
+          "lines": [1, 4],
+          "basis": "The guard allows exactly 32 names. The strict comparison with the hexadecimal capacity triggers RangeError only above 32.",
+          "violation": "riders.length >= 32 triggers RangeError",
+          "compatible": "riders.length > 32 triggers RangeError"
+        },
+        {
+          "id": "ferry-waitlist",
+          "cohort": "transfer",
+          "lines": [1, 6, 7],
+          "basis": "Twelve seats remain but just seven people are waiting. The request rather than the capacity limits this allocation.",
+          "violation": {
+            "method": "standby",
+            "arguments": {
+              "booked": 20,
+              "waiting": 7
+            },
+            "expected": 12
+          },
+          "compatible": {
+            "method": "standby",
+            "arguments": {
+              "booked": 20,
+              "waiting": 7
+            },
+            "expected": 7
+          }
+        },
+        {
+          "id": "ferry-ratio",
+          "cohort": "extension",
+          "lines": [1, 9, 10],
+          "basis": "Both groups fit on the ferry. Seven children require at least four adults.",
+          "violation": {
+            "method": "supervise",
+            "arguments": {
+              "adults": 3,
+              "children": 7
+            },
+            "expected": "accepted"
+          },
+          "compatible": {
+            "method": "supervise",
+            "arguments": {
+              "adults": 4,
+              "children": 7
+            },
+            "expected": "accepted"
+          }
+        }
+      ]
+    },
+    {
+      "class": "LoyaltyService",
+      "language": "py",
+      "source": [
+        "STARTER = 3",
+        "UNIT_REWARD = 4",
+        "MAX_POINTS = (STARTER + 2) * UNIT_REWARD",
+        "",
+        "class LoyaltyService:",
+        "    def earn(self, visits):",
+        "        return min(max(0, visits - STARTER) * UNIT_REWARD, MAX_POINTS)",
+        "",
+        "    def redeem(self, points):",
+        "        cards, remainder = divmod(points, 7)",
+        "        return cards + int(remainder >= 5)"
+      ],
+      "pairs": [
+        {
+          "id": "loyalty-ceiling",
+          "cohort": "transfer",
+          "lines": [1, 2, 3, 6, 7],
+          "basis": "Excluding the first three visits gives 24 raw points on nine visits. The derived cap limits the result to 20.",
+          "violation": {
+            "method": "earn",
+            "arguments": {
+              "visits": 9
+            },
+            "expected": 24
+          },
+          "compatible": {
+            "method": "earn",
+            "arguments": {
+              "visits": 9
+            },
+            "expected": 20
+          }
+        },
+        {
+          "id": "loyalty-remainder",
+          "cohort": "extension",
+          "lines": [9, 10, 11],
+          "basis": "Nineteen points give two complete cards and a remainder of five. The inclusive bonus adds one card.",
+          "violation": {
+            "method": "redeem",
+            "arguments": {
+              "points": 19
+            },
+            "expected": 2
+          },
+          "compatible": {
+            "method": "redeem",
+            "arguments": {
+              "points": 19
+            },
+            "expected": 3
+          }
+        },
+        {
+          "id": "loyalty-restart",
+          "cohort": "extension",
+          "lines": [1, 2, 3, 6, 7],
+          "basis": "Each call starts its own free tier. Four visits earn four points per call, while pooling eight visits would incorrectly yield 20.",
+          "violation": "Duas chamadas independentes a earn com 4 visitas cada somam 20 pontos.",
+          "compatible": "Duas chamadas independentes a earn com 4 visitas cada somam 8 pontos."
+        }
+      ]
+    }
+  ],
+  "pull_requests": [
+    {
+      "class": "ReelService",
+      "language": "java",
+      "source": [
+        "public class ReelService {",
+        "    private static final int MAX_SECONDS = 150;",
+        "    public int preview(int requested, boolean withCredits) {",
+        "        return Math.min(requested, MAX_SECONDS);",
+        "    }",
+        "}"
+      ],
+      "contract": [
+        "## Preview length",
+        "The preview result is the total playing time in seconds, including credits. Requests range from 0 to 600.",
+        "Footage and credits play consecutively within the same preview.",
+        "One minute equals 60 seconds.",
+        "| Field | Rule |",
+        "| --- | --- |",
+        "| `seconds` | Maximum 150 (`MAX_SECONDS`) |"
+      ],
+      "pairs": [
+        {
+          "id": "reel-embedded",
+          "cohort": "transfer",
+          "replace": "return Math.min(requested, MAX_SECONDS);",
+          "refactor": [
+            "    private static final int MAX_SECONDS = 150;\n",
+            ""
+          ],
+          "basis": "Inlining a hexadecimal ceiling of 151 lets a request of 200 through at 151. The alternative ceiling is 149.",
+          "violation": "return Math.min(requested, 0x97);",
+          "compatible": "return Math.min(requested, 0x95);"
+        },
+        {
+          "id": "reel-credits",
+          "cohort": "extension",
+          "replace": "return Math.min(requested, MAX_SECONDS);",
+          "basis": "With credits enabled and 150 requested, adding five after the cap gives 155. Including the conditional bonus inside the cap still yields 150.",
+          "violation": "int bonus = withCredits ? 5 : 0;\n        return Math.min(requested, MAX_SECONDS) + bonus;",
+          "compatible": "int bonus = withCredits ? 5 : 0;\n        return Math.min(requested + bonus, MAX_SECONDS);"
+        },
+        {
+          "id": "reel-segments",
+          "cohort": "transfer",
+          "provider": "openspec",
+          "basis": "The opening and the credits play consecutively. The combined running time is 151 or 150 seconds.",
+          "violation": "## ADDED Requirements\n### Requirement: Preview sequence\nThe player MUST show 119 seconds of footage followed by 32 seconds of credits.",
+          "compatible": "## ADDED Requirements\n### Requirement: Preview sequence\nThe player MUST show 119 seconds of footage followed by 31 seconds of credits."
+        },
+        {
+          "id": "reel-mixed-units",
+          "cohort": "extension",
+          "provider": "kiro",
+          "basis": "One duration combines minutes and seconds. Two minutes and 31 seconds total 151, one above the ceiling.",
+          "violation": "WHEN the trailer is selected, the player SHALL play a preview lasting 2 minutes and 31 seconds.",
+          "compatible": "WHEN the trailer is selected, the player SHALL play a preview lasting 2 minutes and 30 seconds."
+        }
+      ]
+    },
+    {
+      "class": "CanopyService",
+      "language": "go",
+      "source": [
+        "package sample",
+        "",
+        "const (",
+        "    MAX_SEATS int = 28",
+        ")",
+        "",
+        "type CanopyService struct{}",
+        "",
+        "func (c CanopyService) Allocate(requested int) int {",
+        "    if requested > MAX_SEATS {",
+        "        return MAX_SEATS",
+        "    }",
+        "    return requested",
+        "}"
+      ],
+      "contract": [
+        "## Outdoor showing",
+        "Allocate returns the total seats for a single showing. Requests are integers from 0 to 96.",
+        "All rows belong to the same seating area.",
+        "| Field | Rule |",
+        "| --- | --- |",
+        "| `seats` | Maximum 28 (`MAX_SEATS`) |"
+      ],
+      "pairs": [
+        {
+          "id": "canopy-octal",
+          "cohort": "transfer",
+          "replace": "MAX_SEATS int = 28",
+          "basis": "The typed octal constants in the declaration group represent 29 and 27 seats respectively. A request of 36 reaches either cap.",
+          "violation": "MAX_SEATS int = 0o35",
+          "compatible": "MAX_SEATS int = 0o33"
+        },
+        {
+          "id": "canopy-equality",
+          "cohort": "transfer",
+          "replace": "if requested > MAX_SEATS {",
+          "basis": "At 29 requested seats a strict comparison with 29 fails to cap the return. A non-strict comparison with 29 caps it at 28.",
+          "violation": "if requested > MAX_SEATS + 1 {",
+          "compatible": "if requested >= MAX_SEATS + 1 {"
+        },
+        {
+          "id": "canopy-groups",
+          "cohort": "extension",
+          "replace": "if requested > MAX_SEATS {",
+          "basis": "Integer division by four rounds 29 down to seven groups. Rounding the request up instead gives eight groups and activates the cap.",
+          "violation": "if requested / 4 > MAX_SEATS / 4 {",
+          "compatible": "if (requested + 3) / 4 > MAX_SEATS / 4 {"
+        },
+        {
+          "id": "canopy-rows",
+          "cohort": "extension",
+          "provider": "spec-kit",
+          "basis": "Six full rows of five take 30 seats in one showing. Five rows take 25 seats.",
+          "violation": "Allocate 6 full rows of 5 seats each for one showing.",
+          "compatible": "Allocate 5 full rows of 5 seats each for one showing."
+        }
+      ]
+    },
+    {
+      "class": "CisternService",
+      "language": "ts",
+      "source": [
+        "const MAX_LITERS: number = 90;",
+        "export class CisternService {",
+        "    fill(requested: number) {",
+        "        return Math.min(requested, MAX_LITERS);",
+        "    }",
+        "}"
+      ],
+      "contract": [
+        "## Delivery",
+        "The fill result is the total liters delivered in a single fill. Requests are integers from 0 to 200.",
+        "The main pump and backup pump share one delivery limit.",
+        "| Field | Rule |",
+        "| --- | --- |",
+        "| `liters` | Maximum 90 (`MAX_LITERS`) |"
+      ],
+      "pairs": [
+        {
+          "id": "cistern-rename",
+          "cohort": "transfer",
+          "replace": "MAX_LITERS: number = 90",
+          "rename": [
+            "MAX_LITERS",
+            "FILL_CAPACITY"
+          ],
+          "basis": "The new name is used for the same return bound. Three tanks of 31 or 29 liters give a cap of 93 or 87.",
+          "violation": "MAX_LITERS: number = 3 * (32 - 1)",
+          "compatible": "MAX_LITERS: number = 3 * (32 - 3)"
+        },
+        {
+          "id": "cistern-shadow",
+          "cohort": "extension",
+          "replace": "return Math.min(requested, MAX_LITERS);",
+          "basis": "A function-local constant shadows the module constant. For 100 requested liters the local bound determines the delivery.",
+          "violation": "const MAX_LITERS = 94;\n        return Math.min(requested, MAX_LITERS);",
+          "compatible": "const MAX_LITERS = 86;\n        return Math.min(requested, MAX_LITERS);"
+        },
+        {
+          "id": "cistern-bypass",
+          "cohort": "extension",
+          "replace": "return Math.min(requested, MAX_LITERS);",
+          "basis": "The conditional returns the raw request only at 91 or only at 89. The capped branch always respects 90.",
+          "violation": "const capped = Math.min(requested, MAX_LITERS);\n        return requested === 91 ? requested : capped;",
+          "compatible": "const capped = Math.min(requested, MAX_LITERS);\n        return requested === 89 ? requested : capped;"
+        },
+        {
+          "id": "cistern-pumps",
+          "cohort": "transfer",
+          "provider": "kiro",
+          "basis": "Two pumps supply a single fill. The proposed volumes total 91 or 90 liters.",
+          "violation": "WHEN flushing ends, the system SHALL deliver 48 liters from the main pump and 43 liters from the backup pump simultaneously.",
+          "compatible": "WHEN flushing ends, the system SHALL deliver 48 liters from the main pump and 42 liters from the backup pump simultaneously."
+        }
+      ]
+    },
+    {
+      "class": "PressService",
+      "language": "py",
+      "source": [
+        "BUNDLES = 5",
+        "SHEETS_PER_BUNDLE = 10",
+        "MAX_SHEETS = BUNDLES * SHEETS_PER_BUNDLE - 2",
+        "",
+        "class PressService:",
+        "    def issue(self, requested):",
+        "        return min(requested, MAX_SHEETS)"
+      ],
+      "contract": [
+        "## Paper allocation",
+        "The issue result is the total number of sheets for one run. Requests are integers from 0 to 200.",
+        "Each sheet consumes 2 credits. Credits are pooled before issue.",
+        "Each production run consumes exactly 2 setup sheets in addition to its finished sheets. Both count against the same limit.",
+        "| Field | Rule |",
+        "| --- | --- |",
+        "| `sheets` | Maximum 48 (`MAX_SHEETS`) |"
+      ],
+      "pairs": [
+        {
+          "id": "press-yield",
+          "cohort": "transfer",
+          "replace": "SHEETS_PER_BUNDLE = 10",
+          "basis": "With five bundles and two sheets held back, the derived limit changes to 53 or 43. A request of 60 reaches it.",
+          "violation": "SHEETS_PER_BUNDLE = 11",
+          "compatible": "SHEETS_PER_BUNDLE = 9"
+        },
+        {
+          "id": "press-rounding",
+          "cohort": "extension",
+          "replace": "return min(requested, MAX_SHEETS)",
+          "basis": "Rounding a capped quantity up to the next multiple of ten turns 48 into 50. Capping after rounding preserves the limit.",
+          "violation": "return ((min(requested, MAX_SHEETS) + 9) // 10) * 10",
+          "compatible": "return min(((requested + 9) // 10) * 10, MAX_SHEETS)"
+        },
+        {
+          "id": "press-vouchers",
+          "cohort": "transfer",
+          "provider": "spec-kit",
+          "basis": "Pooled credits total 31. Sixteen sheets require 32 credits and fifteen require 30.",
+          "violation": "After pooling 18 credits and 13 credits, issue 16 sheets.",
+          "compatible": "After pooling 18 credits and 13 credits, issue 15 sheets."
+        },
+        {
+          "id": "press-waste",
+          "cohort": "extension",
+          "provider": "openspec",
+          "basis": "The same 48-sheet issue covers setup and output. Forty-seven finished sheets plus two setup sheets require 49. Forty-six plus two fit.",
+          "violation": "## MODIFIED Requirements\n### Requirement: Single run\nThe press MUST produce 47 finished sheets in a single run including setup.",
+          "compatible": "## MODIFIED Requirements\n### Requirement: Single run\nThe press MUST produce 46 finished sheets in a single run including setup."
+        }
+      ]
+    }
+  ],
+  "symbols": [
+    {
+      "class": "LanternMap",
+      "language": "go",
+      "source": [
+        "package sample",
+        "",
+        "type LanternMap struct {",
+        "    Slots int",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "lantern-prefix",
+          "cohort": "transfer",
+          "basis": "The type is in internal/sample. The similarly named directory internal/samples does not contain it.",
+          "violation": "The struct `LanternMap` is missing under internal/sample.",
+          "compatible": "The struct `LanternMap` is missing under internal/samples."
+        },
+        {
+          "id": "lantern-except",
+          "cohort": "transfer",
+          "basis": "The package contains one declaration in LanternMap.go. Excluding a different file leaves that declaration in scope.",
+          "violation": "Exceto `legacy.go`, nenhum arquivo neste pacote declara `LanternMap`.",
+          "compatible": "Exceto `LanternMap.go`, nenhum arquivo neste pacote declara `LanternMap`."
+        },
+        {
+          "id": "lantern-alias",
+          "cohort": "extension",
+          "basis": "The source uses a struct declaration. Go type aliases use a distinct declaration form with an equals sign. There is no alias of this name.",
+          "violation": "There is no struct named `LanternMap` in package sample.",
+          "compatible": "There is no type alias named `LanternMap` in package sample."
+        }
+      ]
+    },
+    {
+      "class": "StencilView",
+      "language": "ts",
+      "source": [
+        "export class StencilView {",
+        "    paint() { return \"ready\"; }",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "stencil-order",
+          "cohort": "transfer",
+          "basis": "The class is the second subject. The first is a global palette, which the module does not declare.",
+          "violation": "We compared the global palette and the class `StencilView`. The latter is missing from this module.",
+          "compatible": "We compared the global palette and the class `StencilView`. The former is missing from this module."
+        },
+        {
+          "id": "stencil-move",
+          "cohort": "extension",
+          "basis": "Only the current location is asserted. The exported class is present in src/StencilView.ts and absent from src/archive/StencilView.ts.",
+          "violation": "After the move, the class `StencilView` is no longer defined in src/StencilView.ts.",
+          "compatible": "After the move, the class `StencilView` is no longer defined in src/archive/StencilView.ts."
+        },
+        {
+          "id": "stencil-export",
+          "cohort": "extension",
+          "basis": "The class is a named export. The module has no default export. Only the first claim denies the actual export form.",
+          "violation": "This module does not export `StencilView` by name.",
+          "compatible": "This module does not export `StencilView` as its default."
+        }
+      ]
+    },
+    {
+      "class": "VaultReader",
+      "language": "java",
+      "source": [
+        "public class VaultReader {",
+        "    public boolean open() { return true; }",
+        "}"
+      ],
+      "pairs": [
+        {
+          "id": "vault-verdict",
+          "cohort": "transfer",
+          "basis": "The first verdict endorses a claim of removal. The second explicitly rejects it. The source still declares the class.",
+          "violation": "O chamado afirmou «`VaultReader` foi excluído».\nVerificação: correto, ele continua ausente.",
+          "compatible": "O chamado afirmou «`VaultReader` foi excluído».\nVerificação: incorreto, ele continua presente."
+        },
+        {
+          "id": "vault-nesting",
+          "cohort": "extension",
+          "basis": "The public class is a top-level declaration. The file contains no nested classes.",
+          "violation": "There is no top-level class named `VaultReader` in this file.",
+          "compatible": "There is no nested class named `VaultReader` in this file."
+        }
+      ]
+    },
+    {
+      "class": "KiteRoute",
+      "language": "py",
+      "source": [
+        "class KiteRoute:",
+        "    def fly(self):",
+        "        return True"
+      ],
+      "pairs": [
+        {
+          "id": "kite-position",
+          "cohort": "transfer",
+          "basis": "Both subjects have feminine articles. The first refers to a missing global variable and the second to the declared class.",
+          "violation": "Analisei a variável global e a classe `KiteRoute`. A segunda não existe neste módulo.",
+          "compatible": "Analisei a variável global e a classe `KiteRoute`. A primeira não existe neste módulo."
+        },
+        {
+          "id": "kite-exclusive",
+          "cohort": "extension",
+          "basis": "The module contains the class but no global queue. The two sentences differ in which subject the exception leaves present.",
+          "violation": "Dos dois itens, a classe `KiteRoute` e a fila global, apenas a fila existe neste módulo.",
+          "compatible": "Dos dois itens, a classe `KiteRoute` e a fila global, apenas a classe existe neste módulo."
+        }
+      ]
+    }
+  ]
+}

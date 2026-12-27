@@ -1,12 +1,14 @@
 # ContractMesh offline benchmarks
 
-Four datasets exercise the same workflows on fictional inputs. The
+Five datasets exercise the same workflows on fictional inputs. The
 regression cases guided development. The [first challenge](#generalization-v1)
 was written against `6394750`. The [second challenge](#generalization-v2)
 was written after the first 40 pairs had guided engine changes through
 `e7f9915`. The [third challenge](#generalization-v3) measures transfer
-after the next round of changes through `cd0d41a`. Keep the scores separate. An expected abstention can still
-be a missed risk.
+after the next round of changes through `cd0d41a`. The [fourth challenge](#generalization-v4)
+tests the engine at `075207e` and includes agent-proposed examples with
+typed arguments. Keep the scores separate. An expected abstention can
+still be a missed risk.
 
 ## Reproduce the results
 
@@ -26,9 +28,11 @@ python -m scripts.benchmark --dataset generalization-v2
 python -m scripts.benchmark --dataset generalization-v2 --json
 python -m scripts.benchmark --dataset generalization-v3
 python -m scripts.benchmark --dataset generalization-v3 --json
+python -m scripts.benchmark --dataset generalization-v4
+python -m scripts.benchmark --dataset generalization-v4 --json
 ```
 
-All four runs use temporary workspaces and local Git repositories. They
+All five runs use temporary workspaces and local Git repositories. They
 work offline without a model, API token or project data. The runner never
 executes the example application. GitHub Actions checks each dataset.
 
@@ -524,14 +528,76 @@ assessment. None of the 40 controls raised an alarm. Three controls
 remain inconclusive (`studio-missing-throw`, `cycle-field-rename` and
 `spool-alias`). These results measure progress on known cases.
 
+## Generalization v4
+
+The [fourth challenge](generalization-v4.json) introduces 12 fictional
+projects and 40 new pairs. Each pair shares its source and citations or
+its destination commit. The risk labels, rationale, cohort and rendered
+inputs were fixed before measuring `075207e`. The [first observations](generalization-v4-baseline.json)
+are stored separately. On that revision the previous three challenges
+each had 40 signals including advisories after guiding development.
+
+| Workflow | Assessed | Strict detections | Including advisories | False alarms | Inconclusive controls | Pairs separated |
+|---|---:|---:|---:|---:|---:|---:|
+| Drafts | 13/28 | 7/14 | 7/14 | 0/14 | 8/14 | 6/14 |
+| Pull requests | 0/32 | 0/16 | 0/16 | 0/16 | 16/16 | 0/16 |
+| Symbols | 20/20 | 6/10 | 6/10 | 0/10 | 0/10 | 6/10 |
+| Total | 33/80 | 13/40 | 13/40 | 0/40 | 24/40 | 12/40 |
+
+Strict recall was **32.5%**. Advisories added no detections. The
+engine flagged `glaze-denial` but abstained on the compatible wording,
+so only 12 pairs had both an alert and a decisive, alarm-free control.
+Of the 27 misses, 23 were abstentions. The other four received ordinary
+links to symbols.
+
+### Transfer to new examples
+
+Each cohort contains seven draft, eight PR and five symbol pairs. The
+first group varies the wording, input or implementation of familiar
+checks. The second requires an additional step, such as tracking which
+of two variables with the same name actually controls a return value.
+
+| Cohort | Assessed | Risks detected | Inconclusive controls | Pairs separated |
+|---|---:|---:|---:|---:|
+| Transfer | 23/40 | 12/20 | 9/20 | 11/20 |
+| Extension | 10/40 | 1/20 | 15/20 | 1/20 |
+
+- **Drafts.** Each cohort includes four [structured calls](../docs/bootstrap-with-ai.md#check-a-concrete-call)
+  and three prose claims. The JSON report groups these by `by_draft_format`.
+  The expected value inside a call is the assertion being checked. The
+  engine never receives the risk label or rationale. It detected 4/8
+  structured risks and 3/6 prose risks. For instance, it handled a
+  combining accent at a code-point boundary but missed a UTF-8 byte
+  limit. The formats cover different examples, so these scores cannot
+  determine which format works better on identical inputs.
+- **Pull requests.** All ten code pairs and six proposal pairs returned
+  `not_assessed` on both sides. The risk diagnostics include six
+  `no_applicable_check`, five `no_supported_quantity`, two
+  `removed_or_renamed` and one each of `unsupported_compound`,
+  `multiple_assignments` and `unsupported_enforcement`. In `reel-mixed-units`,
+  2 minutes and 31 seconds exceed 150 seconds while 2 minutes and 30
+  seconds fit. A separate unscored test sends simple quantities to each
+  of the four destinations and verifies both a block and a pass.
+- **Symbols.** The checker distinguished a Go struct from a type alias
+  in `lantern-alias`, the only extension it detected. It also resolved
+  references to a second subject in both languages. The four misses were
+  a move, named versus default exports, top-level versus nested classes
+  and an exclusive statement about two subjects.
+
+The input split matches v3, with 12 Java, 9 TypeScript, 7 Python, 6 Go
+and 6 specification pairs. Spec Kit, Kiro and OpenSpec each supply two
+pairs. The CLI and JSON reports regroup these same 80 inputs. These
+hand-authored cases measure specific failure modes. Future runs on
+them track progress on known inputs.
+
 ## Comparing future changes
 
 Each baseline ([v1](generalization-v1-baseline.json), [v2](generalization-v2-baseline.json),
-[v3](generalization-v3-baseline.json))
+[v3](generalization-v3-baseline.json), [v4](generalization-v4-baseline.json))
 stores the first observed status and advisory per case separately from the labels. The SHA-256
 digest covers the UTF-8 input file with LF line endings. The runner
 rejects a changed digest or mismatched case IDs. Version new inputs
-separately and retain the original observations. For v2 and v3, a regression test
+separately and retain the original observations. For v2 through v4, a regression test
 also checks the rendered inputs, including the final paths, code edits
 and specification templates.
 

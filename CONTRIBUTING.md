@@ -21,6 +21,7 @@ python -m scripts.benchmark    # offline regression cases
 python -m scripts.benchmark --dataset generalization
 python -m scripts.benchmark --dataset generalization-v2
 python -m scripts.benchmark --dataset generalization-v3
+python -m scripts.benchmark --dataset generalization-v4
 ```
 
 The [benchmark guide](benchmarks/README.md) explains the labels, results
