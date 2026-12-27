@@ -205,6 +205,102 @@ class EnforcementTests(unittest.TestCase):
                 self.assertFalse(gaps)
                 self.assertEqual([row["potential_conflict"] for row in checks], [risk])
 
+    def test_typescript_effective_cap_handles_each_argument_and_the_new_value(self):
+        for expr, cap, conflict in (
+            ("Math.min(size, MAX_COUNT + 2)", 40, True),
+            ("Math.min(MAX_COUNT - 2, size)", 40, False),
+            ("Math.max(0, Math.min(MAX_COUNT + 2, size))", 38, False),
+            ("Math.min(size, MAX_COUNT + 3)", 38, True),
+        ):
+            with self.subTest(expr=expr, cap=cap):
+                after = self.TS.replace("Math.min(size, MAX_COUNT)", expr).replace("= 40", f"= {cap}")
+                checks, gaps = self.check(self.TS, after)
+                self.assertFalse(gaps)
+                item, = checks
+                self.assertEqual(item["potential_conflict"], conflict)
+                if conflict:
+                    self.assertEqual(item["counterexample"], {"input": 41, "returned": 41})
+                else:
+                    self.assertNotIn("counterexample", item)
+
+    def test_typescript_tracks_an_immutable_result_to_the_return(self):
+        for target, offset, conflict in (("size", "", True), ("capped", "", False), ("capped", " + 2", True)):
+            with self.subTest(target=target, offset=offset):
+                body = (f"const capped: number = Math.min(MAX_COUNT{offset}, size);\n"
+                        f"    // actual result\n    return {target};")
+                after = self.TS.replace("return Math.min(size, MAX_COUNT);", body)
+                checks, gaps = self.check(self.TS, after)
+                self.assertFalse(gaps)
+                item, = checks
+                self.assertEqual((item["binding_line"], item["line"]), (4, 6))
+                self.assertEqual(item["potential_conflict"], conflict)
+                if conflict:
+                    self.assertEqual(item["counterexample"], {"input": 41, "returned": 41})
+                within, = self.check(self.TS, after, context="Inputs range from 0 to 40.")[0]
+                self.assertFalse(within["potential_conflict"])
+
+    def test_typescript_uncertain_local_or_cap_leaves_a_gap(self):
+        for body in (
+            "let capped = Math.min(size, MAX_COUNT);\n    return capped;",
+            "const val = Math.min(size, MAX_COUNT);\n    return other;",
+            "const val = Math.min(size, MAX_COUNT);\n    return val + 1;",
+            "const val = Math.min(size, MAX_COUNT);\n    change(val);\n    return size;",
+            "const val = Math.min(size, MAX_COUNT);\n    return\n    val;",
+            "const size = Math.min(size, MAX_COUNT);\n    return size;",
+            "return Math.min(size + 1, MAX_COUNT);", "return Math.min(size, MAX_COUNT + '1');",
+            "return Math.min(size, MAX_COUNT + delta);", "return Math.min(size, MAX_COUNT + 2 * 3);",
+            "return Math.min(size, OTHER + 1);", "return Math.min(size, MAX_COUNT + 01);",
+        ):
+            with self.subTest(body=body):
+                after = self.TS.replace("return Math.min(size, MAX_COUNT);", body)
+                checks, gaps = self.check(self.TS, after)
+                self.assertFalse(checks)
+                self.assertEqual([g["reason"] for g in gaps], ["unsupported_enforcement"])
+
+    def test_go_early_returns_need_reachable_witnesses_not_only_the_first_excess(self):
+        for branch, context, expected in (
+            ("if size == 63 { return size }", "", 63),
+            ("if size == 40 { return size }", "", None),
+            ("if size == 8 { return size }", "", None),
+            ("if size == 63 { return size }", "Inputs range from 0 to 62.", None),
+            ("if size == 63 { return size }", "Inputs range from 50 to 63.", 63),
+            ("if size == 2 { return size }\n    if size == 51 {\n        return size\n    }", "", 51),
+        ):
+            with self.subTest(branch=branch, context=context):
+                after = self.GO.replace("if size >", branch + "\n    if size >")
+                checks, gaps = self.check(self.GO, after, context=context)
+                self.assertFalse(gaps)
+                item, = checks
+                self.assertEqual(item["potential_conflict"], expected is not None)
+                if expected is not None:
+                    self.assertEqual(item["counterexample"], {"input": expected, "returned": expected})
+                else:
+                    self.assertNotIn("counterexample", item)
+
+    def test_go_reports_the_reachable_branch_even_with_comments_and_a_tighter_cap(self):
+        before = self.GO.replace("MAX_COUNT =", "MAX_COUNT int =")
+        after = before.replace("= 40", "= 35").replace(
+            "if size >", "if size == 80 { return size }\n    // exception\n    if size == 50 { return size }\n    if size >")
+        checks, gaps = self.check(before, after, context="Inputs range from 0 to 60.")
+        self.assertFalse(gaps)
+        item, = checks
+        self.assertEqual(item["counterexample"], {"input": 50, "returned": 50})
+        self.assertEqual(item["line"], 7)
+        self.assertEqual(item["baseline_line"], 5)
+        checks, gaps = self.check(before, after, context="Inputs range from 60 to 0.")
+        self.assertFalse(checks)
+        self.assertEqual([g["reason"] for g in gaps], ["unsupported_enforcement"])
+
+    def test_go_unknown_branches_cannot_establish_a_bypass_or_safety(self):
+        for branch in ("if other == 50 { return size }", "if size == 50 { return other }",
+                       "if size == 50 && active { return size }", "if size == 050 { return size }",
+                       "if size == 50 { return size - 20 }", "if size == special { return size }"):
+            with self.subTest(branch=branch):
+                after = self.GO.replace("if size >", branch + "\n    if size >")
+                checks, gaps = self.check(self.GO, after)
+                self.assertFalse(checks)
+                self.assertEqual([g["reason"] for g in gaps], ["unsupported_enforcement"])
+
     def test_floor_above_maximum_and_comments(self):
         source = self.TS.replace("Math.min(size, MAX_COUNT)", "Math.max(45, Math.min(MAX_COUNT, size))")
         checks, gaps = self.check(self.TS, source)

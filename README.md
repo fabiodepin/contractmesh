@@ -393,14 +393,14 @@ that required additional reasoning. No compatible example raised an alarm,
 but 19 were inconclusive.
 
 [Rechecking those same cases](benchmarks/README.md#rechecking-shared-totals-and-java-returns)
-in the development checkout gives **24 direct detections and 27 including
-advisories**. The [integer checks](benchmarks/README.md#checking-computed-and-typed-limits)
-now distinguish `(6 + 3) * 5` from `(6 + 2) * 5` in a TypeScript PR with
-a 42-cell cap. Strict mode blocks 45 and accepts 40. The
+in the development checkout gives **29 direct detections and 32 including
+advisories**. The [PR checks](benchmarks/README.md#checking-returns-and-proposed-quantities)
+catch a Go method that returns 24 for one specific request even though
+the maximum stays at 20. They also catch a TypeScript method that computes
+a capped value and then returns the original request. The
 [symbol checks](benchmarks/README.md#checking-compound-absence-claims)
-catch 9 of 10 contradictions, including a claim that excludes the
-wrong Go file. None of the 40 controls raised an alarm and 15 remained
-inconclusive. Run
+catch 9 of 10 contradictions. None of the 40 controls raised an alarm
+and 10 remained inconclusive. Run
 `python -m scripts.benchmark --dataset generalization-v3` to inspect the misses.
 
 ## Spec-driven development

@@ -148,18 +148,30 @@ following uses in the original method.
   `Math.min(n + 1, MAX_ITEMS)` keeps the cap. Lowering the field to 79
   and adding 2 after the cap still returns 81. The checker handles
   nonnegative decimal increments on the input and result, in either
-  argument order. An explicit `Inputs range from 0 to 200.` in the same
-  decision section restricts the witness and adds `input_range` with
-  the endpoints and source line. Conflicting ranges require review.
+  argument order.
 - **TypeScript (`.ts`)** checks a single-line return such as
   `return Math.min(count, MAX_ITEMS);` in a method with one `number`
   parameter. An outer `Math.max(0, ...)` preserves the maximum. A literal
-  floor above the maximum violates it.
+  floor above the maximum violates it. A decimal adjustment to the cap
+  works in either argument position. With a maximum of 80, the expression
+  `Math.min(count, MAX_ITEMS + 1)` admits 81. The checker can also follow
+  one local `const` initialized by the clamp and immediately followed by
+  a return. Returning `count` bypasses the cap. Returning the local keeps
+  it. JSON identifies the assignment in `binding_line` and the return
+  in `line`. Mutable variables and extra statements require review.
 - **Go** checks a method with one `int` parameter and an `int` result.
   A guard like `if n > MAX_ITEMS { return MAX_ITEMS }` followed by
   `return n` caps the result. With a maximum of 80, changing the condition
   to `n > MAX_ITEMS + 1` lets 81 through. Using `n >= MAX_ITEMS + 1`
-  still caps integer requests at 80.
+  still caps integer requests at 80. The PR may add up to four simple
+  equality checks before the guard. For `if n == 97 { return n }`,
+  checking 81 alone would miss the bypass. The checker also evaluates 97
+  and cites the matching branch if it produces a counterexample.
+
+For all three languages, an explicit `Inputs range from 0 to 200.` in
+the same decision section restricts the counterexample. JSON records
+the endpoints and source line in `input_range`. Conflicting ranges
+require review.
 
 Returning the parameter directly removes the cap.
 The checker derives a counterexample from the two method bodies without

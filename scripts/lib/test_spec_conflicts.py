@@ -227,6 +227,90 @@ class ConflictTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertFalse(compare("FR-003: " + text, contract)["behavior_checked"])
 
+    def test_minute_retention_compares_exact_integer_endpoints_and_cites_the_scale(self):
+        request = "FR-003: Retain backups for 181 minutes."
+        contract = "## Backups\nOne day equals 24 hours.\nOne hour equals 60 minutes.\nMaximum 3 hours."
+        finding, = compare(request, contract)["potential_conflicts"]
+        self.assertEqual((finding["unit"], finding["proposed"], finding["limit"]), ("minutes", 181, 180))
+        self.assertEqual(comparison_text(finding), "181 > 180 (3 × 60)")
+        self.assertEqual([e["line"] for e in finding["evidence"]], [4, 3])
+        for amount in (179, 180):
+            safe = compare(request.replace("181", str(amount)), contract)
+            self.assertEqual(safe["conflict_check"]["status"], "no_conflict_detected")
+        pt = compare("FR-003: Reter arquivos por 59 minutos.", "Uma hora equivale a 60 minutos.\nMínimo 1 hora.")
+        self.assertEqual(comparison_text(pt["potential_conflicts"][0]), "59 < 60 (1 × 60)")
+
+    def test_minute_scale_requires_an_unambiguous_same_section_decision(self):
+        request = "FR-009: Retain backups for 121 minutes."
+        scale = "One hour equals 60 minutes."
+        limit = "Maximum 2 hours."
+        for rule in (
+            limit, "One day equals 24 hours.\n" + limit, scale + "\n## Cache\n" + limit,
+            "One hour equals 45 minutes.\n" + limit, scale + "\nOne hour equals 50 minutes.\n" + limit,
+            "If enabled, one hour equals 60 minutes.\n" + limit, "> " + scale + "\n" + limit,
+            scale + "\nMaximum 2 hours if enabled.", scale + "\nMaximum 999999999 hours.",
+            scale + "\n" + limit + "\nMaximum 3 hours.",
+        ):
+            with self.subTest(rule=rule):
+                self.assertFalse(compare(request, rule)["behavior_checked"])
+        for amount in ("121.5 minutes", "121 business minutes", "121 minutes unless archived", "2 hours 1 minute"):
+            self.assertFalse(compare(request.replace("121 minutes", amount), scale + "\n" + limit)["behavior_checked"])
+
+    def test_pooled_capacity_preserves_both_balances_and_the_policy(self):
+        rule = "## Dispatch\nEach box consumes 3 tokens.\nToken balances are pooled before any boxes are created."
+        request = "FR-002: After pooling 4 tokens and 3 tokens, create 3 boxes."
+        result = compare(request, rule)
+        finding, = result["potential_conflicts"]
+        self.assertEqual((finding["unit"], finding["proposed"], finding["limit"]), ("token", 9, 7))
+        self.assertEqual(finding["proposal"][0]["pooled"], [4, 3])
+        self.assertEqual(comparison_text(finding), "3 × 3 = 9 > 7 (4 + 3)")
+        self.assertEqual([e["line"] for e in finding["evidence"]], [2, 3])
+        for safe in (request.replace("3 boxes", "2 boxes"), request.replace("4 tokens", "6 tokens")):
+            self.assertEqual(compare(safe, rule)["conflict_check"]["status"], "no_conflict_detected")
+        pt = compare("FR-004: Após somar 2 créditos e 3 créditos, criar 2 pedidos.",
+                     "Cada pedido consome 3 créditos.\nOs saldos de créditos são somados antes de criar pedidos.")
+        self.assertEqual(comparison_text(pt["potential_conflicts"][0]), "2 × 3 = 6 > 5 (2 + 3)")
+
+    def test_pooling_requires_the_same_cost_item_unit_and_order(self):
+        cost = "Each box consumes 3 tokens."
+        pooling = "Token balances are pooled before any boxes are created."
+        request = "FR-004: After pooling 5 tokens and 2 tokens, create 3 boxes."
+        for rule in (
+            cost, pooling, cost + "\n## Other\n" + pooling, cost + "\n> " + pooling,
+            cost + "\n" + pooling.replace("boxes", "batches"), cost + "\n" + pooling.replace("Token", "Point"),
+            cost + "\n" + pooling.replace("before", "after"), cost + "\n" + pooling.replace("are pooled", "are not pooled"),
+            "If enabled, " + cost + "\n" + pooling, cost + "\nEach box consumes 2 tokens.\n" + pooling,
+            cost + "\n" + pooling + "\n" + pooling.replace("are pooled", "are not pooled"),
+            "Each box with padding consumes 3 tokens.\n" + pooling,
+        ):
+            with self.subTest(rule=rule):
+                self.assertFalse(compare(request, rule)["behavior_checked"])
+        for before, after in (
+            ("5 tokens", "5 points"), ("2 tokens", "2 tokens and 1 token"), ("3 boxes", "3 crates"),
+            ("5 tokens", "999999999 tokens"), ("2 tokens", "2.5 tokens"), ("After", "Before"),
+            ("pooling", "possibly pooling"), ("create", "do not create"), ("3 boxes", "3 boxes if enabled"),
+            ("2 tokens", "2 tokens from another account"), ("3 boxes", "3 boxes or 2 boxes"),
+        ):
+            with self.subTest(after=after):
+                self.assertFalse(compare(request.replace(before, after), cost + "\n" + pooling)["behavior_checked"])
+
+    def test_compound_decisions_cannot_borrow_support_from_another_document(self):
+        docs = [{"id": path, "path": path, "kind": "contract", "trust_level": "confirmed"}
+                for path in ("a.md", "b.md")]
+        for text, bound, support in (
+            ("Retain records for 70 minutes.", "Maximum 1 hour.", "One hour equals 60 minutes."),
+            ("After pooling 1 credit and 2 credits, create 2 users.", "Each user consumes 2 credits.",
+             "Credit balances are pooled before any users are created."),
+        ):
+            spec = {"path": "spec", "change_spec": extract({"artifact": "spec"}, "FR-001: " + text)}
+            with self.subTest(text=text):
+                split = check_conflicts([spec], docs, {"a.md": bound, "b.md": support}, [])
+                self.assertFalse(split["behavior_checked"])
+                texts = {"a.md": bound + "\n" + support, "b.md": bound}
+                self.assertEqual(len(check_conflicts([spec], docs, texts, [])["potential_conflicts"]), 1)
+                refs = [{"doc_ids": ["b.md"], "locations": [{"path": "spec"}]}]
+                self.assertFalse(check_conflicts([spec], docs, texts, refs)["behavior_checked"])
+
     def test_numeric_passive_outcome_still_checks_capacity(self):
         claim = "FR-002: 3 boxes are created when 5 credits remain."
         result = compare(claim, "Each box consumes 2 credits.")

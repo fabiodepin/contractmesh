@@ -11,6 +11,7 @@ _NAME = r"[A-Za-z_]\w{0,79}"
 _BOUND = r"[A-Z][A-Z0-9_]{2,79}"
 _NUMBER = r"(?:0|[1-9][0-9]{0,8})"
 _CONST = re.compile(rf"(?:export\s+)?const\s+({_BOUND})\s*(?::\s*number\s*)?=")
+_GO_CONST = re.compile(rf"const\s+({_BOUND})(?:\s+int)?\s*=")
 _CLASS = re.compile(rf"(?:export\s+)?(?:default\s+)?class\s+({_NAME})\s*\{{")
 _TS = re.compile(rf"(?:public\s+)?({_NAME})\s*\(\s*({_NAME})\s*:\s*number\s*\)\s*(?::\s*number\s*)?\{{")
 _GO = re.compile(rf"func\s*\(\s*{_NAME}\s+\*?({_NAME})\s*\)\s*({_NAME})\s*\(\s*({_NAME})\s+int\s*\)\s+int\s*\{{")
@@ -24,7 +25,10 @@ _JAVA_RETURN = re.compile(
     rf"return\s+Math\.min\(\s*({_NAME})(?:\s*\+\s*({_NUMBER}))?\s*,\s*"
     rf"({_NAME})(?:\s*\+\s*({_NUMBER}))?\s*\)(?:\s*\+\s*({_NUMBER}))?\s*;"
 )
-_MIN = re.compile(rf"Math\.min\(\s*({_NAME})\s*,\s*({_NAME})\s*\)")
+_OPERAND = rf"({_NAME})(?:\s*([+-])\s*({_NUMBER}))?"
+_MIN = re.compile(rf"Math\.min\(\s*{_OPERAND}\s*,\s*{_OPERAND}\s*\)")
+_LOCAL = re.compile(rf"const\s+({_NAME})\s*(?::\s*number\s*)?=\s*(.+)")
+_EARLY = re.compile(rf"if\s+({_NAME})\s*==\s*({_NUMBER})\s*\{{\s*return\s+\1\s*;?\s*\}}\s+")
 _FLOOR = re.compile(rf"Math\.max\(\s*({_NUMBER})\s*,\s*(Math\.min\(.+\))\s*\)")
 _GUARD = re.compile(
     rf"if\s+({_NAME})\s*(>=?)\s*({_BOUND})(?:\s*\+\s*({_NUMBER}))?\s*"
@@ -36,6 +40,7 @@ class _Method(NamedTuple):
     arg: str
     line: int
     body: tuple[str, ...]
+    lines: tuple[int, ...]
 
 
 class _Source(NamedTuple):
@@ -63,6 +68,7 @@ def _source(path: str, text: str) -> _Source | None:
     methods, constants = {}, set()
     owner = active = None
     body = []
+    lines = []
     start = 0
     depth = 0
     for number, raw in enumerate(code.split("\n"), 1):
@@ -70,7 +76,7 @@ def _source(path: str, text: str) -> _Source | None:
         if not line:
             continue
         if depth == 0:
-            if not java and (declaration := _CONST.match(line)):
+            if not java and (declaration := (_GO_CONST if go else _CONST).match(line)):
                 constants.add((declaration[1], number, None))
             if ts or java:
                 header = (_JAVA_CLASS if java else _CLASS).fullmatch(line)
@@ -90,19 +96,21 @@ def _source(path: str, text: str) -> _Source | None:
         if signature:
             active = signature
             body.clear()
+            lines.clear()
             start = number
         depth += line.count("{") - line.count("}")
         if active and not signature:
             if depth == method_depth:
                 cls, method, arg = active
                 key = cls, method
-                methods[key] = (_Method(arg, start, tuple(body))
+                methods[key] = (_Method(arg, start, tuple(body), tuple(lines))
                                 if key not in methods and line == "}" else None)
                 active = None
             else:
                 if not body:
                     start = number
                 body.append(line)
+                lines.append(number)
         if depth < 0:
             return None
     if depth or active:
@@ -116,26 +124,70 @@ def _source(path: str, text: str) -> _Source | None:
     return _Source(methods, constants, Counter(re.findall(r"\b[A-Z][A-Z0-9_]+\b", code)), shadowed)
 
 
-def _clamp(method: _Method, ts: bool) -> tuple[str, int] | None:
-    """Return the named cap and either a TS lower floor or Go's last passthrough offset."""
-    if any(len(line) > 1024 for line in method.body):
+class _TsClamp(NamedTuple):
+    name: str
+    offset: int
+    floor: int
+    bypass: bool
+
+
+def _ts_clamp(method: _Method) -> _TsClamp | None:
+    """Accept a direct return or one immutable local followed by its only use."""
+    if len(method.body) not in (1, 2) or any(len(line) > 1024 for line in method.body):
         return None
-    if ts:
-        if len(method.body) != 1:
+    ret = re.fullmatch(r"return\s+(.+)", method.body[-1].removesuffix(";").rstrip())
+    if not ret:
+        return None
+    expression = ret[1]
+    local = None
+    if len(method.body) == 2:
+        local = _LOCAL.fullmatch(method.body[0].removesuffix(";").rstrip())
+        if not local or local[1] in {method.arg, "Math"} or expression not in {local[1], method.arg}:
             return None
-        ret = re.fullmatch(r"return\s+(.+)", method.body[0].removesuffix(";").rstrip())
-        if not ret:
+        expression = local[2]
+    floor = _FLOOR.fullmatch(expression)
+    pair = _MIN.fullmatch(floor[2] if floor else expression)
+    if not pair:
+        return None
+    left, op, amount, right, other_op, other_amount = pair.groups()
+    if left == method.arg and not op:
+        bound, op, amount = right, other_op, other_amount
+    elif right == method.arg and not other_op:
+        bound = left
+    else:
+        return None
+    if bound == method.arg or (local and bound == local[1]):
+        return None
+    offset = int(amount or 0) * (-1 if op == "-" else 1)
+    return _TsClamp(bound, offset, int(floor[1]) if floor else 0, ret[1] == method.arg)
+
+
+class _GoGuard(NamedTuple):
+    name: str
+    offset: int
+    line: int
+    early: tuple[tuple[int, int], ...]
+
+
+def _go_guard(method: _Method) -> _GoGuard | None:
+    """Collect exact input exceptions before the final guard, in source order."""
+    if len(method.body) > 16 or any(len(line) > 1024 for line in method.body):
+        return None
+    body = "\n".join(method.body)
+    early = {}
+    pos = 0
+    while match := _EARLY.match(body, pos):
+        if match[1] != method.arg or len(early) >= 4:
             return None
-        floor = _FLOOR.fullmatch(ret[1])
-        pair = _MIN.fullmatch(floor[2] if floor else ret[1])
-        if pair and pair.groups().count(method.arg) == 1:
-            bound = pair[2] if pair[1] == method.arg else pair[1]
-            return bound, int(floor[1]) if floor else 0
-    elif len(method.body) <= 4:
-        guard = _GUARD.fullmatch(" ".join(method.body))
-        if guard and guard[1] == method.arg and guard[3] != method.arg:
-            return guard[3], int(guard[4] or 0) - (guard[2] == ">=")
-    return None
+        # Keep the first reachable branch and its line, even after blank lines.
+        early.setdefault(int(match[2]), method.lines[body.count("\n", 0, pos)])
+        pos = match.end()
+    guard = _GUARD.fullmatch(body, pos)
+    if not guard or guard[1] != method.arg or guard[3] == method.arg:
+        return None
+    # x > cap + k passes through cap + k, while >= passes through one less.
+    offset = int(guard[4] or 0) - (guard[2] == ">=")
+    return _GoGuard(guard[3], offset, method.lines[body.count("\n", 0, pos)], tuple(early.items()))
 
 
 def _java_clamp(method: _Method) -> tuple[str, int, int] | None:
@@ -155,24 +207,49 @@ def _java_clamp(method: _Method) -> tuple[str, int, int] | None:
     return None
 
 
-def check_java_return(use: dict, limit: int, ranges: dict) -> dict:
-    """Evaluate a recognized return within this decision's inclusive input range."""
+class _Return(NamedTuple):
+    cap: int | None
+    inside: int = 0
+    outside: int = 0
+    floor: int = 0
+    passthrough: int | None = None
+    early: tuple[tuple[int, int], ...] = ()
+
+    def at(self, value: int) -> int:
+        if self.cap is None:
+            return value
+        if self.passthrough is not None:
+            return value if value <= self.passthrough else self.cap
+        return max(self.floor, min(value + self.inside, self.cap) + self.outside)
+
+
+def check_return(use: dict, limit: int, ranges: dict) -> dict:
+    """Choose a witness only within the range of the linked decision section."""
     result = use.copy()
-    cap, inside, outside = result.pop("java_return")
-    probe = limit if cap is not None and cap <= limit else limit + 1
+    formula = result.pop("return_check")
+    # Java can add to a capped result. In that case the limit itself
+    # can already witness the increase, even for an unchanged constant.
+    probe = limit if formula.outside and formula.cap is not None and formula.cap <= limit else limit + 1
+    low, high = 0, None
     if ranges:
         if len(ranges) != 1 or None in ranges:
             return result
         (low, high), line = next(iter(ranges.items()))
         result["input_range"] = {"min": low, "max": high, "line": line}
         probe = min(max(probe, low), high)
-    # Both offsets are nonnegative. A capped expression reaches its maximum
-    # by the cap, or sooner at the last allowed input. The cap and each
-    # offset fit in nine digits, keeping both additions within Java int.
-    returned = probe if cap is None else min(probe + inside, cap) + outside
-    result["potential_conflict"] = returned > limit
-    if returned > limit:
-        result["counterexample"] = {"input": probe, "returned": returned}
+    # The regular path is capped or passes the input through up to a
+    # threshold. Equality branches can bypass that threshold at isolated inputs.
+    result["potential_conflict"] = False
+    exceptions = dict(formula.early)
+    for value in (probe, *exceptions):
+        if value < low or (high is not None and value > high):
+            continue
+        returned = value if value in exceptions else formula.at(value)
+        if returned > limit:
+            result["potential_conflict"] = True
+            result["line"] = exceptions.get(value, result["line"])
+            result["counterexample"] = {"input": value, "returned": returned}
+            break
     return result
 
 
@@ -191,20 +268,27 @@ def enforcement_changes(path: str, before: str, after: str, old: dict, new: dict
     for (owner, method), left in base.methods.items():
         if not left:
             continue
+        floor = 0
         if java:
             original = _java_clamp(left)
             if not original or original[1:] != (0, 0):
                 continue
-            name, adjustment = original[0], 0
-        elif prior := _clamp(left, ts):
-            name, adjustment = prior
+            name = original[0]
+        elif ts:
+            prior = _ts_clamp(left)
+            if not prior or prior.bypass or prior.offset:
+                continue
+            name, floor = prior.name, prior.floor
         else:
-            continue
+            guard = _go_guard(left)
+            if not guard or guard.offset > 0 or guard.early:
+                continue
+            name = guard.name
         if name not in old or name not in new or base.mentions[name] != mentions:
             continue
         limit, declaration = old[name]
         field_owner = owner if java else None
-        if (name, declaration, field_owner) not in base.constants or adjustment > (limit if ts else 0):
+        if (name, declaration, field_owner) not in base.constants or floor > limit:
             continue
         right = head.methods.get((owner, method)) if head else None
         binding = (name, new[name][1], field_owner)
@@ -219,27 +303,24 @@ def enforcement_changes(path: str, before: str, after: str, old: dict, new: dict
             continue
         direct = (len(right.body) == 1 and head.mentions[name] == 1
                   and re.fullmatch(rf"return\s+{re.escape(right.arg)}\s*;?", right.body[0]))
-        if java:
-            # The destination contract may restrict valid inputs. Defer the witness
-            # until the caller has selected the matching rule and its section.
-            if direct and right.body[0].endswith(";"):
-                change["java_return"] = (None, 0, 0)
-            elif (capped := _java_clamp(right)) and capped[0] == name and head.mentions[name] == mentions:
-                change["java_return"] = (new[name][0], capped[1], capped[2])
+        if direct and (not java or right.body[0].endswith(";")):
+            change["return_check"] = _Return(None)
+        elif head.mentions[name] != mentions:
             continue
-        # In Go, x > cap + k passes through cap + k, while >= passes through one less.
-        probe = limit + 1
-        if direct:
-            returned = probe
-        elif (cap := _clamp(right, ts)) and cap[0] == name and head.mentions[name] == mentions:
+        elif java:
+            if (capped := _java_clamp(right)) and capped[0] == name:
+                change["return_check"] = _Return(new[name][0], capped[1], capped[2])
+        elif ts:
+            cap = _ts_clamp(right)
+            if not cap or cap.name != name:
+                continue
+            if len(right.body) == 2:
+                change.update(binding_line=right.line, line=right.lines[-1])
+            effective = new[name][0] + cap.offset
+            if effective >= 0:
+                change["return_check"] = _Return(None if cap.bypass else effective, floor=cap.floor)
+        elif (guard := _go_guard(right)) and guard.name == name:
             value = new[name][0]
-            if ts:
-                returned = max(cap[1], min(probe, value))
-            else:
-                returned = probe if probe <= value + cap[1] else value
-        else:
-            continue
-        change["potential_conflict"] = returned > limit
-        if returned > limit:
-            change["counterexample"] = {"input": probe, "returned": returned}
+            change["line"] = guard.line
+            change["return_check"] = _Return(value, passthrough=value + guard.offset, early=guard.early)
     return changes

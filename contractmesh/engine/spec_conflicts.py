@@ -45,11 +45,15 @@ _REQUEST = re.compile(
 )
 _MODAL = re.compile(r"^(?:(?:the )?\w+ (?:must|shall)|(?:[oa] )?\w+ deve)\s+")
 _RETENTION = re.compile(
-    rf"(?:retain {_WORD} for|reter {_WORD} por) ({_INT}) (days?|dias?|hours?|horas?)\.?"
+    rf"(?:retain {_WORD} for|reter {_WORD} por) ({_INT}) (days?|dias?|hours?|horas?|minutes?|minutos?)\.?"
 )
 _DAY_SCALE = re.compile(
     r"(?:(?:retention is measured in elapsed hours|a retenção é medida em horas corridas)\. )?"
     rf"(?:one day equals|1 day =|um dia equivale a|1 dia =) ({_INT}) (?:hours|horas)\.?"
+)
+_MINUTES_PER_HOUR = 60
+_HOUR_SCALE = re.compile(
+    rf"(?:one hour equals|1 hour =|uma hora equivale a|1 hora =) ({_INT}) (?:minutes|minutos)\.?"
 )
 # Shared capacity needs an explicit total and a shared resource in the same decision section.
 _DISPLAY_TOTAL = re.compile(
@@ -66,6 +70,15 @@ _ANOTHER_NUMBER = re.compile(r"(?<![\w-])\d")
 _REFUND = re.compile(
     rf"(?:after refunding|após reembolsar) ({_NUM}) ({_WORD}) (?:to a balance of|a um saldo de) "
     rf"({_NUM}) ({_WORD}), (?:create|criar) ({_NUM}) ({_WORD})\.?"
+)
+_POOL = re.compile(
+    rf"(?:after pooling|após somar) ({_NUM}) ({_WORD}) (?:and|e) ({_NUM}) ({_WORD}), "
+    rf"(?:create|criar) ({_NUM}) ({_WORD})\.?"
+)
+_POOL_POLICY = (
+    re.compile(rf"(?P<unit>{_WORD}) balances are (?P<neg>not |never )?pooled before "
+               rf"(?:any )?(?P<item>{_WORD}) are created\.?"),
+    re.compile(rf"(?:os )?saldos de (?P<unit>{_WORD}) (?P<neg>não )?são somados antes de criar (?P<item>{_WORD})\.?"),
 )
 _ALTERNATIVE = re.compile(r"\b(?:or|ou|unless|except|exceto|salvo)\b")
 _CREATE = re.compile(
@@ -151,6 +164,9 @@ def constraints(text: str, *, include_scales: bool = False):
             if m := _DAY_SCALE.fullmatch(text_line):
                 yield Constraint("day_hours", "hours", int(m[1])), source
                 continue
+            if m := _HOUR_SCALE.fullmatch(text_line):
+                yield Constraint("hour_minutes", "minutes", int(m[1])), source
+                continue
         if text_line.startswith("|"):
             cells = text_line.strip("|").split("|")
             field = cells[0].strip()
@@ -195,8 +211,8 @@ def _comparison_unit(rule: str, unit: str) -> str:
     return "characters" if rule != "capacity" and unit in _CHARACTERS else unit
 
 
-def _total_bound(raw: str) -> bool:
-    """A conditional or per-section maximum cannot bound the combined display."""
+def _plain_bound(raw: str, rule: str) -> bool:
+    """Require an unqualified bound when combining statements in a decision."""
     line = raw.replace("`", "").replace("**", "").strip()
     table = line.startswith("|")
     if table:
@@ -208,7 +224,9 @@ def _total_bound(raw: str) -> bool:
     line = re.sub(r"\s+\([A-Z][A-Z0-9_]{2,}\)$", "", line.removesuffix("."))
     line = line.lower().removesuffix(" in total")
     if table:
-        return bool(_TABLE_MAX.fullmatch(line))
+        return bool((_TABLE_MIN if rule == "lower_bound" else _TABLE_MAX).fullmatch(line))
+    if rule == "lower_bound":
+        return bool(_PROSE_MIN.fullmatch(line) or _FIELD_MIN.fullmatch(line))
     return bool(_PROSE_MAX.fullmatch(line) or _FIELD_MAX.fullmatch(line))
 
 
@@ -249,6 +267,13 @@ def _quantities(statement: dict, steps: list[dict]):
             capacity = _singular(m[6]), initial + refund
             yield ("capacity", unit, _number(m[5]), capacity), {"balance": {"initial": initial, "refund": refund}}
         return
+    # Only the two quantities in the same completed pooling operation count.
+    if m := _POOL.fullmatch(outcome):
+        a, b = _number(m[1]), _number(m[3])
+        unit = _singular(m[2])
+        if unit == _singular(m[4]) and a + b <= 999_999_999:
+            yield ("capacity", unit, _number(m[5]), (_singular(m[6]), a + b)), {"pooled": [a, b]}
+        return
     if m := _RETENTION.fullmatch(_MODAL.sub("", outcome)):
         if re.search(r"\b(?:nothing|none|nada|no)\b", outcome):
             return
@@ -259,8 +284,11 @@ def _quantities(statement: dict, steps: list[dict]):
             if count * 24 > 999_999_999:
                 return
             details = {"conversion": {"unit": "days", "count": count, "multiplier": 24}}
+        elif m[2].startswith("minut"):
+            # Keep the proposal exact. Convert the decision to minutes only after matching it.
+            details = {"duration_unit": "minutes"}
         for rule in ("upper_bound", "lower_bound"):
-            yield (rule, "hours", count, None), details
+            yield (rule, details.get("duration_unit", "hours"), count, None), details
         return
     if m := _REQUEST.search(outcome):
         unit = m["unit"]
@@ -292,7 +320,7 @@ def _quantities(statement: dict, steps: list[dict]):
             yield None, {"unit": request["unit"]}
         return
     context = " ".join([*(_plain(s["text"]) for s in steps), text])
-    if re.search(r"\b(?:refund\w*|reembols\w*)\b", context):
+    if re.search(r"\b(?:refund\w*|reembols\w*|pooling|somar)\b", context):
         return
     remaining = _REMAINING.search(context) or _CONTENTION.search(context)
     if remaining:
@@ -344,26 +372,31 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
     scales = defaultdict(dict)
     totals = defaultdict(dict)
     resources = defaultdict(dict)
+    pools = defaultdict(dict)
     proposals = list(_claims(files))
-    needs_total = any("parts" in claim for _, claim in proposals)
+    needs_support = any("parts" in claim or "pooled" in claim for _, claim in proposals)
     for doc in sources:
         if not is_authority(doc):
             continue
-        if needs_total:
+        if needs_support:
             for line, source, start in decision_lines(texts[doc["path"]]):
                 section = doc["path"], start
                 if not _NEGATIVE.search(line) and (total := _DISPLAY_TOTAL.fullmatch(line)):
                     totals[section][total[1]] = source
                 if shared := _SHARED.fullmatch(line):
                     resources[section][shared[1]] = source
+                for policy in _POOL_POLICY:
+                    if pool := policy.fullmatch(line):
+                        pool_key = section, _singular(pool["unit"]), _singular(pool["item"])
+                        pools[pool_key][not pool["neg"]] = source
         for constraint, source in constraints(texts[doc["path"]], include_scales=True):
             unit = _comparison_unit(constraint.rule, constraint.unit)
             key = constraint.rule, unit, constraint.item
             citation = {"doc_id": doc["id"], "path": doc["path"], **source,
                         "kind": doc["kind"], "trust_level": doc["trust_level"]}
             section = doc["path"], citation.pop("section_start")
-            if constraint.rule == "day_hours":
-                scales[section][constraint.value] = citation
+            if constraint.rule in {"day_hours", "hour_minutes"}:
+                scales[section, constraint.rule][constraint.value] = citation
             else:
                 by_unit[key].append((constraint.value, citation, section))
 
@@ -380,6 +413,7 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
             coverage.skipped(claim["path"], "unsupported_compound", line=claim["line"], unit=claim["unit"])
             continue
         rule, unit, count, capacity = quantity
+        minutes = claim.get("duration_unit") == "minutes"
         location = (claim["path"], claim["line"], unit)
         claims.add(location)
         scope = scopes[claim["path"]]
@@ -388,25 +422,40 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         match_unit = _comparison_unit(rule, unit)
         conversion = claim.get("conversion", {})
         days = conversion.get("unit") == "days"
-        for value, source, section in by_unit[rule, match_unit, item]:
+        bound_unit = "hours" if minutes else match_unit
+        for value, source, section in by_unit[rule, bound_unit, item]:
             if source["doc_id"] not in scope:
                 continue
             if "parts" in claim:
                 shared = resources[section]
                 if (unit not in totals[section] or len(shared) != 1 or claim["resource"] not in shared
-                        or not _total_bound(source["text"])):
+                        or not _plain_bound(source["text"], rule)):
                     continue
                 source = {**source, "support": [totals[section][unit], shared[claim["resource"]]]}
-            if days:
-                factors = scales.get(section, {})
+            if "pooled" in claim:
+                policies = pools.get((section, unit, item), {})
+                if len(policies) > 1:
+                    ambiguous.add(location)
+                cost = _plain(source["text"]).removesuffix(".")
+                if set(policies) != {True} or " with " in cost or not _COST.fullmatch(cost):
+                    continue
+                source = {**source, "support": [policies[True]]}
+            if days or minutes:
+                if minutes:
+                    scale, factor = "hour_minutes", _MINUTES_PER_HOUR
+                    if value * factor > 999_999_999 or not _plain_bound(source["text"], rule):
+                        continue
+                else:
+                    scale, factor = "day_hours", conversion["multiplier"]
+                factors = scales.get((section, scale), {})
                 if len(factors) > 1:
                     ambiguous.add(location)
-                if set(factors) != {conversion["multiplier"]}:
+                if set(factors) != {factor}:
                     continue
-                source = {**source, "scale": factors[conversion["multiplier"]]}
+                source = {**source, "scale": factors[factor]}
             limits[value].append(source)
         # Different limits for the same field may describe separate operations.
-        if len(limits) != 1 or (days and location in ambiguous):
+        if len(limits) != 1 or ((days or minutes or "pooled" in claim) and location in ambiguous):
             if limits:
                 ambiguous.add(location)
             continue
@@ -417,7 +466,10 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
             count *= conversion["multiplier"]
         proposed = count * value if capacity else count
         limit = capacity[1] if capacity else value
-        key = rule, match_unit, item, proposed, limit, value, frozenset(scope), claim.get("resource")
+        if minutes:
+            limit *= _MINUTES_PER_HOUR
+        key = (rule, match_unit, item, proposed, limit, value, frozenset(scope), claim.get("resource"),
+               "pooled" in claim, minutes)
         comparisons.add(key)
         if not violates_bound(rule, proposed, limit):
             continue
@@ -428,6 +480,8 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         })
         if capacity:
             finding.update(item=item, count=count, per_item=value)
+        if minutes:
+            finding["limit_conversion"] = {"unit": "hours", "count": value, "multiplier": _MINUTES_PER_HOUR}
         if days:
             finding["evidence"] = evidence
         finding["proposal"].append(claim)

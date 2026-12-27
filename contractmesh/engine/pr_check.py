@@ -15,7 +15,7 @@ from .check_coverage import CheckCoverage
 from .documentation_impact import compute_documentation_impact
 from .git_workspace_tools import GitCommandError
 from .index_policy import load_index_policy
-from .limit_enforcement import check_java_return, enforcement_changes
+from .limit_enforcement import check_return, enforcement_changes
 from .limit_renames import infer_rename
 from .limit_values import inlined_java_limit, python_module_limits, resolved_assignments
 from .obligations import CompletionCheckError, WorkspaceState, completion_check, load_workspace_state
@@ -109,7 +109,7 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
             if not doc or not is_authority(doc):
                 continue
             text = (workspace / doc["path"]).read_text(encoding="utf-8", errors="replace")
-            ranges = _input_ranges(text) if uses and path.endswith(".java") else {}
+            ranges = _input_ranges(text) if uses else {}
             for rule, source in constraints(text):
                 if rule.rule not in ("upper_bound", "lower_bound"):
                     continue
@@ -135,8 +135,8 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
                     coverage.skipped(path, "baseline_mismatch", name=name, evidence=evidence)
                     continue
                 if use:
-                    if "java_return" in use:
-                        use = check_java_return(use, rule.value, ranges.get(source["line"], {}))
+                    if "return_check" in use:
+                        use = check_return(use, rule.value, ranges.get(source["line"], {}))
                     details = {"name": name, "evidence": evidence, **use}
                     if "potential_conflict" not in use:
                         coverage.skipped(path, "unsupported_enforcement", **details)

@@ -182,7 +182,7 @@ distinct sections, the same unit and an explicit shared resource.
 A missing decision link or support split across sections leaves the
 comparison open.
 
-Two more checks in the development checkout keep the inputs to each
+The following checks in the development checkout keep the inputs to each
 calculation with the proposed outcome.
 
 - For `WHEN a record is saved, the system SHALL retain it for 2 days.`,
@@ -192,12 +192,23 @@ calculation with the proposed outcome.
   The finding cites both lines. The proposal keeps `conversion.unit`,
   `count` and `multiplier`. Business days, conditional equivalences and
   missing or conflicting scales require review.
+- For `Retain backups for 181 minutes.`, an hourly maximum of 3 and
+  `One hour equals 60 minutes.` in the same section yield
+  `181 > 180 (3 × 60)`. Converting the bound keeps the extra minute
+  visible. The finding reports `minutes` and records the original hours
+  and multiplier in `limit_conversion`. The explicit scale is required.
 - For `After refunding 1 credit to a balance of 5 credits, create 4 lockers.`,
   the checker uses six available credits. At two per locker it reports
   `4 × 2 = 8 > 6 (5 + 1)`. The proposal keeps `balance.initial` and
   `balance.refund`. The refund, starting balance and creation must occur
   in that order in one statement. The balance and refund must use the
   unit of the documented cost. A conditional refund supplies no balance.
+- For `After pooling 4 tokens and 3 tokens, create 3 boxes.`, the checker
+  needs both `Each box consumes 3 tokens.` and `Token balances are pooled
+  before any boxes are created.` in the same decision section. It reports
+  `3 × 3 = 9 > 7 (4 + 3)`, cites both lines and keeps the two amounts in
+  `pooled` on the proposal. Different units, conflicting pooling rules
+  or a different item leave the comparison open.
 
 The rules use a limited set of English and Portuguese phrases in extracted
 requirements and expected outcomes. They skip removed OpenSpec requirements,

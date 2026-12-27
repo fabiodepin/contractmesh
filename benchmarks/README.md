@@ -459,12 +459,33 @@ sides. The other 74 inputs retain their results.
 | `harbor-base` | The Go constant `const MAX_BERTHS int = 0b10101` allows 21 berths, exceeding the cap of 20. | `0b10011` allows 19. |
 | `sweep-inclusive` | The draft says the first rejected length is 23. The guard uses `>=` and the limit is `3 * (2 + 6)`. | The draft identifies 24 and cites both the declaration and guard. |
 
-The development checkout detects **24/40 risks directly and 27/40
-including advisories**. It assesses 50/80 inputs and separates 24 pairs.
-No control raised an alarm and 15 remained inconclusive. Of the 13 risks
-without a signal, 12 remain inconclusive. In `trail-referent` the document
-uses an ordinal to refer back to one of two subjects. Both versions still
-link to the class. These scores measure progress on the same known cases.
+At `0ff543e` the run detected **24/40 risks directly and 27/40 including
+advisories**. It assessed 50/80 inputs and separated 24 pairs. No control
+raised an alarm and 15 remained inconclusive.
+
+### Checking returns and proposed quantities
+
+Five more PR pairs now have decisive results on both sides. Three exercise
+[changes to limit enforcement](../docs/pull-requests.md#changes-to-limit-enforcement)
+and two use the [quantities in a proposed change](../docs/spec-driven.md).
+Strict mode blocks each risky change and passes its control. The other 70
+inputs retain their previous results.
+
+| Pair | Risk | Compatible control |
+|---|---|---|
+| `panel-argument` | Adding one to the cap inside `Math.min` lets 43 cells through. | Subtracting one caps the result at 41. |
+| `panel-local-cap` | The method computes a capped value but returns the request of 43. | Returning the local gives 42. |
+| `harbor-early-return` | A special case returns 24 before the guard can enforce 20. | The exception returns 12. |
+| `cycle-minute-scale` | The proposal asks for 3,601 minutes. The decision allows 60 hours of 60 minutes each. | 3,600 minutes meet the limit exactly. |
+| `spool-pooled` | Three jobs require 12 tickets. Pooling 6 and 5 supplies 11. | Two jobs require 8 tickets. |
+
+The development checkout detects **29/40 risks directly and 32/40
+including advisories**. It assesses 60/80 inputs and separates 29 pairs.
+No control raised an alarm and 10 remained inconclusive. Seven of the
+eight remaining risks are draft claims with insufficient evidence.
+In `trail-referent` the document uses an ordinal to refer back to one
+of two subjects. Both versions still link to the class. These scores
+measure progress on the same known cases.
 
 ## Comparing future changes
 
