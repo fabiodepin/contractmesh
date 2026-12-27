@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 from .draft_examples import PREDICATES, check_example, cited_value
+from .draft_scenarios import check_scenario, from_text, parse_scenario
 from .java_ranges import clamps, interval_claim
 from .limit_values import resolved_assignments
 
@@ -71,7 +72,7 @@ def _claim(text: str, *, java: bool):
                 return None
             units = len(value.encode("utf-16-le")) // 2
             outcome = "pass" if m[3].lower() in ("accepted", "aceito", "aceita") else "fail"
-            return "string_literal", m[1] + ".length()", outcome, units, None
+            return "string_literal", m[1] + ".length()", outcome, units, value
     for pattern in _LENGTH_EXAMPLES:
         if m := pattern.fullmatch(text):
             outcome = "pass" if m[3].lower() in ("passes", "passa") else "fail"
@@ -237,28 +238,44 @@ def _suggest_citations(claim, lines, cited, definitions, citations):
 
 def verify_rules(rules: list[dict], primary: dict, lines: list[str], *, source: str | None = None) -> dict:
     """Only called after the snapshot, source identities and citations have been validated."""
-    definitions = {}
+    # Explicit calls name the method and parameters, so operands can also be
+    # ordinary constants (e.g. UNIT_COST). Keep the limit vocabulary for prose.
+    constants = {}
     for entry in resolved_assignments(primary["path"], lines, source=source):
-        if re.fullmatch(_CONSTANT, entry.name):
-            definitions.setdefault(entry.name, []).append(entry)
+        constants.setdefault(entry.name, []).append(entry)
+    definitions = {name: items for name, items in constants.items() if re.fullmatch(_CONSTANT, name)}
     java = primary["path"].endswith(".java")
     results = []
     for number, rule in enumerate(rules, 1):
         cited = {int(r[3:]) for r in rule["citations"] if r.startswith("S1:")}
-        claim = _claim(rule["text"], java=java)
+        structured = "scenario" in rule
+        text = rule.get("text", "")
+        claim = None if structured else _claim(text, java=java)
+        case = parse_scenario(rule["scenario"]) if structured else from_text(primary["path"], text, claim)
         bounds = example = None
         if primary["kind"] == "test":
             status, reason, evidence = _UNKNOWN, "test_only", []
-        elif java and not claim and (interval := interval_claim(rule["text"], lines)):
+        elif case and (checked := check_scenario(
+                case, primary["path"], lines, cited, constants if structured else definitions, source,
+                structured=structured)):
+            status, reason, evidence, example = checked
+        elif structured:
+            status, reason, evidence = _UNKNOWN, "unsupported_scenario", []
+        elif java and not claim and (interval := interval_claim(text, lines)):
             status, reason, evidence, bounds = _check_interval(interval, lines, cited, definitions)
-        elif not claim and (checked := check_example(primary["path"], rule["text"], lines, cited, definitions, source)):
+        elif not claim and (checked := check_example(primary["path"], text, lines, cited, definitions, source)):
             status, reason, evidence, example = checked
         else:
             status, reason, evidence = _check(claim, lines, cited, definitions)
         result = {"rule": number, "status": status, "reason": reason, "evidence": evidence,
                   "unchecked_citations": sorted(set(rule["citations"]) - set(evidence))}
+        if structured:
+            result["origin"] = "agent"
         if example:
             result["example"] = example
+            for key in ("utf16_units", "code_points"):
+                if key in example:
+                    result[key] = example[key]
         if bounds:
             result["range"] = bounds
         if evidence and claim and claim[0] == "string_literal":

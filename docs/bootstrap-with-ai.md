@@ -272,9 +272,11 @@ contractmesh bootstrap --draft GROUP_ID --proposal proposal.json --save
   snapshot require a new context and review. Paths supplied in place of
   source IDs, unknown sources, empty lines, comments and out-of-range
   locations are rejected.
-- Rules need a single line of plain text and one to ten citations. Supply
-  up to ten rules, ten open questions and ten suggested checks. Headings
-  support `en` and `pt-BR`. Keep private data out of proposals.
+- Give each rule one to ten citations and a single line of plain text.
+  The development checkout also accepts a [scenario](#check-a-concrete-call)
+  in place of the text. Supply up to ten rules, ten open questions and
+  ten suggested checks. Headings support `en` and `pt-BR`. Keep private
+  data out of proposals.
 - Version 0.4.0 checks locations only. A human must verify the meaning, decide
   whether a test exercises the rule and run the relevant tests. Inspect
   `rules_without_test_citations`. A group consisting entirely of tests
@@ -339,7 +341,8 @@ A cited `tag.length() >= 6` followed by a throw contradicts the draft.
 The result includes `utf16_units`. Quote ordinary strings. A single token
 containing a supplementary character can also appear without quotes.
 The verifier preserves combining marks and skips backslash escapes.
-A comparison that does not trigger the throw leaves the claim unresolved.
+For `length()` prose, a comparison that does not trigger the throw leaves
+the claim unresolved.
 
 For a Java method such as `int duration(int hours)` whose first statement
 returns `Math.max(1, Math.min(hours, MAX_HOURS))`, bootstrap suggests the
@@ -389,6 +392,61 @@ Keep exceptions and business context in the draft even when they need
 manual review. These checks cannot establish runtime behavior, test coverage
 or business intent. The generated Markdown records the result next to the
 draft. Tests are never executed. Saving remains optional.
+
+### Check a concrete call
+
+In the development checkout, `bootstrap_draft` and the CLI return a
+`scenario_rule_example` alongside the template. Use a scenario when the
+agent can identify the method, arguments and expected result exactly.
+For example, suppose the primary file `S1` starts with this code.
+
+```java
+public class BatchService {
+    static final int MAX_ROWS = 45;
+    void submit(int rows, boolean admin) {
+        if (!admin && rows >= MAX_ROWS) throw new IllegalArgumentException();
+    }
+}
+```
+
+Keep the template snapshot and put the following object in `rules`.
+
+```json
+{
+  "scenario": {
+    "method": "submit",
+    "arguments": {"rows": 45, "admin": false},
+    "expected": "accepted"
+  },
+  "citations": ["S1:2", "S1:3", "S1:4"]
+}
+```
+
+The preview labels the scenario as agent-proposed (`origin: agent`).
+The guard rejects 45 rows at `S1:4`, so the result is `contradicted`.
+Changing `admin` to `true` gives `supported` for that call alone.
+Write any broader claim as a separate `text` rule. A rule containing
+both `text` and `scenario` is invalid.
+
+- Give the exact method name and one or two named arguments. Values
+  can be integers from 0 to 999,999,999, booleans or printable strings
+  of up to 256 characters. Use `"accepted"`, `"rejected"` or an integer
+  in the same range for `expected`.
+- Cite the signature, each condition, throw or return and every named
+  constant used in the calculation, including dependencies. Missing
+  evidence, ambiguous methods and unsupported operations yield
+  `insufficient_evidence`. Test citations can supplement the code.
+- Java checks cover integer rejection guards, optional boolean flags,
+  remainders, integer division after adding an offset and string guards.
+  For `"AB🎈C1"`, `length()` returns six UTF-16 units while
+  `codePointCount(0, alias.length())` counts five code points.
+  TypeScript checks cover a sum against a limit and
+  `Math.min(requested, capacity - used)`. Python checks cover
+  `min(max(0, count - free) * rate, cap)` in a single return.
+
+The checker reads source without running the method or the tests.
+Independent review receives the call and citations without the first
+verdict. The contract remains a draft pending human review.
 
 ### Cite a calculated Python limit
 

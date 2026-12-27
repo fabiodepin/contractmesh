@@ -479,13 +479,34 @@ inputs retain their previous results.
 | `cycle-minute-scale` | The proposal asks for 3,601 minutes. The decision allows 60 hours of 60 minutes each. | 3,600 minutes meet the limit exactly. |
 | `spool-pooled` | Three jobs require 12 tickets. Pooling 6 and 5 supplies 11. | Two jobs require 8 tickets. |
 
-The development checkout detects **29/40 risks directly and 32/40
-including advisories**. It assesses 60/80 inputs and separates 29 pairs.
+At `3cd65ba` the run detected **29/40 risks directly and 32/40
+including advisories**. It assessed 60/80 inputs and separated 29 pairs.
 No control raised an alarm and 10 remained inconclusive. Seven of the
-eight remaining risks are draft claims with insufficient evidence.
-In `trail-referent` the document uses an ordinal to refer back to one
-of two subjects. Both versions still link to the class. These scores
-measure progress on the same known cases.
+eight remaining risks were draft claims with insufficient evidence.
+
+### Checking concrete draft examples
+
+The development checkout contradicts seven more draft claims and supports
+their seven controls. The benchmark still uses the original sentences and
+citations. It supplies no [structured calls](../docs/bootstrap-with-ai.md#check-a-concrete-call)
+from an agent. The other 66 inputs retain their results.
+
+| Pair | Risk | Compatible control |
+|---|---|---|
+| `studio-staff` | The guard rejects 18 visitors without staff status at the inclusive limit. | Staff can enter at 18. |
+| `studio-quarter` | Billing 16 minutes as one block misses the partial block. | `(16 + 14) / 15` gives two blocks in Java. |
+| `badge-sheets` | A run of 16 leaves a remainder of four when grouped by six. | 18 divides evenly and stays within the cap. |
+| `badge-code-points` | Rejecting `AB🎈C1` counts six UTF-16 units. | The method uses five Unicode code points and accepts the alias. |
+| `sweep-merge` | Adding eight to 17 exceeds the limit of 24. | Adding seven fits exactly. |
+| `sweep-residual` | A request for nine cannot receive nine when 19 of 24 slots are taken. | Five slots remain. |
+| `meter-free-tier` | Charging 21 for seven rides ignores the two free rides. | Five paid rides at three each cost 15. |
+
+The run detected **36/40 risks directly and 39/40 including advisories**.
+It assessed 74/80 inputs and separated 36 pairs. No control raised an
+alarm. Three controls remained inconclusive. The one remaining miss,
+`trail-referent`, uses an ordinal to refer back to one of two subjects.
+Both versions still link to the class. These scores measure progress
+on known cases.
 
 ## Comparing future changes
 

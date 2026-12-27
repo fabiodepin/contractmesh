@@ -350,6 +350,9 @@ For example, `size > 41 triggers BatchException` contradicts a cited guard
 that throws at `size > 40`. A citation to the constant alone leaves the
 behavior unverified. When the source contains a unique matching guard,
 ContractMesh suggests the missing lines for you to inspect and resubmit.
+For a specific input, the agent can propose a [concrete call](docs/bootstrap-with-ai.md#check-a-concrete-call)
+with named arguments and an expected result. ContractMesh checks the cited
+method without executing it. The verdict applies only to that input.
 Use [independent review](docs/bootstrap-with-ai.md#independent-review)
 to get a second opinion without sharing the author's notes or the first verdict.
 
@@ -392,15 +395,17 @@ It signaled 12 of 20 risks that varied familiar checks and 1 of 20
 that required additional reasoning. No compatible example raised an alarm,
 but 19 were inconclusive.
 
-[Rechecking those same cases](benchmarks/README.md#rechecking-shared-totals-and-java-returns)
-in the development checkout gives **29 direct detections and 32 including
-advisories**. The [PR checks](benchmarks/README.md#checking-returns-and-proposed-quantities)
+[Rechecking those same cases](benchmarks/README.md#checking-concrete-draft-examples)
+in the development checkout gives **36 direct detections and 39 including
+advisories**. The draft checker catches a fare of 21 for seven rides when
+the first two are free and each additional ride costs three.
+The [PR checks](benchmarks/README.md#checking-returns-and-proposed-quantities)
 catch a Go method that returns 24 for one specific request even though
 the maximum stays at 20. They also catch a TypeScript method that computes
 a capped value and then returns the original request. The
 [symbol checks](benchmarks/README.md#checking-compound-absence-claims)
 catch 9 of 10 contradictions. None of the 40 controls raised an alarm
-and 10 remained inconclusive. Run
+and three remained inconclusive. Run
 `python -m scripts.benchmark --dataset generalization-v3` to inspect the misses.
 
 ## Spec-driven development

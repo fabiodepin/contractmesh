@@ -10,24 +10,24 @@ from .limit_renames import python_binding
 
 PREDICATES = {">": operator.gt, ">=": operator.ge, "<": operator.lt,
               "<=": operator.le, "==": operator.eq, "!=": operator.ne}
-_NUMBER = r"(?:0|[1-9][0-9]{0,8})"
-_BOUND = rf"(?:{_NUMBER}|(?:MIN|MAX)_[A-Z][A-Z0-9_]{{0,79}})"
+NUMBER = r"(?:0|[1-9][0-9]{0,8})"
+OPERAND = rf"(?:{NUMBER}|[A-Z][A-Z0-9_]{{2,83}})"
 _AGES = ("zero one two three four five six seven eight nine ten eleven twelve "
          "thirteen fourteen fifteen sixteen seventeen eighteen nineteen").split()
-_AGE = rf"({_NUMBER}|{'|'.join(_AGES)})"
+_AGE = rf"({NUMBER}|{'|'.join(_AGES)})"
 _VISIT = re.compile(rf"(?:a|an) (unaccompanied|accompanied) {_AGE}-year-old is (admitted|rejected)")
-_VISIT_PT = re.compile(rf"(?:uma )?criança de ({_NUMBER}) anos (desacompanhada|acompanhada) é (admitida|rejeitada)")
-_SHIPMENT = re.compile(rf"(?:a shipment of ({_NUMBER}) units (succeeds|fails)|"
-                       rf"um envio de ({_NUMBER}) unidades (funciona|falha))")
-_PURCHASE = re.compile(rf"(?:a purchase of ({_NUMBER}) cents earns ({_NUMBER}) cents of credit|"
-                       rf"uma compra de ({_NUMBER}) centavos gera ({_NUMBER}) centavos de crédito)")
+_VISIT_PT = re.compile(rf"(?:uma )?criança de ({NUMBER}) anos (desacompanhada|acompanhada) é (admitida|rejeitada)")
+_SHIPMENT = re.compile(rf"(?:a shipment of ({NUMBER}) units (succeeds|fails)|"
+                       rf"um envio de ({NUMBER}) unidades (funciona|falha))")
+_PURCHASE = re.compile(rf"(?:a purchase of ({NUMBER}) cents earns ({NUMBER}) cents of credit|"
+                       rf"uma compra de ({NUMBER}) centavos gera ({NUMBER}) centavos de crédito)")
 _METHOD = r"\s*(?:(?:public|private|protected|static|final)\s+)*void\s+"
 _ADMIT = re.compile(_METHOD + r"(?:admit|admitir)\s*\(\s*int\s+(age|idade)\s*,\s*"
                     r"boolean\s+(accompanied|acompanhado|acompanhada)\s*\)\s*\{\s*")
 _SHIP = re.compile(_METHOD + r"(?:ship|enviar)\s*\(\s*int\s+(units|unidades)\s*\)\s*\{\s*")
 _IF = re.compile(r"if\s*\(([^()]{1,200})\)\s*(\{)?\s*(.*)")
 _THROW = re.compile(r"throw\s+new\s+[A-Za-z_]\w*\s*\(\s*\)\s*;")
-_TEST = re.compile(rf"(\w+)\s*(?:%\s*({_BOUND})\s*)?(>=|<=|>|<|==|!=)\s*({_BOUND})")
+_TEST = re.compile(rf"(\w+)\s*(?:%\s*({OPERAND})\s*)?(>=|<=|>|<|==|!=)\s*({OPERAND})")
 
 
 def cited_value(token, definitions, cited, used):
@@ -62,7 +62,7 @@ def _point(text: str) -> Point | None:
     return None
 
 
-def _guards(lines, start, cited):
+def guards(lines, start, cited, *, condition_pattern=_IF, throw_pattern=_THROW):
     """Consume the entire body, including each throw and the final closing brace."""
     guards = []
     n = start + 1
@@ -73,7 +73,7 @@ def _guards(lines, start, cited):
         if not line:
             n += 1
             continue
-        match = _IF.fullmatch(line)
+        match = condition_pattern.fullmatch(line)
         if not match or n not in cited:
             return None
         condition, block, thrown = match.groups()
@@ -83,7 +83,7 @@ def _guards(lines, start, cited):
             if n > len(lines) or n not in cited:
                 return None
             thrown = lines[n - 1].strip()
-        if not _THROW.fullmatch(thrown):
+        if not throw_pattern.fullmatch(thrown):
             return None
         guards.append((condition, first, n))
         if block:
@@ -100,25 +100,33 @@ def _java(point, lines, cited, read, used):
     if len(methods) != 1:
         return None
     start, method = methods[0]
-    guards = _guards(lines, start, cited)
-    if not guards:
+    details = guard_outcome(point.value, method[1], point.accompanied, method[2] if len(method.groups()) > 1 else None,
+                            guards(lines, start, cited), read, used)
+    if details is None:
         return None
-    details = {"input": point.value}
     if point.accompanied is not None:
         details["accompanied"] = point.accompanied
+    return (details["outcome"] == "accepted") == point.accepted, details
+
+
+def guard_outcome(value, param, flag_value, flag_name, checks, read, used):
+    """Evaluate all cited checks, retaining the first rejection."""
+    if not checks:
+        return None
+    details = {"input": value}
     seen_modulo = False
-    for condition, first, last in guards:
+    for condition, first, last in checks:
         parts = [p.strip() for p in condition.split("&&")]
         applies = True
-        if len(parts) == 2 and point.accompanied is not None:
-            flag = next((p for p in parts if p in (method[2], "!" + method[2])), None)
+        if len(parts) == 2 and flag_value is not None:
+            flag = next((p for p in parts if p in (flag_name, "!" + flag_name)), None)
             if not flag:
                 return None
             parts.remove(flag)
-            applies = point.accompanied == (flag == method[2])
-        if len(parts) != 1 or not (test := _TEST.fullmatch(parts[0])) or test[1] != method[1]:
+            applies = flag_value == (flag == flag_name)
+        if len(parts) != 1 or not (test := _TEST.fullmatch(parts[0])) or test[1] != param:
             return None
-        operand = point.value
+        operand = value
         if test[2]:
             divisor = read(test[2])
             if not divisor or test[3] not in ("==", "!=") or test[4] != "0" or seen_modulo:
@@ -135,35 +143,57 @@ def _java(point, lines, cited, read, used):
             details.setdefault("rejected_at", f"S1:{first}")
     accepted = "rejected_at" not in details
     details["outcome"] = "accepted" if accepted else "rejected"
-    return accepted == point.accepted, details
+    return details
 
 
-def _credit(text, amount, cited, read, used):
-    """Require a threshold, a zero return and a capped integer quotient in a plain function."""
+def python_function(text, names, builtins, read):
+    """Bind an unambiguous module function or plain method and its earlier constants."""
     if len(text) > 512_000 or text.count("\n") >= 10_000:
         return None
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError, OverflowError, RecursionError):
         return None
-    names = {"credit", "credito", "crédito"}
     bindings = [python_binding(node) for node in ast.walk(tree)]
-    if "min" in bindings or "*" in bindings or "__builtins__" in bindings:
+    if (builtins | {"*", "__builtins__"}).intersection(bindings):
         return None
     functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in names]
-    if len(functions) != 1:
+    if len(functions) != 1 or bindings.count(functions[0].name) != 1:
         return None
     fn = functions[0]
     # A nested function could close over a different set of constants.
     member = any(isinstance(obj, ast.ClassDef) and fn in obj.body and not obj.decorator_list
                  and not obj.bases and not obj.keywords for obj in tree.body)
     args = fn.args
-    if (not member and fn not in tree.body or fn.decorator_list or len(fn.body) != 2
+    if (not member and fn not in tree.body or fn.decorator_list
             or args.vararg or args.kwarg or args.kwonlyargs or args.posonlyargs or args.defaults
             or [a.arg for a in args.args[:-1]] != (["self"] if member else [])
-            or not args.args or args.args[-1].arg not in ("cents", "centavos")):
+            or not args.args):
         return None
-    param = args.args[-1].arg
+
+    def bound(node):
+        if isinstance(node, ast.Constant) and type(node.value) is int and 0 <= node.value <= 999_999_999:
+            return node.value
+        if isinstance(node, ast.Name) and bindings.count(node.id) == 1:
+            # A local or class-level assignment does not establish a module constant.
+            if any(isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
+                   and isinstance(stmt.targets[0], ast.Name) and stmt.targets[0].id == node.id
+                   and stmt.lineno < fn.lineno for stmt in tree.body):
+                return read(node.id)
+        return None
+
+    return fn, bound
+
+
+def _credit(text, amount, cited, read, used):
+    """Require a threshold, a zero return and a capped integer quotient in a plain function."""
+    match = python_function(text, {"credit", "credito", "crédito"}, {"min"}, read)
+    if not match:
+        return None
+    fn, bound = match
+    param = fn.args.args[-1].arg
+    if len(fn.body) != 2 or param not in ("cents", "centavos"):
+        return None
     guard, result = fn.body
     if (not isinstance(guard, ast.If) or guard.orelse or len(guard.body) != 1
             or not isinstance(guard.body[0], ast.Return) or not isinstance(result, ast.Return)):
@@ -183,17 +213,6 @@ def _credit(text, amount, cited, read, used):
     quotient, ceiling = call.args
     if (not isinstance(quotient, ast.BinOp) or not isinstance(quotient.op, ast.FloorDiv)
             or not isinstance(quotient.left, ast.Name) or quotient.left.id != param):
-        return None
-
-    def bound(node):
-        if isinstance(node, ast.Constant) and type(node.value) is int and 0 <= node.value <= 999_999_999:
-            return node.value
-        if isinstance(node, ast.Name) and bindings.count(node.id) == 1:
-            # A local or class-level assignment does not establish a module constant.
-            if any(isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
-                   and isinstance(stmt.targets[0], ast.Name) and stmt.targets[0].id == node.id
-                   and stmt.lineno < fn.lineno for stmt in tree.body):
-                return read(node.id)
         return None
 
     floor, divisor, cap = bound(check.comparators[0]), bound(quotient.right), bound(ceiling)

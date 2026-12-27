@@ -597,7 +597,9 @@ def bootstrap_draft(group_id: str, repo: str | None = None, history_limit: int =
 
     Start with a group from bootstrap_review and the same repo and history_limit.
     Read the returned source locations, then supply a filled proposal_template
-    as proposal. Each rule needs a primary citation such as S1:24. Return the
+    as proposal. Each rule needs a primary citation such as S1:24. Use text
+    or a scenario with method, named arguments and expected outcome. For a
+    scenario cite the signature, behavior and constants. Return the
     Markdown and per-rule verification for human review. Inspect each citation_suggestion
     before resubmitting an updated proposal. Use bootstrap_verify
     for a separate review. The CLI has an explicit --save option.

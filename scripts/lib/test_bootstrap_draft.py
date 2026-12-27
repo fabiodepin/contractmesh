@@ -306,6 +306,79 @@ class AssistedDraftTests(unittest.TestCase):
         self.assertTrue(result["verification"]["requires_human_review"])
         self.assertFalse(result["verification"]["tests_executed"])
 
+    def scenario_proposal(self):
+        self.put(CODE, """public class BatchService {
+    static final int MAX_ROWS = 45;
+    void submit(int rows, boolean admin) {
+        if (!admin && rows >= MAX_ROWS) throw new Full();
+    }
+}
+""")
+        self.group = self.index()[CODE]
+        packet = self.cli()
+        self.assertIn("scenario_rule_example", packet)
+        return {**packet["proposal_template"], "title": "Importação", "language": "pt-BR", "rules": [
+            {"scenario": {"method": "submit", "arguments": {"rows": 45, "admin": False}, "expected": "accepted"},
+             "citations": ["S1:2", "S1:3", "S1:4"]},
+            {"text": "MAX_ROWS = 45", "citations": ["S1:2"]},
+        ]}
+
+    def test_structured_rule_preview_and_independent_review_keep_the_same_call(self):
+        proposal = self.scenario_proposal()
+        preview = self.cli("--proposal", "-", stdin=json.dumps(proposal))
+        scenario, ordinary = preview["verification"]["rules"]
+        self.assertEqual((scenario["origin"], scenario["status"]), ("agent", "contradicted"))
+        self.assertEqual(ordinary["status"], "supported")
+        self.assertEqual(preview["trust_level"], "draft")
+        self.assertIn("Cenário proposto pelo agente", preview["markdown"])
+        self.assertIn("submit(admin=false, rows=45) → accepted", preview["markdown"])
+        self.assertIn("Rejeição em `S1:4`", preview["markdown"])
+        self.assertFalse(preview["tests_executed"])
+        brief = bootstrap_verify(self.root, self.group, proposal)
+        self.assertEqual(brief["rules"][0]["text"], "submit(admin=false, rows=45) → accepted")
+        self.assertNotIn("verification", brief)
+        self.assertEqual(set(brief["rules"][0]), {"rule", "text", "citations"})
+        review = {"snapshot": brief["snapshot"], "findings": [
+            {"rule": i, "citations": row["citations"], "verdict": "supported", "explanation": "Review."}
+            for i, row in enumerate(brief["rules"], 1)]}
+        result = bootstrap_verify(self.root, self.group, proposal, review=review)
+        self.assertTrue(result["reviewer_findings"][0]["disagreement"])
+        proposal["rules"][0]["scenario"]["arguments"]["admin"] = True
+        self.assertEqual(self.cli("--proposal", "-", stdin=json.dumps(proposal))["verification"]["status"], "supported")
+        with self.assertRaisesRegex(ValueError, "snapshot"):
+            bootstrap_verify(self.root, self.group, proposal, review=review)
+        self.assertFalse(self.folder.exists())
+
+    def test_scenarios_cannot_certify_prose_or_supply_their_own_verdict(self):
+        base = {"method": "validate", "arguments": {"size": 10}, "expected": "accepted"}
+        refs = ["S1:2", "S1:4"]
+        for change in ({"method": "obj.validate"}, {"method": "f()"}, {"expected": True},
+                       {"expected": "supported"}, {"expected": -1}, {"expected": 2.5},
+                       {"arguments": {}}, {"arguments": {"x": []}}, {"arguments": {"x": 1_000_000_000}},
+                       {"arguments": {"x": "A\nB"}}, {"arguments": {"n": 1, "a": 2, "b": 3}},
+                       {"status": "accepted"}, {"source": "another.java"}, {"trust_level": "confirmed"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.preview(rules=[{"scenario": {**base, **change}, "citations": refs}])
+        for rule in ({"scenario": base, "text": "Every batch passes.", "citations": refs},
+                     {"scenario": base, "citations": ["S2:7"]}, {"scenario": base},
+                     {"scenario": None, "citations": refs}):
+            with self.subTest(rule=rule), self.assertRaises(ValueError):
+                self.preview(rules=[rule])
+        unknown = self.preview(rules=[{"scenario": base, "citations": refs}])
+        self.assertEqual(unknown["verification"]["status"], "insufficient_evidence")
+        self.assertIn("Agent-proposed scenario", unknown["markdown"])
+
+    @unittest.skipUnless(find_spec("mcp"), "optional MCP dependency")
+    def test_scenarios_have_mcp_and_cli_parity(self):
+        from contractmesh.mcp import server
+        proposal = self.scenario_proposal()
+        with patch.object(server, "_workspace", return_value=self.root):
+            self.assertEqual(json.loads(server.bootstrap_draft(self.group, proposal=proposal)),
+                             self.cli("--proposal", "-", stdin=json.dumps(proposal)))
+            self.assertEqual(json.loads(server.bootstrap_verify(self.group, proposal)),
+                             bootstrap_verify(self.root, self.group, proposal))
+            self.assertFalse(self.folder.exists())
+
     def test_context_is_read_only_scoped_and_excludes_raw_code(self):
         self.assertEqual(self.cli("--repo", "api"), self.context)
         self.assertEqual([(s["id"], s["path"]) for s in self.context["sources_consulted"]],
