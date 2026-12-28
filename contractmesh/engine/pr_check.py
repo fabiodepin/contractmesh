@@ -20,6 +20,7 @@ from .limit_renames import infer_rename
 from .limit_values import inlined_java_limit, python_module_limits, resolved_assignments
 from .obligations import CompletionCheckError, WorkspaceState, completion_check, load_workspace_state
 from .obligations.registry_loader import load_obligation_registry
+from .pr_anchors import local_anchors
 from .pr_diagnostics import DecisionIndex
 from .pr_fields import field_links
 from .pr_snapshot import Snapshot, build_snapshot
@@ -238,7 +239,7 @@ def _specs(workspace: Path, documents: list[dict], changed: set[str], links: dic
 
 
 def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool,
-              agent_root: Path | None = None, feedback: dict | None = None) -> dict:
+              agent_root: Path | None = None, feedback: dict | None = None, agent_page: int = 1) -> dict:
     config = load_workspace_manifest(workspace)
     policy = load_index_policy(workspace, config)
     registry = load_obligation_registry(workspace / snapshot.prefix, config)
@@ -276,6 +277,7 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool,
     decisions = DecisionIndex(workspace, docs)
     limits, renames, enforcement = _code_limits(workspace, docs, snapshot.previous_code, coverage, decisions)
     assessed = coverage.report()
+    local_anchors(decisions, snapshot, policy)
     decisions.annotate(snapshot, assessed)
     impact = compute_documentation_impact(manifest=index, changed_paths=snapshot.changed, bindings=bindings)
     checks = limits + enforcement
@@ -302,12 +304,14 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool,
         "completion": completion, "documentation_impact": impact, "proposals": specs,
         "unindexed_proposals": skipped,
         "field_links": list(field_links(decisions, snapshot.previous_code, policy)),
+        "local_anchors": list(decisions.local.values()),
         "code_limits": limits, "inferred_renames": renames, "limit_enforcement": enforcement,
         "comparisons": comparisons, "potential_conflicts": conflicts,
         "coverage": assessed, "fail_on_conflict": fail_on_conflict,
     }
     if agent_root:
-        packet = review_packet(agent_root, workspace, snapshot, docs, links, report)
+        packet = review_packet(agent_root, workspace, snapshot, docs, links, report,
+                               edges=index.get("structural_edges", []), policy=policy, page=agent_page)
         review = packet if feedback is None else validate_feedback(packet, feedback)
         assessed["agent_omissions"] = dict(Counter(row["reason"] for row in packet["skipped"]))
         report["semantic_review"] = review
@@ -319,14 +323,19 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool,
 
 
 def check_pull_request(workspace: Path, base: str, *, head: str = "HEAD", repo: str | None = None,
-                       fail_on_conflict: bool = False, agent: bool = False, feedback: dict | None = None) -> dict:
+                       fail_on_conflict: bool = False, agent: bool = False, feedback: dict | None = None,
+                       agent_page: int = 1) -> dict:
     """Read committed Git objects, without modifying the checkout or its normal index."""
     try:
+        if type(agent_page) is not int or agent_page < 1:
+            raise ValueError("Agent page must be a positive integer.")
+        if agent_page != 1 and not agent and feedback is None:
+            raise ValueError("Use --agent-page with --agent or --agent-review.")
         with tempfile.TemporaryDirectory(prefix="contractmesh-pr-") as tmp:
             dest = Path(tmp).resolve()
             snapshot = build_snapshot(workspace.resolve(), dest, base, head, repo)
             agent_root = workspace.resolve() if agent or feedback is not None else None
-            return _evaluate(dest, snapshot, fail_on_conflict, agent_root, feedback)
+            return _evaluate(dest, snapshot, fail_on_conflict, agent_root, feedback, agent_page)
     except GitCommandError:
         message = "Cannot resolve the PR range. Check both commit IDs and fetch the full history."
     except (CompletionCheckError, ChangeBindingsError) as exc:

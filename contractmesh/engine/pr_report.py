@@ -131,6 +131,8 @@ def markdown_report(report: dict) -> str:
         body.append("Review reasons · " + ", ".join(_code(reason) for reason in reasons))
     if excluded := coverage.get("excluded_by_reason"):
         body.append("Excluded · " + ", ".join(f"{_code(k)} {n}" for k, n in excluded.items()))
+    if anchors := report.get("local_anchors"):
+        body.append(f"PR-local anchors (inferred) · {len(anchors)} files · no additional checks")
     if omissions := coverage.get("agent_omissions"):
         body.append("Agent omissions · " + ", ".join(f"{_code(k)} {n}" for k, n in omissions.items()))
     for i, line in enumerate(_evidence(report)):

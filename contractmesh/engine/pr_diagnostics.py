@@ -28,6 +28,8 @@ class DecisionIndex:
         self.texts = {}
         self._bounds = {}
         self.changed_limits = {}
+        self.local = {}
+        self.missing = {}
         for doc in documents:
             if doc["kind"] == "code_anchor":
                 path = doc["path"]
@@ -57,7 +59,15 @@ class DecisionIndex:
         if path not in snapshot.previous_code:
             return {"reason": "no_baseline_source" if (self.root / path).is_file() else "no_head_source"}
         if not self.anchors.get(path):
-            return {"reason": "no_code_anchor"}
+            if local := self.local.get(path):
+                refs = local["references"]
+                partial = sorted({r["path"] for r in refs if r["trust_level"] == "partial"})
+                active = {r["doc_id"] for r in refs if r["trust_level"] != "partial"}
+                reason = "local_reference" if active else "partial_decision" if partial else "no_linked_decision"
+                return {"reason": reason, "anchor_source": "pull_request", "anchor_reason": local["reason"],
+                        "linked_decisions": len(active) + len(partial), "eligible_decisions": len(active),
+                        "partial_decisions": partial}
+            return {"reason": "no_code_anchor", "anchor_reason": self.missing.get(path, "not_indexed")}
         keys = sorted(self.links[path])
         if not keys:
             return {"reason": "no_linked_decision"}

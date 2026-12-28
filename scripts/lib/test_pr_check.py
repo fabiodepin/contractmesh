@@ -667,6 +667,189 @@ class PullRequestTests(unittest.TestCase):
         self.assertIn("decision_change", markdown_report(result))
         self.assertIn("not_included", self.cli()[1])
 
+    def test_recover_single_removed_member_with_centered_destination_excerpt(self):
+        path = "src/legacy/routes.ts"
+        self.write(path, "export const oldMap = {\n" + " " * 430 + "legacyRoutingKey: true,\n};\n")
+        self.write(RULE, self.read(RULE) + "\n`src/legacy/routes.ts` " + "x" * 500 + " `legacyRoutingKey`.\n")
+        base = self.commit()
+        self.write(path, "export const oldMap = {\n  otherSetting: true,\n};\n")
+        self.write(RULE, self.read(RULE).replace("legacyRoutingKey", "otherSetting"))
+        self.commit()
+        report = check_pull_request(self.root, base, agent=True, fail_on_conflict=True)
+        self.assertEqual(report["status"], "review")
+        self.assertEqual(report["review_reasons"], ["decision_change"])
+        self.assertEqual(report["coverage"]["status"], "not_assessed")
+        self.assertEqual(report["potential_conflicts"], 0)
+        self.assertFalse(report["field_links"])
+        brief = report["semantic_review"]
+        change, = brief["changes"]
+        quote, = brief["decisions"]
+        self.assertEqual(change["side"], "merge_base")
+        self.assertEqual(change["line"], 2)
+        self.assertEqual(change["decision_ids"], [quote["id"]])
+        self.assertEqual(change["match"]["support"], ["path"])
+        self.assertEqual(change["match"]["trust_level"], "inferred")
+        self.assertEqual(quote["trust_level"], "confirmed")
+        for item in (change, quote):
+            self.assertTrue(item["truncated"])
+            self.assertGreater(item["column"], 1)
+            self.assertIn("legacyRoutingKey", item["text"])
+            self.assertEqual(len(item["text"]), 400)
+
+    def test_local_declarations_are_diagnostic_only_and_respect_source_boundaries(self):
+        files = {
+            "src/offgrid/Choice.tsx": "// export const Fake = 1\nexport function Choice() { return 1; }",
+            "src/offgrid/theme.ts": "export interface Theme { value: 1 }",
+            "src/models/Count.java": "public record Count(int count) { int get() { return 1; } }",
+            "src/HeaderBox.vue": "<template>1</template>",
+            "src/i18n/names.ts": "export const names = { title: '1' }",
+            "src/offgrid/fake.ts": "const s = 'export const Fiction = 1';",
+            "tests/check.ts": "export const Test = 1;",
+            "secrets/sample.ts": "export const Secret = 1;",
+        }
+        for path, text in files.items():
+            self.write(path, text)
+        base = self.commit()
+        for path, text in files.items():
+            self.write(path, text.replace("1", "2"))
+        self.write("src/added.ts", "export const Added = 1;")
+        self.commit()
+        rep = check_pull_request(self.root, base, fail_on_conflict=True)
+        self.assertEqual(rep["status"], "not_assessed")
+        self.assertEqual(rep["comparisons"], 0)
+        self.assertFalse(rep["field_links"])
+        self.assertNotIn("sample.ts", json.dumps(rep))
+        self.assertEqual({d["symbol"] for a in rep["local_anchors"] for d in a["declarations"]},
+                         {"Choice", "Theme", "Count", "HeaderBox", "Added"})
+        gaps = {q["path"]: q["gaps"][0] for q in rep["coverage"]["paths"]}
+        self.assertEqual(gaps["src/added.ts"]["reason"], "no_baseline_source")
+        self.assertEqual(gaps["src/offgrid/Choice.tsx"]["anchor_source"], "pull_request")
+        self.assertEqual(gaps["src/i18n/names.ts"]["anchor_reason"], "excluded_source")
+        self.assertEqual(gaps["src/offgrid/fake.ts"]["anchor_reason"], "unsupported_declaration")
+        self.assertIn("PR-local anchors", markdown_report(rep))
+
+    def test_local_capacity_and_component_references_are_not_promoted(self):
+        from contractmesh.engine.index_policy import load_index_policy
+        from contractmesh.engine.pr_anchors import local_anchors
+        from contractmesh.engine.pr_diagnostics import DecisionIndex
+        from contractmesh.engine.pr_snapshot import Snapshot
+
+        path = "src/models/PriceData.java"
+        view = "src/PaymentView.vue"
+        self.write(path, "public class PriceData {}\n")
+        self.write(view, "<template>Payment</template>")
+        self.write(RULE, self.read(RULE) + "\nUse `PriceData` with `PaymentView`.\n")
+        doc = {"id": "rule", "kind": "contract", "trust_level": "partial", "repo": "app", "path": RULE,
+               "symbol_diagnostics": [{"reason": "capacity", "symbol": "PriceData", "candidates": [path]},
+                                      {"reason": "not_found", "symbol": "PaymentView"}]}
+        snap = Snapshot({}, [path, view], 0, [], {path: "", view: ""}, "", sources={path, view})
+        index = DecisionIndex(self.root, [doc])
+        local_anchors(index, snap, load_index_policy(self.root))
+        self.assertEqual(index.local[path]["reason"], "capacity")
+        for p in (path, view):
+            self.assertEqual(index.explain(p, snap)["reason"], "partial_decision")
+            self.assertEqual(index.local[p]["references"][0]["path"], RULE)
+        self.assertFalse(index.anchors)
+        self.assertFalse(index.links)
+        snap.sources.add("src/other/PaymentView.vue")
+        doc["symbol_diagnostics"][0]["candidates"].append("src/other/PriceData.java")
+        other = DecisionIndex(self.root, [doc])
+        local_anchors(other, snap, load_index_policy(self.root))
+        self.assertTrue(all(other.explain(p, snap)["reason"] == "no_linked_decision" for p in (path, view)))
+
+    def test_dependency_needs_real_import_and_matching_changed_identifier(self):
+        from contractmesh.engine.index_policy import load_index_policy
+        from contractmesh.engine.pr_evidence import ReviewEvidence
+
+        path = "src/main/java/example/tenant/Record.java"
+        other = "src/main/java/example/maintenance/RecordService.java"
+        self.write(RULE, self.read(RULE) + "\nKeep `includeArchived` on the maintenance endpoint.\n")
+        doc = {"kind": "contract", "trust_level": "confirmed", "path": RULE}
+        edge = {"path": str(self.root / path), "target": "RecordService", "edge_type": "imports"}
+        policy = load_index_policy(self.root)
+
+        def pair(imported, statement):
+            header = f"import example.{imported}.RecordService;\n"
+            self.write(path, header + statement)
+            index = ReviewEvidence(self.root, {"rule": doc}, {path, other}, [edge], {other: {"rule"}}, policy)
+            return index.pair(path, header.encode(), (header + statement).encode())
+
+        self.assertIsNone(pair("license", "boolean includeArchived;"))
+        self.assertIsNone(pair("maintenance", "boolean otherOption; // includeArchived"))
+        change, _ = pair("maintenance", "boolean includeArchived;")
+        self.assertEqual(change["match"]["via"], [other])
+        self.assertEqual(change["match"]["scope"], "dependency_only")
+        self.assertTrue(change["match"]["verify_operation"])
+
+    def test_member_needs_its_own_operation_even_in_the_same_file(self):
+        path = "src/offgrid/apis.ts"
+        self.write(RULE, self.read(RULE) + "\nUse `authApi.login`. Preserve `authApi.includeArchived`.\n")
+        self.write(path, "export const authApi = {\n  login: 1,\n};\n"
+                         "export const otherApi = {\n  login: 1,\n  includeArchived: true,\n};\n")
+        base = self.commit()
+        self.write(path, self.read(path).replace("login: 1", "login: 2").replace("true", "false"))
+        self.commit()
+        report = check_pull_request(self.root, base, agent=True)
+        item, = report["semantic_review"]["changes"]
+        self.assertEqual((item["line"], item["match"]["owner"], item["match"]["term"]), (2, "authApi", "login"))
+        self.assertEqual(item["match"]["support"], ["qualified_member"])
+        self.assertEqual(report["status"], "not_assessed")
+        before = self.git("rev-parse", "HEAD")
+        self.write(path, self.read(path).replace("false", "true").replace("otherApi = {", "otherApi = { /* authApi.login */"))
+        self.commit()
+        self.assertFalse(check_pull_request(self.root, before, agent=True)["semantic_review"]["changes"])
+
+    def test_abstain_on_ambiguous_files_single_tokens_non_code_and_tied_decisions(self):
+        self.write(RULE, self.read(RULE) + "\n`Save.vue` uses `includeArchived`.\n"
+                   "`src/dto/properties.ts` has `displayTitle`.\n`trialTenants` and `liveTenants` apply.\n")
+        self.write("docs/contracts/other-contract.md", self.read(RULE).replace("APP-CONTRACT-001", "APP-CONTRACT-002"))
+        paths = {
+            "src/a/Save.vue": "<script>const includeArchived = true</script>",
+            "src/b/Save.vue": "<script>const includeArchived = true</script>",
+            "src/dto/properties.ts": "// displayTitle = true\nconst hint = 'displayTitle true';",
+            "src/other/report.ts": "export const includeArchived = true;",
+            "src/other/totals.ts": "export const trialTenants = true, liveTenants = true;",
+        }
+        for path, text in paths.items():
+            self.write(path, text)
+        base = self.commit()
+        for path, text in paths.items():
+            self.write(path, text.replace("true", "false"))
+        self.commit()
+        rep = check_pull_request(self.root, base, agent=True, fail_on_conflict=True)
+        self.assertFalse(rep["semantic_review"]["changes"])
+        self.assertEqual(rep["status"], "not_assessed")
+
+    def test_agent_pages_preserve_prior_pairs_and_require_page_specific_feedback(self):
+        self.write(RULE, self.read(RULE) + "\nRetain `deliveryCode` and `deliveryTitle`.\n")
+        for n in range(13):
+            self.write(f"src/forms/map{n}.ts", "export const deliveryCode = 1, deliveryTitle = 1;\n")
+        base = self.commit()
+        self.git("branch", "-f", "main", base)
+        for n in range(13):
+            self.write(f"src/forms/map{n}.ts", "export const deliveryCode = 2, deliveryTitle = 2;\n")
+        self.write(CODE, self.read(CODE).replace("= 80", "= 30"))
+        self.commit()
+        one = self.check(agent=True)["semantic_review"]
+        self.assertEqual(one["next_page"], 2)
+        self.assertEqual(one["changes"][0]["path"], CODE)
+        paths = {c["path"] for c in one["changes"]}
+        self.assertEqual(len(paths), 12)
+        result = self.check(agent=True, agent_page=2)
+        self.assertEqual(json.loads(self.cli("--agent", "--agent-page", "2")[1]), result)
+        two = result["semantic_review"]
+        self.assertEqual(len(two["changes"]), 2)
+        self.assertFalse(paths.intersection(c["path"] for c in two["changes"]))
+        self.assertIsNone(two["next_page"])
+        self.assertNotEqual(one["snapshot"], two["snapshot"])
+        feedback = {"snapshot": two["snapshot"], "findings": [
+            {"change_id": "C1", "decision_id": "D1", "verdict": "uncertain", "explanation": "Check scope."}]}
+        self.assertEqual(self.check(feedback=feedback, agent_page=2)["semantic_review"]["page"], 2)
+        self.assertIn("error", check_pull_request(self.root, base, feedback=feedback))
+        self.assertIn("error", check_pull_request(self.root, base, agent=True, agent_page=3))
+        self.assertEqual(self.cli("--agent-page", "1")[0], 2)
+        self.assertEqual(self.cli("--agent", "--agent-page", "0")[0], 2)
+
     def test_partial_destination_is_agent_context_only(self):
         self.write(RULE, self.read(RULE).replace("## Responsibilities",
                                                "**Status: Partial — implementation**\n\n## Responsibilities"))

@@ -32,6 +32,7 @@ def register_pr(sub) -> None:
     agent = check.add_mutually_exclusive_group()
     agent.add_argument("--agent", action="store_true", help="include a JSON brief for your IDE agent")
     agent.add_argument("--agent-review", metavar="FILE", help="validate advisory feedback (use - for stdin)")
+    check.add_argument("--agent-page", type=int, metavar="N", help="select a page of the local review brief")
     check.add_argument("--publish", choices=("github", "bitbucket"), help="post or refresh a PR comment")
     check.add_argument("--repository", help="remote OWNER/REPO or WORKSPACE/SLUG")
     check.add_argument("--number", type=int, help="remote PR number")
@@ -96,7 +97,8 @@ def coverage_lines(coverage: dict):
             evidence = gap.get("evidence")
             source = f"  {evidence['path']}:{evidence['line']}" if evidence else ""
             detail = f"{subject}  " if subject else ""
-            yield f"  Not assessed  {location}  {detail}{gap['reason']}{source}"
+            anchor = f"  {gap['anchor_reason']}" if gap.get("anchor_reason") else ""
+            yield f"  Not assessed  {location}  {detail}{gap['reason']}{anchor}{source}"
 
 
 def _lines(report: dict):
@@ -112,6 +114,8 @@ def _lines(report: dict):
         yield f"  Excluded  {reason}  {total}"
     for reason, total in report["coverage"].get("agent_omissions", {}).items():
         yield f"  Agent omissions  {reason}  {total}"
+    if anchors := report.get("local_anchors"):
+        yield f"PR-local anchors (inferred)  {len(anchors)} files"
     yield from coverage_lines(report["coverage"])
     for finding in report.get("semantic_review", {}).get("findings", []):
         change, doc = finding["change"], finding["decision"]
@@ -172,6 +176,8 @@ def _lines(report: dict):
 
 def cmd_pr_check(args: argparse.Namespace) -> int:
     try:
+        if args.agent_page is not None and not args.agent and args.agent_review is None:
+            raise ValueError("Use --agent-page with --agent or --agent-review.")
         if args.agent and (args.markdown or args.publish):
             raise ValueError("The agent brief is local JSON only.")
         if not args.publish and any(v is not None for v in (args.repository, args.number, args.author)):
@@ -180,7 +186,8 @@ def cmd_pr_check(args: argparse.Namespace) -> int:
         if args.agent_review is not None and not isinstance(feedback, dict):
             raise ValueError("Expected a JSON review object.")
         result = check_pull_request(_root(args), args.base, head=args.head, repo=args.repo,
-                                    fail_on_conflict=args.fail_on_conflict, agent=args.agent, feedback=feedback)
+                                    fail_on_conflict=args.fail_on_conflict, agent=args.agent, feedback=feedback,
+                                    agent_page=1 if args.agent_page is None else args.agent_page)
         if args.publish and "error" not in result:
             remote = PullRequests(args.publish, args.repository)
             result["publication"] = remote.publish(args.number, args.author, result["git"], markdown_report(result))

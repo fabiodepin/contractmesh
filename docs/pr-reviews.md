@@ -58,6 +58,41 @@ as `feedback` with the same `base`, `head` and optional workspace `repo`.
   evaluates the reasoning. Stale or invalid submissions exit with code 2.
   No model service is built in. Your IDE agent handles inference.
 
+## Review a changed member without a direct link
+
+The development checkout can attach an inferred `match` to a single
+changed line. For example, a destination contract mentions `authApi.login`.
+A change to the `login` member of the exported `authApi` object can cite
+that line. Editing `billingApi.login` in the same file does not establish
+that connection. A removal cites the merge base.
+
+The fallback looks for identifiers in changed code and inline Markdown
+in the destination. Support can come from a qualified member, a unique
+file reference, a one-hop dependency or multiple distinct terms. A
+dependency on its own cannot supply a citation. Ties are skipped.
+This is a lexical search with limited syntax support.
+
+Inspect `match.support`, `match.scope` and, for dependencies, `match.via`.
+When `verify_operation` is true, check that the code and the decision
+describe the same behavior. For example, a storage field can appear
+both in a write limit and in a read-only dashboard. A `document_only`
+or `dependency_only` match is a lead for inspection. No match changes
+coverage or the PR verdict. The quoted decision retains its own trust.
+For a cropped line, `column` is the one-based start of the excerpt.
+
+Direct links and existing field citations have priority. To request
+additional files, follow `semantic_review.next_page` until it is null.
+Use the same revisions and page when returning the agent's findings.
+
+```bash
+contractmesh pr check --base origin/main --agent --agent-page 2
+contractmesh pr check --base origin/main --agent-review page2.json --agent-page 2 --json
+```
+
+With MCP pass `page=2` to `review_pull_request` on both calls. Each page
+has its own snapshot and citation IDs. Page selection only affects the
+agent brief. Check `skipped` for other limits within each file.
+
 ## Inspect inferred field links
 
 The development checkout also returns `field_links`. For example, suppose

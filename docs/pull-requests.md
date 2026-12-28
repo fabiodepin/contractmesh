@@ -304,10 +304,23 @@ in-scope files. A file can have multiple gaps.
 | --- | --- |
 | `decision_change`, `test_file`, `unsupported_file_type` | Review the document, test or other file directly. |
 | `no_baseline_source`, `no_head_source` | One side lacks a regular source file, as with additions or deletions. |
-| `no_code_anchor`, `no_linked_decision` | Check the index for a symbol and its contract or ADR links. |
+| `no_code_anchor`, `no_linked_decision` | Inspect `anchor_reason` and check for a declaration or a direct contract or ADR link. |
+| `local_reference` | A destination decision mentions a PR-local declaration. Confirm its scope and check the rule manually. |
 | `partial_decision`, `no_active_decision` | Check the destination document's status. Partial decisions can provide agent context only. |
 | `no_recognized_bound`, `no_comparable_field` | A linked decision lacks a supported bound or a single named constant for that bound. |
 | `no_changed_limit`, `unmatched_limit`, `incompatible_binding` | Inspect the changed declaration or guard and the name and scope of the rule. |
+
+The development checkout reports `local_anchors` for eligible changed
+files missing from the regular index. They cover named TypeScript and
+TSX exports, Java types and Vue components, with hints near changed
+lines listed first. Each entry identifies its repository, file, source
+lines and any unambiguous destination references. `outside_collection`
+indicates a path outside the regular collector. `capacity` indicates
+a documented declaration that had no space in the index. An unsupported
+declaration or excluded source can leave a `no_code_anchor` gap.
+A new file can have a declaration and still lack a baseline.
+These inferred entries exist only for this review. They consume no
+persistent anchor slots and never count as checks.
 
 `coverage.excluded_by_reason` counts paths rejected by the destination
 policy or path checks. Excluded filenames and contents stay out of the

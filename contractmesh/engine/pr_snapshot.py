@@ -26,6 +26,7 @@ class Snapshot:
     previous_code: dict[str, str]
     prefix: str
     excluded_by_reason: dict[str, int] = field(default_factory=dict)
+    sources: set[str] = field(default_factory=set)
 
 
 def _tree(repo: Path, revision: str) -> dict[str, str]:
@@ -152,4 +153,5 @@ def build_snapshot(workspace: Path, dest: Path, base: str, head: str, repo: str 
         revisions={"base": target, "head": tip, "merge_base": common, "policy": config_revision, "repo": repo},
         changed=included, excluded=sum(exclusions.values()), excluded_by_reason=dict(exclusions),
         decision_changes=decisions, previous_code=previous_code, prefix=prefix,
+        sources={path for path in selected if path.endswith(CODE_SUFFIXES)},
     )
