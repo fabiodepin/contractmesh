@@ -59,6 +59,80 @@ class PassageTests(unittest.TestCase):
             self.assertTrue(hit["truncated"])
         self.assertFalse(self.select(source.replace("refreshStock", "otherMethod"), body, numbers=(2,)))
 
+    def test_method_needs_the_changed_call_not_the_owner_or_another_step(self):
+        body = "private void processOrder() {\n  %s\n  ledger.bookPayment();\n}"
+        rule = "`OrderService.processOrder` must book payment for the invoice before dispatch."
+        for statement in ("if (orderService != null && !bookOrder) {", "order.getId(),",
+                          "enrichOrderModelWithAddress(order);", "payment.cancelPayment(invoice);",
+                          "} catch (OrderService.PaymentException e) {", "// ledger.bookPayment();"):
+            with self.subTest(statement=statement):
+                self.assertFalse(self.select(body % statement, rule, numbers=(2,)))
+        for statement in ("ledger.bookPayment();", "payment.book();"):
+            self.assertEqual(self.select(body % statement, rule, numbers=(2,))[2][0][0], "method")
+        rule = "`processOrder` must call `reserveItems` before dispatch."
+        self.assertEqual(self.select(body % "stock.reserveItems();", rule, numbers=(2,))[2][0][0], "method")
+        rule = "`processOrder` skips Courier lookups for an invalid postcode."
+        call = "provider.lookupViaCourier(address.getPostcode());"
+        self.assertEqual(self.select(body % call, rule, numbers=(2,))[2][0][0], "method")
+        self.assertFalse(self.select(body % call.replace("Courier", "Partner"), rule, numbers=(2,)))
+
+    def test_authorization_prefers_a_rule_for_the_documented_resource_and_action(self):
+        code = '@PutMapping("/orders/{id}")\n@CheckAuthorize(area = Area.ORDERS, action = Action.EDIT)'
+        route = "| PUT | `/orders/{id}` | Replace order |"
+        rule = "Writes require permission `ORDERS:WRITE`."
+        wrong = ("Deletes require `ORDERS:DELETE`.\nWrites require `INVOICES:WRITE`.\n"
+                 "PUT /internal requires `ORDERS:WRITE`.\n")
+        doc = wrong + route + "\n" + rule
+        (reason, q), = self.select(code, doc, numbers=(2,))[2]
+        self.assertEqual((reason, q["text"]), ("route_permission", rule))
+        self.assertIn(route, [s["text"] for s in self.pool])
+        exact = "Edits require `ORDERS:EDIT`."
+        self.assertEqual(self.select(code, doc + "\n" + exact, numbers=(2,))[2][0][1]["text"], exact)
+        self.assertFalse(self.select(code, doc.replace("PUT |", "GET |"), numbers=(2,)))
+        self.assertEqual(self.select(code, wrong + route, numbers=(2,))[2][0][0], "route_context")
+        for replacement in ('@Operation(summary="Edit")', '// @CheckAuthorize(action=Action.EDIT)',
+                            'String note = "@CheckAuthorize(area=Area.ORDERS, action=Action.EDIT)";'):
+            result = self.select(code.splitlines()[0] + "\n" + replacement, doc, numbers=(2,))
+            self.assertNotIn("route_permission", [r for r, _ in result.get(2, [])])
+
+    def test_literal_pre_authorization_rejects_ambiguous_and_unrelated_permissions(self):
+        code = """@DeleteMapping("/orders/{id}")
+@PreAuthorize("hasAuthority('PERMISSION_ORDERS:DELETE')")"""
+        route = "DELETE /orders/{id} removes an order."
+        doc = route + "\nDelete needs `ORDERS:DELETE`."
+        result = self.select(code, doc, numbers=(2,), side="merge_base")
+        self.assertEqual(result[2][0][0], "route_permission")
+        for alt in (code.replace("ORDERS", "OPEN_ORDERS"), code.replace("DELETE", "CREATE"),
+                    code.replace("hasAuthority", "!hasAuthority"), code.replace("hasAuthority", "hasAnyAuthority")):
+            self.assertEqual(self.select(alt, doc, numbers=(2,))[2][0][0], "route_context")
+
+    def test_export_requires_explicit_inheritance_and_a_unique_endpoint_in_its_section(self):
+        code = '@GetMapping("/orders/export")\n@CheckAuthorize(action=Act.EXPORT, area=Area.ORDERS)'
+        intro = "## Operations\n| GET | `/orders/export` | Render CSV |\nRead requires `ORDERS:READ`.\n"
+        rule = "Export query: limit to 300 items. Same authorization as list."
+        filler = "Orders export format details.\n" * 8
+        result = self.select(code, intro + filler + rule, numbers=(2,))
+        self.assertEqual((result[2][0][0], result[2][0][1]["text"]), ("route_authorization", rule))
+        for other in ("## Other\n" + rule, "GET /other/export\n" + rule, "POST /orders/export\n" + rule,
+                      "```\n" + rule + "\n```", "<!-- " + rule + " -->", "Export query: same filters as list.",
+                      "GET /orders/dashboard uses the same auth as list."):
+            with self.subTest(other=other):
+                result = self.select(code, intro + other, numbers=(2,))
+                self.assertEqual(result[2][0][0], "route_context")
+
+    def test_authorization_window_keeps_the_endpoint_when_possible_and_late_conditions(self):
+        code = '@GetMapping("/orders/summary")\n@CheckAuthorize(action=Act.VIEW, area=Area.ORDERS)'
+        prefix = "  `GET /orders/summary` returns counts. "
+        clause = "Same auth as list; staff only."
+        for count in (1, 80):
+            text = prefix + "More details. " * count + clause + " More examples." * 32
+            result = self.select(code, text, numbers=(2,))
+            (why, q), = result[2]
+            self.assertEqual(why, "route_authorization")
+            self.assertIn(clause, q["text"])
+            self.assertEqual(q["column"], 3 if count == 1 else text.index(clause) + 1)
+            self.assertTrue(q["truncated"])
+
     def test_quoted_field_requires_matching_constraint_or_conditional_value(self):
         rule = "## Payment\nRequire `accountCode` when opening a wallet."
         check = "accountCode: validator.required()"

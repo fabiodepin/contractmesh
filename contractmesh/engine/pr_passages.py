@@ -6,6 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from .pr_evidence import eligible_source
+from .pr_route_rules import Authorization, authorization, authorization_matches
 from .source_mask import mask_source
 from .spec_conflicts import is_authority
 from .spec_extraction import visible_lines
@@ -32,6 +33,9 @@ _METHOD = re.compile(
     r"^\s*(?:(?:public|protected|private)\s+[\w<>,.? \[\]]+?\s+|"
     r"(?:export\s+)?(?:async\s+)?(?:function|def|fun|func)\s+)(\w+)\s*\("
 )
+_CALL = re.compile(r"\b(?:(\w+)\s*\.\s*)?(\w+)\s*\(")
+_QUALIFIER = re.compile(r"(?:By|Using|With|Via)([A-Z]\w*)|_(?:by|using|with|via)_(\w+)")
+_GENERIC = frozenset("service impl model entity request response data object result list item".split())
 _SKIP = frozenset("get set new var val const null true false return public protected private static final "
                   "string int void boolean number function this import from default class export await async "
                   "throw case try catch else name value type length".split())
@@ -51,7 +55,9 @@ class Operation:
     adjacent_enums: set[str]
     method: str
     method_terms: set[str]
+    calls: tuple[tuple[str, str, str], ...]
     route: tuple[str, str] | None
+    auth: Authorization | None
     condition: tuple[str, ...] | None
 
 
@@ -81,7 +87,7 @@ def _route(lines, code, n, roots):
     return None
 
 
-def _operations(path, rows, before, after):
+def operations_for_rows(path, rows, before, after):
     if not eligible_source(path):
         return
     for side, data in (("head", after), ("merge_base", before)):
@@ -112,9 +118,12 @@ def _operations(path, rows, before, after):
             enums = set(_ENUM.findall(main))
             owners = {name for name, _ in _QUALIFIED.findall(main)}
             siblings = {state for owner, state in _QUALIFIED.findall(near) if owner in owners}
+            calls = tuple((m[1] or "", m[2], main[m.end():].split(")", 1)[0])
+                          for m in _CALL.finditer(main) if method and m[2] != method and _terms(m[2]))
             yield selected[n], Operation(
                 _terms(main), _terms(near), set(_WORD.findall(main)), enums, siblings - enums,
-                method, _terms(method), _route(lines, code, n, roots),
+                method, _terms(method), calls, _route(lines, code, n, roots),
+                authorization(main, lines[n][:_WIDTH]),
                 condition.groups() if condition and main.startswith(condition[1], condition.start()) else None,
             )
 
@@ -177,12 +186,36 @@ def _windows(line):
         start = boundary.end()
 
 
+def _method_action(op, text, names):
+    """Look for a called operation, independently of the enclosing method and its owner."""
+    if not (op.calls and op.method in names and op.method[0].islower() and _COMPOUND.search(op.method)):
+        return False
+    owners = re.findall(rf"\b(\w+)\.{re.escape(op.method)}\b", text)
+    excluded = op.method_terms | _terms(" ".join(owners)) | _GENERIC
+    # A fragment inside another compound identifier is not prose about this action.
+    words = {word.lower() for word in names} - excluded
+    for receiver, name, argument in op.calls:
+        action = _terms(name) - excluded
+        if action and name in names and (_COMPOUND.search(name) or receiver in names):
+            return True
+        if not action & words:
+            continue
+        if action <= words and len((action | _terms(receiver)) & words) >= 2:
+            return True
+        # A named qualifier and an independent argument can disambiguate a call.
+        qualifier = _QUALIFIER.search(name)
+        if (qualifier and _terms(qualifier[1] or qualifier[2]) & words
+                and (_terms(argument) - action) & words):
+            return True
+    return False
+
+
 def _signal(op, text, names, parts, enums, paragraph):
     """Require operation evidence beyond a file link or a single generic word."""
     if op.route:
         verb, path = op.route
         if re.search(rf"\b{verb}\b[\s`|]*{re.escape(path)}(?=[`\s|]|$)", text):
-            return 6, "route"
+            return 6, "route_context" if op.auth else "route"
         return None
     common = op.names & names
     shared = op.main & parts
@@ -192,8 +225,7 @@ def _signal(op, text, names, parts, enums, paragraph):
                 and re.search(rf"\b{re.escape(owner)}\b", paragraph, re.I)):
             return 5, "conditional_field"
         return None
-    if (op.method and op.method in names and op.method[0].islower() and _COMPOUND.search(op.method)
-            and shared - op.method_terms):
+    if op.method and _method_action(op, text, names):
         return 5, "method"
     for path in _CHAIN.findall(text):
         keys = set(path.lower().split("."))
@@ -218,7 +250,8 @@ def _signal(op, text, names, parts, enums, paragraph):
     return None
 
 
-def _matches(lines, operations, labels):
+def _matches(lines, operations, labels, rows):
+    yield from authorization_matches(lines, operations, rows, _windows, _WIDTH)
     for line in lines:
         context = labels.get(line.section, set()) | labels.get(line.header, set())
         for span in _windows(line):
@@ -247,7 +280,7 @@ class Candidate:
         return self.score, -len(self.span.text), -self.span.number
 
 
-def _allocate(chosen, pools, matches, pinned):
+def _allocate(chosen, pools, matches, pinned, routes):
     selected = {}
     for doc in chosen:
         key = doc["id"]
@@ -276,14 +309,21 @@ def _allocate(chosen, pools, matches, pinned):
                     continue
                 keep.append(span)
             suggestions[i].append((key, span, candidate.reason))
+    # Use remaining room for the handler description behind a policy citation.
+    for i, items in suggestions.items():
+        for key, _, _ in items:
+            route = routes.get((i, key))
+            if route and len(selected[key]) < _EXCERPTS and route.span not in selected[key]:
+                selected[key].append(route.span)
     return selected, suggestions
 
 
-def select_passages(workspace, path, before, after, rows, docs, preferred, direct):
+def select_passages(workspace, path, before, after, rows, docs, preferred, direct, *, operations=None):
     """Return the context pool plus ordered, line-scoped suggestions within its budget."""
-    operations = dict(_operations(path, rows, before, after)) if direct else {}
+    if operations is None:
+        operations = dict(operations_for_rows(path, rows, before, after)) if direct else {}
     terms = set(re.findall(r"\w{4,}", " ".join(c["text"] for c in rows).lower()))
-    pools, best = {}, {}
+    pools, best, routes = {}, {}, {}
     matches = defaultdict(dict)
     pinned = {d["id"]: preferred.get((path, d["id"]), set()) for d in docs}
     for doc in docs:
@@ -301,11 +341,14 @@ def select_passages(workspace, path, before, after, rows, docs, preferred, direc
             continue
         context = {n for line in lines for n in (line.section, line.header) if n}
         labels = {n: _terms(text[:_WIDTH]) for n, text in visible_lines(content) if n in context}
-        for i, span, reason, score in _matches(lines, operations, labels):
+        for i, span, reason, score in _matches(lines, operations, labels, rows):
             if span.number in pinned[key]:
                 continue
             best[key] = max(best[key], score)
             candidate = Candidate(key, span, reason, score)
+            if reason == "route_context" and ((i, key) not in routes or
+                                               candidate.priority() > routes[i, key].priority()):
+                routes[i, key] = candidate
             if key not in matches[i] or candidate.priority() > matches[i][key].priority():
                 matches[i][key] = candidate
 
@@ -316,7 +359,7 @@ def select_passages(workspace, path, before, after, rows, docs, preferred, direc
         return bool(pinned[key]), bool(pinned[key]) and is_authority(doc), best[key], is_authority(doc)
 
     chosen = sorted(docs, key=document_priority, reverse=True)[:DOCUMENT_LIMIT]
-    selected, suggestions = _allocate(chosen, pools, matches, pinned)
+    selected, suggestions = _allocate(chosen, pools, matches, pinned, routes)
     quotes = []
     for doc in chosen:
         key = doc["id"]

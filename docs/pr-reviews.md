@@ -103,7 +103,11 @@ Read the complete rule for exceptions, especially when `truncated` is true.
 
 | `reason` | What to verify |
 | --- | --- |
-| `route`, `method` | The handler or method governs the changed behavior. |
+| `method` | The cited method and the call on the changed line describe the same action. |
+| `route` | The HTTP verb and literal path identify the right handler. |
+| `route_permission` | The permission applies to this resource and action. Check any differences in scope. |
+| `route_authorization` | The contract explicitly relates this operation's authorization to another operation. |
+| `route_context` | Use the endpoint as a locator. The selector found no specific authorization rule. |
 | `member_path` | The values really belong to the cited object chain. |
 | `constant`, `state_pair`, `scoped_constant` | The action, transition and resource scope agree. |
 | `field_requirement`, `conditional_field` | The field and condition apply to this input flow. |
@@ -114,6 +118,33 @@ conditions in another method. Suggestions are optional and do not add
 `pending_pairs`, raise alerts or change deterministic coverage. A partial
 document keeps its original trust level. To classify a suggestion, send
 the two IDs with the usual assessment fields and the current snapshot.
+
+### Review both sides of a permission change
+
+Suppose a PR replaces an authority string on `PUT /orders/{id}` with an
+annotation specifying an area and an action. When the contract documents
+the endpoint, the brief can prioritize a permission rule over a description
+of the response. A rule for `ORDERS:WRITE` can be relevant to an edit.
+Check whether the new permission actually has the same scope. For an export,
+the selector looks for an explicit export permission or an explicit link to
+list authorization. A shared filter or HTTP verb alone cannot establish that link.
+
+```json
+{
+  "direct_suggestions": [
+    {"change_id": "C1", "decision_id": "D2", "reason": "route_permission"},
+    {"change_id": "C2", "decision_id": "D2", "reason": "route_permission"}
+  ],
+  "direct_suggestion_groups": [
+    {"decision_id": "D2", "reason": "route_permission", "change_ids": ["C1", "C2"]}
+  ]
+}
+```
+
+Each group points to existing suggestions on both sides of one replacement
+in the same file, with the same route, reason and quotation. Read `D2` once,
+compare `C1` with `C2` and keep a separate assessment for each pair you
+classify. Grouping adds no new citations or review obligations.
 
 ## Decide whether a rule applies
 

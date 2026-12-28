@@ -998,6 +998,7 @@ class PullRequestTests(unittest.TestCase):
         packet = report["semantic_review"]
         self.assertEqual(packet["evidence_pairs"], [])
         self.assertEqual(len(packet["direct_suggestions"]), 2)
+        self.assertEqual(packet["direct_suggestion_groups"], [])
         for pick in packet["direct_suggestions"]:
             change = next(c for c in packet["changes"] if c["id"] == pick["change_id"])
             quote = next(d for d in packet["decisions"] if d["id"] == pick["decision_id"])
@@ -1016,6 +1017,47 @@ class PullRequestTests(unittest.TestCase):
         self.assertFalse(result["semantic_review"]["pending_pairs"])
         for key in ("status", "review_reasons", "coverage", "potential_conflicts", "comparisons"):
             self.assertEqual(report[key], result[key])
+
+    def test_route_groups_preserve_each_side_and_do_not_merge_different_handlers(self):
+        path = "src/OrdersController.java"
+        rule = self.read(RULE).replace("  - ExampleService", "  - ExampleService\n  - OrdersController")
+        self.write(RULE, rule + "\n## Orders\nPUT /open-orders/{id} replaces one.\n"
+                   "POST /open-orders/batch creates many.\nWrites need `ORDERS:WRITE`.\n")
+        old = """@RequestMapping("/open-orders")
+public class OrdersController {
+    @PutMapping("/{id}")
+    @PreAuthorize("hasAuthority('PERMISSION_ORDERS:WRITE')")
+    public void edit() {}
+    @PostMapping("/batch")
+    @PreAuthorize("hasAuthority('PERMISSION_ORDERS:WRITE')")
+    public void create() {}
+}
+"""
+        self.write(path, old)
+        self.git("branch", "-f", "main", self.commit())
+        before = old.splitlines()[3].strip()
+        after = "@CheckAuthorize(area=Area.OPEN_ORDERS, action=Action."
+        self.write(path, old.replace(before, after + "EDIT)", 1).replace(before, after + "CREATE)"))
+        self.commit()
+        report = self.check(agent=True)
+        self.assertEqual(json.loads(self.cli("--agent")[1]), report)
+        packet = report["semantic_review"]
+        self.assertEqual(packet["evidence_pairs"], [])
+        self.assertEqual(len(packet["direct_suggestions"]), 4)
+        changes = {c["id"]: c for c in packet["changes"]}
+        groups = packet["direct_suggestion_groups"]
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(len({g["decision_id"] for g in groups}), 1)
+        for group in groups:
+            self.assertEqual(group["reason"], "route_permission")
+            pair = [changes[cid] for cid in group["change_ids"]]
+            self.assertEqual({c["side"] for c in pair}, {"head", "merge_base"})
+            self.assertEqual(len({c["line"] for c in pair}), 1)
+            for c in pair:
+                self.assertNotIn("_replacement", c)
+                self.assertIn(dict(change_id=c["id"], decision_id=group["decision_id"],
+                                   reason=group["reason"]), packet["direct_suggestions"])
+        self.assertEqual({cid for g in groups for cid in g["change_ids"]}, set(changes))
 
     def test_agent_classifies_inferred_evidence_before_judging_behavior(self):
         path = "src/offgrid/storage.ts"
