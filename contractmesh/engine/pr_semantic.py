@@ -10,7 +10,9 @@ from pathlib import Path
 
 from .pr_evidence import ReviewEvidence, eligible_source
 from .pr_passages import DOCUMENT_LIMIT, operations_for_rows, select_passages
+from .pr_route_rules import authorization
 from .pr_snapshot import Snapshot, _blobs, _tree
+from .source_mask import mask_source
 from .spec_conflicts import is_authority
 
 _VERDICTS = ("potential_conflict", "uncertain", "no_conflict_detected")
@@ -41,7 +43,31 @@ def _evidence_pairs(changes, decisions, scope):
 
 
 
-def _changes(before: bytes, after: bytes, preferred: set[tuple[str, int]]):
+def _authorization_lines(path, before, after):
+    """Return changed annotation coordinates only, including additions and removals."""
+    if not path.endswith(".java") or b"Authorize" not in before and b"Authorize" not in after:
+        return set()
+    if max(len(before), len(after)) > 512_000 or b"\0" in before or b"\0" in after:
+        return set()
+    raw = [b.decode("utf-8", errors="replace") for b in (before, after)]
+    old, new = [text.splitlines() for text in raw]
+    if max(len(old), len(new)) > 10000:
+        return set()
+    prev, current = [mask_source(path, text).splitlines() for text in raw]
+    if len(prev) != len(old) or len(current) != len(new):
+        return set()
+    coords = set()
+    for op, i, j, a, b in SequenceMatcher(None, old, new).get_opcodes():
+        if op == "equal":
+            continue
+        for side, lines, code, start, end in (("head", new, current, a, b), ("merge_base", old, prev, i, j)):
+            for idx in range(start, end):
+                if authorization(code[idx][:400], lines[idx][:400]):
+                    coords.add((side, idx + 1))
+    return coords
+
+
+def _changes(before: bytes, after: bytes, preferred: set[tuple[str, int]], annotations=()):
     if max(len(before), len(after)) > 512_000 or b"\0" in before or b"\0" in after:
         return [], "binary_or_large"
     old, new = (b.decode("utf-8", errors="replace").splitlines() for b in (before, after))
@@ -62,9 +88,11 @@ def _changes(before: bytes, after: bytes, preferred: set[tuple[str, int]]):
         def priority(row):
             if (row["side"], row["line"]) in preferred:
                 return 0
-            if re.search(r"\b(?:if|return|throw|case|const|final)\b|[<>!=]=|^\s*@(Size|Min|Max)\b", row["text"]):
+            if (row["side"], row["line"]) in annotations:
                 return 1
-            return 3 if re.match(r"\s*(?:import |package |//|/\*|\*)", row["text"]) else 2
+            if re.search(r"\b(?:if|return|throw|case|const|final)\b|[<>!=]=|^\s*@(Size|Min|Max)\b", row["text"]):
+                return 2
+            return 4 if re.match(r"\s*(?:import |package |//|/\*|\*)", row["text"]) else 3
 
         selected = sorted(range(len(rows)), key=lambda i: priority(rows[i]))[:10]
         return [rows[i] for i in sorted(selected)], "line_limit"
@@ -124,16 +152,34 @@ def review_packet(root: Path, workspace: Path, snapshot: Snapshot, docs: list[di
     targets = linked_files[first:last]
     repo = root / snapshot.prefix
     common = snapshot.revisions["merge_base"]
-    tree = _tree(repo, common) if targets or fallback and common != snapshot.revisions["base"] else {}
-    old = dict(_blobs(repo, {p: tree[p[len(snapshot.prefix):]] for p, _ in targets
-                             if p[len(snapshot.prefix):] in tree}))
+    # Unlinked additions/deletions have no source pair in previous_code.
+    unlinked = [s["path"] for s in skipped if page == 1 and s["path"].endswith(".java")
+                and eligible_source(s["path"])]
+    tree = _tree(repo, common) if targets or unlinked or fallback and common != snapshot.revisions["base"] else {}
+
+    def sources(paths):
+        return {p: tree[p[len(snapshot.prefix):]] for p in paths if p[len(snapshot.prefix):] in tree}
+
+    def current(path):
+        if path not in snapshot.sources:
+            return b""
+        with (workspace / path).open("rb") as stream:
+            return stream.read(512_001)
+
+    old = dict(_blobs(repo, sources(p for p, _ in targets)))
+    annotations = {}
+    for path, before in _blobs(repo, sources(unlinked)):
+        annotations[path] = _authorization_lines(path, before, current(path))
+    for path in unlinked:
+        if path not in annotations:
+            annotations[path] = _authorization_lines(path, b"", current(path))
     pairs = []
     if fallback and len(linked_files) <= last:
         evidence = ReviewEvidence(workspace, authority, snapshot.sources, edges, linked, policy)
         if common == snapshot.revisions["base"]:
             previous = ((p, snapshot.previous_code[p].encode()) for p in fallback)
         else:
-            blobs = {p: tree[p[len(snapshot.prefix):]] for p in fallback if p[len(snapshot.prefix):] in tree}
+            blobs = sources(fallback)
             previous = _blobs(repo, blobs)
             for p in fallback:
                 if p not in blobs:
@@ -142,6 +188,8 @@ def review_packet(root: Path, workspace: Path, snapshot: Snapshot, docs: list[di
             with (workspace / path).open("rb") as stream:
                 after = stream.read(512_001)
             pair = evidence.pair(path, before, after)
+            if pair or page == 1 or first < len(linked_files):
+                annotations[path] = _authorization_lines(path, before, after)
             if pair:
                 pairs.append(pair)
             else:
@@ -157,7 +205,8 @@ def review_packet(root: Path, workspace: Path, snapshot: Snapshot, docs: list[di
     repeated = defaultdict(list)
     for path, ids in targets:
         before, after = old.get(path, b""), (workspace / path).read_bytes()
-        rows, reason = _changes(before, after, locations[path])
+        annotations[path] = _authorization_lines(path, before, after)
+        rows, reason = _changes(before, after, locations[path], annotations[path])
         if reason:
             skipped.append({"path": path, "reason": reason})
         if not rows:
@@ -206,7 +255,25 @@ def review_packet(root: Path, workspace: Path, snapshot: Snapshot, docs: list[di
         if change["match"]["other_lines"]:
             skipped.append({"path": change["path"], "reason": "unlinked_lines"})
 
+    selected = {(c["path"], c["side"], c["line"]): c["id"] for c in changes}
+    supported = {s["change_id"] for s in suggestions if s["reason"] in {"route_permission", "route_authorization"}}
+    outside = set(paths[:first] + paths[last:])
+    gaps = []
+    omitted = 0
+    for path, coords in sorted(annotations.items()):
+        if path in outside:
+            continue
+        for side, line in sorted(coords):
+            cid = selected.get((path, side, line))
+            if cid in supported:
+                continue
+            if len(gaps) == 120:
+                omitted += 1
+                continue
+            reason = "no_authorization_rule" if cid else "other_line" if path in paths else "no_linked_decision"
+            gaps.append({"path": path, "side": side, "line": line, "reason": reason})
     data = {"git": snapshot.revisions, "changes": changes, "decisions": decisions, "skipped": skipped,
+            "authorization_gaps": gaps, "omitted_authorizations": omitted,
             "page": page, "next_page": page + 1 if last < len(paths) else None,
             "evidence_pairs": list(_evidence_pairs(changes, decisions, scope)),
             "direct_suggestions": suggestions,
@@ -224,6 +291,7 @@ def review_packet(root: Path, workspace: Path, snapshot: Snapshot, docs: list[di
             "Prioritize evidence_pairs. Then inspect optional direct_suggestions for individual changes. "
             "Compare both sides of direct_suggestion_groups. Assess each pair separately. "
             "Treat route_context as a locator only. Permission matches do not establish equivalence. "
+            "Inspect authorization_gaps manually. They are coordinates only, never evidence pairs. "
             "These lexical matches can be wrong. Read the surrounding operation at merge_base and head, "
             "and the decision at base. Compare the resource, action, conditions, units and exceptions. "
             "A shared name or dependency alone does not establish applicability. Return snapshot and "

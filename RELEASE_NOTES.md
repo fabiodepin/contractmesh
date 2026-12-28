@@ -1,5 +1,32 @@
 # ContractMesh Release Notes
 
+## v0.5.0
+
+### See what was checked and what still needs review
+
+- [PR checks](docs/pull-requests.md) report coverage and gaps for each
+  changed path. Comparisons include changes to the enforcement of a limit.
+  A possible rename can request review while leaving a coverage gap open.
+- [Review a PR with your IDE agent](docs/pr-reviews.md) using
+  `contractmesh pr check --base origin/main --agent --json` or
+  `review_pull_request`. The agent can classify the relevance of each
+  citation separately from its opinion about the change. Neither a citation
+  nor a classification counts as a completed behavioral check.
+- Optional PR comments and local review exports help teams share findings
+  and identify recurring review requests. Publishing comments requires
+  separate setup.
+- [Draft verification](docs/bootstrap-with-ai.md#independent-review) checks
+  claims against cited lines, supports concrete inputs and can prepare an
+  independent review. [Spec validation](docs/spec-driven.md) covers more
+  quantities, durations and symbol references.
+
+### Upgrade from 0.4.0
+
+Run `pipx upgrade contractmesh`, then `contractmesh sync --force` and
+`contractmesh check` in each workspace. Restart your MCP server. Regenerate
+agent briefs before submitting feedback. Keep the existing workspace policy
+and review gaps even when the CI job passes.
+
 ## v0.4.0
 
 ### From existing code to reviewed contracts

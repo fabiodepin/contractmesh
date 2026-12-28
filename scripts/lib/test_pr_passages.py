@@ -6,9 +6,71 @@ import unittest
 from pathlib import Path
 
 from contractmesh.engine.pr_passages import select_passages
+from contractmesh.engine.pr_semantic import _authorization_lines, _changes
 
 
 class PassageTests(unittest.TestCase):
+    def refactoring(self, before, after, rule):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "rule.md").write_text(rule, encoding="utf-8")
+            doc = {"id": "d", "path": "rule.md", "kind": "contract", "trust_level": "confirmed"}
+            blobs = before.encode(), after.encode()
+            rows, _ = _changes(*blobs, set())
+            _, picks = select_passages(root, "Orders.java", *blobs, rows, [doc], {}, {"d"})
+            return {(rows[i]["side"], rows[i]["line"], why)
+                    for i, items in picks.items() for _, _, why in items}
+
+    def test_removed_method_needs_unique_declaration_and_exact_owner(self):
+        old = "class Orders {\n public void recordSale() { }\n}\n"
+        new = "class Orders {\n}\n"
+        rule = "Always use `Orders.recordSale` for checkout."
+        self.assertEqual(self.refactoring(old, new, rule), {("merge_base", 2, "removed_method")})
+        for other in (rule.replace("Orders.", ""), rule.replace("Orders.", "Returns.")):
+            self.assertFalse(self.refactoring(old, new, other))
+        self.assertFalse(self.refactoring(old, old.replace("()", "(int n)"), rule))
+        overload = old.replace("\n}", "\n public void recordSale(int n) { }\n}")
+        self.assertFalse(self.refactoring(overload, new, rule))
+
+    def test_extraction_requires_same_guard_and_action_on_both_sides(self):
+        predicate = "stock.hasUnits() && stock.isReserved()"
+        old = ("class Orders {\n public void recordSale() {\n"
+               f"  if ({predicate}) {{\n   ledger.commit();\n  }}\n }}\n}}\n")
+        new = old.replace(f"if ({predicate})", f"final boolean ready = {predicate};\n  if (ready)")
+        rule = "`Orders.recordSale` requires reserved units."
+        self.assertEqual(self.refactoring(old, new, rule),
+                         {(side, line, "extracted_guard") for side, line in
+                          (("merge_base", 3), ("head", 3), ("head", 4))})
+        for alt in (new.replace("commit", "revert"), new.replace("isReserved", "isLost"),
+                    new.replace("if (ready)", "ready = true;\n  if (ready)"),
+                    new.replace("if (ready)", "if (!ready)")):
+            self.assertFalse(self.refactoring(old, alt, rule))
+        self.assertFalse(self.refactoring(old, new, "Use `Orders.recordSale` for checkout."))
+        self.assertFalse(self.refactoring(old.replace("hasUnits()", 'hasUnits("boxes")'),
+                                          new.replace("hasUnits()", 'hasUnits("bags")'), rule))
+
+    def test_optional_field_and_unrelated_paragraph_subject(self):
+        rule = "`groupCode` is required when creating a group."
+        code = "@RequestParam(required = false) String groupCode"
+        self.assertFalse(self.select(code, rule))
+        self.assertEqual(self.select(code.replace("false", "true"), rule)[1][0][0], "field_requirement")
+        paragraph = ("Warehouse inventory is available for `REGION`. " + "Details. " * 48
+                     + "`REGION` requires active stores.")
+        self.assertFalse(self.select("region.getActiveStores();", paragraph))
+        self.assertEqual(self.select("warehouse.region.getActiveStores();", paragraph)[1][0][0],
+                         "qualified_rule")
+
+    def test_real_authorization_precedes_routine_lines_but_never_pinned_lines(self):
+        text = ("/*\n@PreAuthorize(fake)\n*/\n" + "if (valid) return;\n" * 12
+                + "@PreAuthorize(check)\n// @PreAuthorize(other)\n").encode()
+        coords = _authorization_lines("Controller.java", b"", text)
+        self.assertEqual(coords, {("head", 16)})
+        rows, why = _changes(b"", text, {("head", 15)}, coords)
+        self.assertEqual((why, len(rows)), ("line_limit", 10))
+        self.assertEqual([r["line"] for r in rows[-2:]], [15, 16])
+        self.assertFalse(_authorization_lines("Controller.java", text, text))
+        self.assertFalse(_authorization_lines("Controller.java", b"", text + b"\0"))
+
     def select(self, source, *documents, path="src/Worker.java", numbers=(1,), pinned=(), side="head"):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

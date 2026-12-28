@@ -6,6 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from .pr_evidence import eligible_source
+from .pr_method_evidence import METHOD as _METHOD, MethodEvidence, method_evidence
 from .pr_route_rules import Authorization, authorization, authorization_matches
 from .source_mask import mask_source
 from .spec_conflicts import is_authority
@@ -29,10 +30,6 @@ _CONDITION = re.compile(
 _QUALIFIED = re.compile(r"\b(\w+)\.([A-Z][A-Z0-9_]{2,})\b")
 _RULE = re.compile(r"\b(?:must|shall|require[sd]?|cannot|reject(?:s|ed)?|not|deve[m]?|exige|não)\b", re.I)
 _LABEL = re.compile(r"^(?:[-*+]|\d+[.)])?\s*[*`]*([A-Z][A-Z0-9_]+)\b")
-_METHOD = re.compile(
-    r"^\s*(?:(?:public|protected|private)\s+[\w<>,.? \[\]]+?\s+|"
-    r"(?:export\s+)?(?:async\s+)?(?:function|def|fun|func)\s+)(\w+)\s*\("
-)
 _CALL = re.compile(r"\b(?:(\w+)\s*\.\s*)?(\w+)\s*\(")
 _QUALIFIER = re.compile(r"(?:By|Using|With|Via)([A-Z]\w*)|_(?:by|using|with|via)_(\w+)")
 _GENERIC = frozenset("service impl model entity request response data object result list item".split())
@@ -59,6 +56,8 @@ class Operation:
     route: tuple[str, str] | None
     auth: Authorization | None
     condition: tuple[str, ...] | None
+    refactoring: MethodEvidence | None
+    optional: bool
 
 
 def _context(code, n):
@@ -90,6 +89,7 @@ def _route(lines, code, n, roots):
 def operations_for_rows(path, rows, before, after):
     if not eligible_source(path):
         return
+    refactorings = method_evidence(path, rows, before, after)
     for side, data in (("head", after), ("merge_base", before)):
         selected = {r["line"] - 1: i for i, r in enumerate(rows) if r["side"] == side}
         if not selected:
@@ -125,6 +125,7 @@ def operations_for_rows(path, rows, before, after):
                 method, _terms(method), calls, _route(lines, code, n, roots),
                 authorization(main, lines[n][:_WIDTH]),
                 condition.groups() if condition and main.startswith(condition[1], condition.start()) else None,
+                refactorings.get(selected[n]), bool(re.search(r"\brequired\s*[:=]\s*false\b", main)),
             )
 
 
@@ -212,6 +213,13 @@ def _method_action(op, text, names):
 
 def _signal(op, text, names, parts, enums, paragraph):
     """Require operation evidence beyond a file link or a single generic word."""
+    ref = op.refactoring
+    if ref and f"`{ref.symbol}`" in text:
+        if not ref.predicate:
+            return 7, "removed_method"
+        distinct = _terms(ref.predicate) - _terms(ref.symbol) - _GENERIC
+        if len(distinct & parts) >= 2:
+            return 7, "extracted_guard"
     if op.route:
         verb, path = op.route
         if re.search(rf"\b{verb}\b[\s`|]*{re.escape(path)}(?=[`\s|]|$)", text):
@@ -241,11 +249,19 @@ def _signal(op, text, names, parts, enums, paragraph):
         if len(shared) >= 3 and any(word in op.method_terms or
                                     (len(word) >= 5 and word + "s" in op.method_terms) for word in shared):
             return 4, "scoped_constant"
-    if any(_COMPOUND.search(word) and f"`{word}`" in text for word in common):
+    if not op.optional and any(_COMPOUND.search(word) and f"`{word}`" in text for word in common):
         if "required" in op.main and re.search(r"\b(?:require[ds]?|obrigatóri[oa])\b", text, re.I):
             return 4, "field_requirement"
     label = _LABEL.match(text)
     if label and label[1].lower() in op.names and len(shared) >= 2 and _RULE.search(text):
+        # A cropped sentence can start with a scope label instead of the
+        # subject of the paragraph. Require independent support for the subject.
+        if not paragraph.startswith(text):
+            lead = re.split(r"(?<=[.!?])\s+", paragraph, maxsplit=1)[0]
+            title = re.split(r"`|\b(?:is|are|must|requires?|for|with|deve|exige)\b", lead, maxsplit=1, flags=re.I)[0]
+            subject = _terms(title) - parts - _GENERIC
+            if not subject or not subject & (op.main | op.method_terms | op.nearby):
+                return None
         return 3, "qualified_rule"
     return None
 

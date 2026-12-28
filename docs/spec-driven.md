@@ -157,14 +157,14 @@ conditions and exceptions on the cited lines before editing.
   cost per item. For example, creating three workspaces with five credits
   available would require six credits if each workspace consumes two.
 
-In the development checkout, `Return 3 dozen records` against `Maximum 35 records`
+In 0.5.0, `Return 3 dozen records` against `Maximum 35 records`
 yields `3 × 12 = 36 > 35`. The same conversion works for `3 dúzias de`
 followed by a unit. The decision must give the bound in base units.
 The CLI and PR report show the calculation. In JSON, `proposed` is the
 converted value. Each scaled citation in `proposal` keeps the original text
 and a `conversion` object with `count` and `multiplier`.
 
-The development checkout can add simultaneous display counts when a
+ContractMesh 0.5.0 can add simultaneous display counts when a
 decision ties them to one total. For example, a confirmed section says
 
 ```markdown
@@ -192,7 +192,7 @@ Conversions need a stated scale. Pooled balances for an operation such
 as `issue` need its own pooling policy and an unqualified item cost.
 Supporting statements and the limit must belong to the same section.
 
-The following checks in the development checkout keep the inputs to each
+The following checks in 0.5.0 keep the inputs to each
 calculation with the proposed outcome.
 
 - For `WHEN a record is saved, the system SHALL retain it for 2 days.`,
@@ -229,7 +229,7 @@ available as review context. Free-form language, exceptions, conditional
 limits and other unit conversions require manual review. The checks are advisory
 and leave the preflight score, confirmation policy and exit code unchanged.
 
-In the development checkout, `spec validate --json` and the MCP tool
+In 0.5.0, `spec validate --json` and the MCP tool
 `validate_change_spec` return [coverage](pull-requests.md#read-the-coverage-report)
 for each artifact in the feature. A file with no recognized quantity gets
 `no_supported_quantity`. For a recognized quantity, `no_matching_constraint`

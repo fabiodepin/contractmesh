@@ -304,7 +304,7 @@ Aggregate `status` values: `passed` | `warning` | `blocked`.
 Agents must not report “everything passed” when `verification` is
 `no_applicable_obligations` — say that no applicable obligations were found.
 
-In the development checkout, `completion_check` reports
+In 0.5.0, `completion_check` reports
 [coverage](pull-requests.md#read-the-coverage-report) separately from
 `status` and `agent_policy`. Both passing and failing structural checks
 count. An unresolved obligation records `unresolved_obligation` and its

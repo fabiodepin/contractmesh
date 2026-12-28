@@ -1,8 +1,7 @@
 # Review a pull request with an agent
 
-These commands are in the development checkout. The published 0.4.0
-examples still run the [original PR check](pull-requests.md). Install the
-development checkout in a dedicated environment to try the new commands.
+[Install ContractMesh 0.5.0 or later](../README.md#install) to use the
+agent workflow alongside the [standard PR check](pull-requests.md).
 
 ## Ask the IDE agent to review behavior
 
@@ -104,6 +103,8 @@ Read the complete rule for exceptions, especially when `truncated` is true.
 | `reason` | What to verify |
 | --- | --- |
 | `method` | The cited method and the call on the changed line describe the same action. |
+| `removed_method` | The destination names the removed Java declaration as `Owner.method`. Check for a replacement or move. |
+| `extracted_guard` | An inline Java condition became a local boolean guarding the same call. Verify evaluation order and side effects. |
 | `route` | The HTTP verb and literal path identify the right handler. |
 | `route_permission` | The permission applies to this resource and action. Check any differences in scope. |
 | `route_authorization` | The contract explicitly relates this operation's authorization to another operation. |
@@ -120,6 +121,16 @@ document keeps its original trust level. To classify a suggestion, send
 the two IDs with the usual assessment fields and the current snapshot.
 
 ### Review both sides of a permission change
+
+The brief prioritizes changed Java `@…Authorize` lines after pinned checks.
+Look in `authorization_gaps` for annotations without a direct permission
+or authorization citation. Each entry gives the path, side, line and reason.
+There may be no linked decision, another line may have taken the available
+slot, or a cited line may lack a specific authorization rule. This includes
+eligible new and deleted files. Inspect these locations manually. They
+have no assessment IDs. Each page lists up to 120 such locations and
+reports any excess in `omitted_authorizations`. Binary and oversized files
+are outside this scan.
 
 Suppose a PR replaces an authority string on `PUT /orders/{id}` with an
 annotation specifying an area and an action. When the contract documents
@@ -184,7 +195,7 @@ text, operation descriptions and source excerpts stay local.
 
 ## Review a changed member without a direct link
 
-The development checkout can attach an inferred `match` to a single
+ContractMesh 0.5.0 can attach an inferred `match` to a single
 changed line. For example, a destination contract mentions `authApi.login`.
 A change to the `login` member of the exported `authApi` object can cite
 that line. Editing `billingApi.login` in the same file does not establish
@@ -194,6 +205,10 @@ The fallback looks for identifiers in changed code and inline Markdown
 in the destination. Support can come from a qualified member, a unique
 file reference, a one-hop dependency or multiple distinct terms. A
 dependency on its own cannot supply a citation. Ties are skipped.
+Weak matches need another clue about the subject or operation. A field
+listed as a sort key alone does not explain an assignment to that field.
+An incompatible HTTP verb can also rule out a candidate. When the winning
+match fails these checks the selector abstains.
 This is a lexical search with limited syntax support.
 
 Inspect `match.support`, `match.scope` and, for dependencies, `match.via`.
@@ -219,7 +234,7 @@ agent brief. Check `skipped` for other limits within each file.
 
 ## Inspect inferred field links
 
-The development checkout also returns `field_links`. For example, suppose
+ContractMesh 0.5.0 also returns `field_links`. For example, suppose
 `ProductRequest.title` changes from `@Size(max = 42, message = "TITLE_LIMIT")`
 to a maximum of 84. A destination table under **Product (POST)** describes
 `TITLE_LIMIT` at 42 characters. ContractMesh can prioritize the annotation

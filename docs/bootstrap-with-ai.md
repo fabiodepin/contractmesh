@@ -273,11 +273,11 @@ contractmesh bootstrap --draft GROUP_ID --proposal proposal.json --save
   source IDs, unknown sources, empty lines, comments and out-of-range
   locations are rejected.
 - Give each rule one to ten citations and a single line of plain text.
-  The development checkout also accepts a [scenario](#check-a-concrete-call)
+  ContractMesh 0.5.0 also accepts a [scenario](#check-a-concrete-call)
   in place of the text. Supply up to ten rules, ten open questions and
   ten suggested checks. Headings support `en` and `pt-BR`. Keep private
   data out of proposals.
-- Version 0.4.0 checks locations only. A human must verify the meaning, decide
+- Review the source checks below. A human must verify the meaning, decide
   whether a test exercises the rule and run the relevant tests. Inspect
   `rules_without_test_citations`. A group consisting entirely of tests
   yields a draft labeled as test expectations.
@@ -290,7 +290,7 @@ contractmesh bootstrap --draft GROUP_ID --proposal proposal.json --save
 
 ## Independent review
 
-The development checkout adds two checks. Each draft preview compares its
+ContractMesh 0.5.0 adds two checks. Each draft preview compares its
 rules to cited code. Separately, a person or another IDE session can review
 the same rules without seeing the original assessment.
 
@@ -324,7 +324,7 @@ Missing evidence, a different comparison, exceptions in the wording and
 double negatives leave the claim unresolved. An absent guard cannot prove
 that the service accepts a request.
 
-The development checkout also checks concrete length examples such as
+ContractMesh 0.5.0 also checks concrete length examples such as
 `A route of 25 characters passes validation.` or `Uma rota de 25 caracteres
 falha na validação.` The identifier must match the Java `String` parameter.
 The checker looks for a direct `length()` comparison as the first statement
@@ -398,7 +398,7 @@ draft. Tests are never executed. Saving remains optional.
 
 ### Check a concrete call
 
-In the development checkout, `bootstrap_draft` and the CLI return a
+In 0.5.0, `bootstrap_draft` and the CLI return a
 `scenario_rule_example` alongside the template. Use a scenario when the
 agent can identify the method, arguments and expected result exactly.
 For example, suppose the primary file `S1` starts with this code.
@@ -447,7 +447,7 @@ both `text` and `scenario` is invalid.
   `Math.min(requested, capacity - used)`. Python checks cover
   `min(max(0, count - free) * rate, cap)` in a single return.
 
-The development checkout also checks these operations on concrete inputs.
+ContractMesh 0.5.0 also checks these operations on concrete inputs.
 
 - Java can round up with `(n + width - 1) / width` and call that helper
   once to compute unused capacity. Cite both signatures and both returns.
@@ -467,7 +467,7 @@ verdict. The contract remains a draft pending human review.
 
 ### Cite a calculated Python limit
 
-The development checkout follows earlier, uniquely defined integer
+ContractMesh 0.5.0 follows earlier, uniquely defined integer
 constants at the start of the same Python module. For example, if
 the following lines are `S1:1` and `S1:2`, cite **both**.
 

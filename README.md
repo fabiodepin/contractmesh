@@ -37,7 +37,7 @@ Paste this into the agent already running in your IDE. The PyPI package
 includes the full drafting workflow.
 
 ```text
-Set up ContractMesh 0.4.0 or later in this project. Reuse a compatible
+Set up ContractMesh 0.5.0 or later in this project. Reuse a compatible
 installation. If missing, run pipx install "contractmesh[mcp]". For an
 older pipx installation, run pipx upgrade contractmesh.
 Run contractmesh self check. Use contractmesh init --here only if
@@ -63,11 +63,12 @@ pipx install "contractmesh[mcp]"
 contractmesh self check
 ```
 
-ContractMesh 0.4.0 includes [assisted drafting](#start-without-existing-contracts),
-[MCP configuration](#mcp-setup), [spec review](#spec-driven-development)
-and [pull request checks](#check-contracts-on-a-pull-request).
+ContractMesh 0.5.0 includes [assisted drafting](#start-without-existing-contracts),
+[MCP configuration](#mcp-setup), [spec review](#spec-driven-development),
+[pull request checks](#check-contracts-on-a-pull-request) and
+[agent-assisted PR review](docs/pr-reviews.md).
 
-### Upgrade from 0.3.0
+### Upgrade from 0.4.0
 
 Run `pipx upgrade contractmesh` once. Keep your existing configuration.
 From each workspace root, run the following commands and then restart
@@ -345,7 +346,7 @@ a file with `status: draft` in `.contractmesh/generated/bootstrap-drafts/`.
 Adopting the contract in `docs/contracts/` is a separate team decision.
 [See the proposal format and checks](docs/bootstrap-with-ai.md#draft-one-contract).
 
-**In the development checkout**, each rule also gets a citation check.
+Each rule also gets a citation check.
 For example, `size > 41 triggers BatchException` contradicts a cited guard
 that throws at `size > 40`. A citation to the constant alone leaves the
 behavior unverified. When the source contains a unique matching guard,
@@ -357,22 +358,22 @@ Use [independent review](docs/bootstrap-with-ai.md#independent-review)
 to get a second opinion without sharing the author's notes or the first verdict.
 
 The [offline regression benchmark](benchmarks/README.md) covers 33 fictional
-cases. The development checkout flags **15 of 17 risks** under strict scoring.
+cases. ContractMesh 0.5.0 flags **15 of 17 risks** under strict scoring.
 Two additional advisories identify a likely rename and missing citations.
 Both require review. Neither measure raised a false alarm in the 14 compatible cases.
 Run `python -m scripts.benchmark` from an installed source checkout to
 reproduce the results.
 
 The first run on the separate [generalization benchmark](benchmarks/README.md#generalization-v1)
-flagged **21 of 40 risks** including advisories. On those same cases the
-development checkout now flags **36 of 40 directly** and **40 of 40
+flagged **21 of 40 risks** including advisories. On those same cases ContractMesh
+0.5.0 flags **36 of 40 directly** and **40 of 40
 including advisories**. Two citation suggestions and two inferred renames
 require review. There were no false alarms on the 40 compatible examples,
 though five were inconclusive.
 
 On the [second set of 40 pairs](benchmarks/README.md#generalization-v2),
 the first run flagged **15 risks directly and 17 including advisories**.
-On those same pairs the development checkout now flags **37 directly
+On those same pairs ContractMesh 0.5.0 flags **37 directly
 and 40 including advisories**. It distinguishes all ten symbol
 contradictions from their compatible controls. It also catches a removed
 TypeScript cap and a weakened Go condition even when the declared limits
@@ -396,7 +397,7 @@ that required additional reasoning. No compatible example raised an alarm,
 but 19 were inconclusive.
 
 [Rechecking those same cases](benchmarks/README.md#resolving-ordinal-references)
-in the development checkout gives **37 direct detections and 40 including
+in 0.5.0 gives **37 direct detections and 40 including
 advisories**. The [draft checker](benchmarks/README.md#checking-concrete-draft-examples)
 catches a fare of 21 for seven rides when the first two are free and
 each additional ride costs three.
@@ -416,8 +417,13 @@ same revision flagged **13 of 40 previously unseen risks**. It detected
 additional reasoning. No control raised an alarm, but 24 controls were
 inconclusive. All 16 PR pairs received `not_assessed` on both sides.
 For example, the checker missed a preview lasting two minutes and
-31 seconds against a 150-second limit. Run
-`python -m scripts.benchmark --dataset generalization-v4` to inspect the gaps.
+31 seconds against a 150-second limit.
+
+After those examples guided development, 0.5.0 flags **39 of 40 risks
+directly** and one more as a possible rename. No compatible case raised an
+alarm. One control remained inconclusive. These are regression results on
+known examples. Run `python -m scripts.benchmark --dataset generalization-v4`
+to inspect the current breakdown.
 
 ## Spec-driven development
 
@@ -507,7 +513,7 @@ index built with the destination's committed `contractmesh.yml`.
 | [Bitbucket Cloud Pipelines](docs/examples/bitbucket-pipelines.yml) | Add the step to `pull-requests` in `bitbucket-pipelines.yml` | Pipeline step log |
 | [GitHub Actions](docs/examples/github-contractmesh.yml) | Copy the workflow to `.github/workflows/contractmesh.yml` | Job summary and log |
 
-Both examples fetch the full history and install `contractmesh==0.4.0`
+Both examples fetch the full history and install `contractmesh==0.5.0`
 from PyPI. You can also [pin a reviewed Git commit](docs/pull-requests.md#pin-a-git-commit)
 to test a change before release.
 
@@ -515,11 +521,11 @@ The job fails when a `block` obligation is violated. Potential conflicts
 request review by default. Add `--fail-on-conflict` to make them blocking too.
 Check the report even when CI passes. A `not_assessed` result means no
 applicable obligation or supported comparison ran.
-The development checkout also reports [coverage by changed file](docs/pull-requests.md#read-the-coverage-report).
+ContractMesh 0.5.0 also reports [coverage by changed file](docs/pull-requests.md#read-the-coverage-report).
 Partial coverage requests `review` even when every completed check passes.
 [See CI setup and exit codes](docs/pull-requests.md).
 
-**In the development checkout**, a Java or Python change from `MAX_ITEMS = 80`
+A Java or Python change from `MAX_ITEMS = 80`
 to `MAX_ITEMS = 5 * 25` triggers a conflict with a linked maximum of 80,
 even when the accompanying proposal stays within the limit. A Java PR can
 also leave the field unchanged and replace its only use in
@@ -529,7 +535,7 @@ For expressions such as `MAX_ITEMS = 5 * batch_size`, ask the IDE agent to compa
 the decision and cite both lines. Its opinion can request review while
 coverage stays unchanged.
 
-The development checkout also checks [how a method applies a maximum](docs/pull-requests.md#changes-to-limit-enforcement).
+ContractMesh 0.5.0 also checks [how a method applies a maximum](docs/pull-requests.md#changes-to-limit-enforcement).
 Suppose a TypeScript method caps its return at 80. A PR lowers the constant
 to 79 but starts returning the request directly. The declaration passes
 its comparison. The method fails its own check because an input of 81
@@ -685,7 +691,7 @@ a possible contradiction for review.
 
 ## Use in your project
 
-For an existing workspace, follow the [upgrade steps](#upgrade-from-030)
+For an existing workspace, follow the [upgrade steps](#upgrade-from-040)
 and keep your indexing policy. For a new workspace, start below.
 
 ### Choose what the agent can see
@@ -878,14 +884,14 @@ Use these tools from Codex, Cursor, Claude Code, Gemini CLI, or another
 | `orient_workspace` | Explore services, routes, and top contracts |
 | `bootstrap_review` | Review ranked drafts without writing files. Optional `repo`, `focus`, `limit` and `history_limit` |
 | `bootstrap_draft` | Prepare a group for the agent or preview its cited Markdown proposal |
-| `bootstrap_verify` (development) | Prepare a blind review and compare a reviewer's findings with source checks |
+| `bootstrap_verify` | Prepare a blind review and compare a reviewer's findings with source checks |
 | `preflight_change` | Review contracts, gaps, tests, and risk before editing (`symbol` / `paths` / `contract_ids`) |
 | `validate_change_spec` | Review a feature's references, preflight risk and potential conflicts with documented limits (`path`) |
 | `suggest_spec_promotions` | Review durable outcomes after a merge (`path`, optional `merge` and `base`) |
 | `completion_check` | Verify changed paths against contract obligations before marking done |
 | `pr_impact` | Map a branch or pull-request diff to affected knowledge and tests |
-| `review_pull_request` (development) | Review a committed diff and validate agent citations against destination decisions |
-| `learn_from_pr_reviews` (development) | Find recurring requests in selected human reviews from a local export |
+| `review_pull_request` | Review a committed diff and validate agent citations against destination decisions |
+| `learn_from_pr_reviews` | Find recurring requests in selected human reviews from a local export |
 | `documentation_impact` | Identify evidence-based documentation review targets |
 
 ## Command reference

@@ -490,7 +490,7 @@ eight remaining risks were draft claims with insufficient evidence.
 
 ### Checking concrete draft examples
 
-The development checkout contradicts seven more draft claims and supports
+ContractMesh 0.5.0 contradicts seven more draft claims and supports
 their seven controls. The benchmark still uses the original sentences and
 citations. It supplies no [structured calls](../docs/bootstrap-with-ai.md#check-a-concrete-call)
 from an agent. The other 66 inputs retain their results.
@@ -521,7 +521,7 @@ two possible conclusions.
 | A primeira não existe neste módulo. | Possible contradiction. The first subject is the class declared in `src/TrailIndex.py`. |
 | O segundo não existe neste módulo. | The second subject is the cache. The link to the class stays intact. |
 
-The development checkout detects **37/40 risks directly and 40/40
+ContractMesh 0.5.0 detects **37/40 risks directly and 40/40
 including advisories**. The run separates 37 pairs and assesses 74/80
 inputs. Coverage stays the same because the previous link counted as an
 assessment. None of the 40 controls raised an alarm. Three controls

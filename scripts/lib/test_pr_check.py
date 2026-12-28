@@ -799,6 +799,54 @@ class PullRequestTests(unittest.TestCase):
         self.commit()
         self.assertFalse(check_pull_request(self.root, before, agent=True)["semantic_review"]["changes"])
 
+    def test_inferred_field_needs_independent_subject_and_consistent_role(self):
+        from contractmesh.engine.index_policy import load_index_policy
+        from contractmesh.engine.pr_evidence import ReviewEvidence
+
+        path = "src/Stock.java"
+        other = "src/Warehouse.java"
+        doc = {"kind": "contract", "trust_level": "confirmed", "path": RULE}
+        edge = {"path": path, "target": "Warehouse", "edge_type": "imports"}
+        policy = load_index_policy(self.root)
+
+        def pair(rule, code):
+            self.write(RULE, rule)
+            index = ReviewEvidence(self.root, {"rule": doc}, {path, other}, [edge], {other: {"rule"}}, policy)
+            return index.pair(path, b"", code.encode())
+
+        self.assertIsNone(pair("Export `parcelCode` in billing.", "String parcelCode;"))
+        self.assertTrue(pair("Export `parcelCode` in stock.", "String parcelCode;"))
+        rule = "| `sortField` | `parcelCode` | warehouse |"
+        self.assertIsNone(pair(rule, "row.setParcelCode(value);"))
+        self.assertTrue(pair(rule, "sortBy(parcelCode);"))
+        rule = "| DELETE | `/warehouse` | `parcelCode` |"
+        self.assertIsNone(pair(rule, '@GetMapping("/warehouse")\nString parcelCode;'))
+        self.assertTrue(pair(rule, '@DeleteMapping("/warehouse")\nString parcelCode;'))
+        self.assertTrue(pair("Parcel labels display a code from `parcelCode`.", "String parcelCode = value;"))
+        self.assertIsNone(pair("Display `parcelCode` or `parcelCode`.", "String parcelCode = value;"))
+        path = "src/example/catalog/Stock.java"
+        other = "src/example/catalog/Warehouse.java"
+        edge["path"] = path
+        rule = "Track `parcelCodes`."
+        declaration = "Map parcelCodes = new HashMap();"
+        self.assertIsNone(pair(rule, declaration))
+        self.assertTrue(pair(rule, declaration + "\nparcelCodes.put(key, value);"))
+
+    def test_unlinked_authorization_changes_are_bounded_locators_only(self):
+        old, new = "src/Legacy.java", "src/Replacement.java"
+        self.write(old, '@PreAuthorize("old")\n')
+        base = self.commit()
+        (self.root / old).unlink()
+        self.write(new, '// @PreAuthorize("fake")\n' + '@PreAuthorize("new")\n' * 121)
+        self.commit()
+        packet = check_pull_request(self.root, base, agent=True)["semantic_review"]
+        self.assertFalse(packet["changes"] or packet["decisions"] or packet["evidence_pairs"])
+        gaps = packet["authorization_gaps"]
+        self.assertEqual((len(gaps), packet["omitted_authorizations"]), (120, 2))
+        self.assertEqual(gaps[0], dict(path=old, side="merge_base", line=1, reason="no_linked_decision"))
+        self.assertEqual(gaps[1], dict(path=new, side="head", line=2, reason="no_linked_decision"))
+        self.assertEqual(packet["status"], "not_assessed")
+
     def test_abstain_on_ambiguous_files_single_tokens_non_code_and_tied_decisions(self):
         self.write(RULE, self.read(RULE) + "\n`Save.vue` uses `includeArchived`.\n"
                    "`src/dto/properties.ts` has `displayTitle`.\n`trialTenants` and `liveTenants` apply.\n")

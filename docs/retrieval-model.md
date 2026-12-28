@@ -210,7 +210,7 @@ of `AuditService` exists, these examples illustrate the distinction.
 | `AuditService` será removido após a migração. | Eligible for linking |
 | Se `AuditService` não existe, use o padrão. | Eligible for linking |
 
-The development checkout checks direct TypeScript exports by name or
+ContractMesh 0.5.0 checks direct TypeScript exports by name or
 as default, and distinguishes top-level from nested Java classes. A
 known symbol can remain linked with an `unverified_claim` diagnostic
 when its export form or nesting cannot be established. A qualified
@@ -269,7 +269,7 @@ cannot establish that the file exists or that the absence claim is true.
 
 ### Scoped absence claims
 
-The development checkout recognizes `is missing`, `está ausente` and
+ContractMesh 0.5.0 recognizes `is missing`, `está ausente` and
 `não está mais definido` or `definida` when the subject names a declaration
 and the claim specifies a code location. For example, if `src/ui/ClockView.ts`
 declares a class with a `start` method, the following distinctions apply.
@@ -321,7 +321,7 @@ and the current index without reconstructing events from Git.
 
 ### Compound absence claims
 
-The development checkout checks a small set of English and Portuguese
+ContractMesh 0.5.0 checks a small set of English and Portuguese
 statements with multiple clauses. A warning requires a unique matching
 declaration in the document's repository. An explicit declaration kind
 must agree with the indexed kind. An independent ordinary mention keeps
@@ -360,7 +360,7 @@ in reading order, even when only one names an indexed declaration.
 | Revisei a classe `OrderView` e a fila local. A segunda não existe neste módulo. | The queue is the second subject. `OrderView` stays linked. |
 | We compared the class `OrderView` and the class `ItemView`. The latter is missing from this module. | Possible contradiction for `ItemView`. `OrderView` stays linked. |
 
-The development checkout recognizes `primeiro` and `segundo` with
+ContractMesh 0.5.0 recognizes `primeiro` and `segundo` with
 Portuguese gender agreement, and `first`, `second`, `former` and `latter`
 in English. The selected subject must name a declaration and its kind.
 A warning requires a unique matching declaration in the same repository.

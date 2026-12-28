@@ -7,6 +7,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from .pr_diagnostics import CODE_SUFFIXES, is_test_path
+from .pr_route_rules import authorization
 from .referenced_anchors import masked_lines
 from .spec_extraction import visible_lines
 
@@ -21,6 +22,59 @@ _OWNER = re.compile(r"(?<![\w.])((?:[a-zA-Z_]\w*\.){1,3})$")
 _EXPORT = re.compile(r"\bexport\s+const\s+([a-zA-Z_]\w*)\s*(?::[\w.<>]+\s*)?=\s*$")
 _TYPE = re.compile(r"\b(?:class|interface|record|enum)\s+([a-zA-Z_]\w*)[^{};]*$")
 _MEMBER = re.compile(r"\s*(?:async\s+)?([a-zA-Z_]\w*)\s*(?:[(:=])")
+_SORT_RULE = re.compile(r"^\|\s*`?(?:sortField|sortOrder|sortBy)`?\s*\||`sortBy`\s+(?:whitelist|allowlist)", re.I)
+_ENDPOINT = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE)\b[\s`|]*(/[^\s`|]*)")
+_HANDLER = re.compile(r"@(Get|Post|Put|Patch|Delete)Mapping\b")
+_COMMON = set("service controller repository entity model data mapper dto impl request response "
+              "list type field value name page public private static final const return string "
+              "create update delete default class boolean long integer null true false".split())
+
+
+def _words(text):
+    parts = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text)
+    return set(re.findall("[a-z]{4,}", parts.lower())) - _COMMON
+
+
+def _supported(path, source, n, match, document, content):
+    """Veto incompatible roles on the winning match. Never promote a runner-up on failure."""
+    code = masked_lines(path, source.decode("utf-8", errors="replace"))
+    line = code[n - 1]
+    term = match["term"]
+    if _SORT_RULE.search(content) and not re.search(
+            r"\b(?:sortBy|sortField|parse\w*Query|orderBy|Sort|RequestParam)\b", line):
+        return False
+    endpoints = _ENDPOINT.findall(content)
+    if endpoints and path.endswith(".java"):
+        # Look up only as far as the nearest handler, never across a sibling.
+        for previous in reversed(code[max(0, n - 40):n]):
+            if mapping := _HANDLER.search(previous):
+                if not any(verb == mapping[1].upper() for verb, _ in endpoints):
+                    return False
+                break
+            if previous.strip() == "}":
+                break
+    if match["scope"] not in {"dependency_only", "document_only"}:
+        return True
+    # Weak links need a second signal outside the identifier itself.
+    if auth := authorization(line, line):
+        return bool(auth.area == term and auth.action and re.search(rf"\b{auth.action}\b", content))
+    if re.search(rf"\b(?:update|write|save){re.escape(term[0].upper() + term[1:])}\s*\(", line):
+        return True
+    # A type declaration may have no operation name. Check the rule's prose
+    # independently of the code span, or a matching package and local use.
+    if re.search(rf"\b{re.escape(term)}\s*(?:\??:|=(?!=))", line):
+        if len(_words(term) & _words(_REFERENCE.sub("", content))) >= 2:
+            return True
+        if path.endswith(".java"):
+            package = _words(" ".join(Path(path).parts[-3:-1]))
+            uses = any(re.match(rf"\s*{re.escape(term)}\.\w+\(", row) for row in code[n:n + 2])
+            if uses and package & _words(Path(document).stem):
+                return True
+    origins = [Path(path).stem, line]
+    for via in match.get("via", ()):
+        origins.extend((Path(via).parent.name, Path(via).stem))
+    subjects = _words(" ".join(origins)) - _words(term)
+    return bool(subjects & _words(Path(document).stem + " " + content))
 
 
 def _members(lines):
@@ -239,6 +293,8 @@ class ReviewEvidence:
             match["scope"] = "adjacent_lines"
         else:
             match["scope"] = "dependency_only" if via else "document_only"
+        if not _supported(path, after if side == "head" else before, n, match, doc["path"], content):
+            return None
         change = {"path": path, "side": side, "line": n, "match": match, **_excerpt(text, pos, len(name))}
         quote = {"path": doc["path"], "line": line, "doc_id": key, "trust_level": doc["trust_level"],
                  **_excerpt(content, offset, len(name), indent)}

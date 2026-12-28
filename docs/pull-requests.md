@@ -4,13 +4,13 @@ Run the same review locally and on a pull request. The report gives the
 reviewer file names, line numbers and the applicable contract checks. It
 requires Git and the CLI. It needs no MCP server, LLM or PR write token.
 
-The development checkout also supports [agent-assisted review, optional
+ContractMesh 0.5.0 also supports [agent-assisted review, optional
 PR comments and learning from selected reviews](pr-reviews.md). The default
 command stays local.
 
 ## Try a committed change
 
-[Install ContractMesh 0.4.0 or later](../README.md#install). The CLI alone
+[Install ContractMesh 0.5.0 or later](../README.md#install). The CLI alone
 can run the check. Run it from the root of a Git repository whose destination
 branch already contains `contractmesh.yml`. Fetch the destination branch and
 enough history to compute the merge base.
@@ -68,7 +68,7 @@ contract, implementation and tests together.
 
 ### Integer limits
 
-In the development checkout, the engine checks both revisions without
+In 0.5.0, the engine checks both revisions without
 running project code. Operators follow the language's precedence rules.
 
 - In TypeScript `.ts` files, the reader accepts decimal and hexadecimal
@@ -144,7 +144,7 @@ ambiguous numeric formats and incomplete statements require review.
 
 ### Changes to limit enforcement
 
-In the development checkout, a PR can trigger a separate comparison
+In 0.5.0, a PR can trigger a separate comparison
 when it changes how a method applies a documented maximum. The check
 requires a linked class or receiver type and a unique constant whose
 original value matches the approved maximum. The check recognizes the
@@ -260,8 +260,7 @@ project data and avoid posting raw JSON to the CI log.
 
 ### Read the coverage report
 
-The development checkout adds `coverage` and requests review for partial
-coverage. The PyPI version pinned below (0.4.0) predates this change.
+The report includes `coverage`. Partial coverage requests review.
 
 `coverage.checked_paths` counts changed paths with at least one structural
 check or quantitative comparison, including failed checks. `total_paths`
@@ -289,7 +288,7 @@ baseline mismatches and [unmatched quantities](spec-driven.md).
 
 ### Explain an unchecked PR
 
-In the development checkout, read `review_reasons` separately from
+In 0.5.0, read `review_reasons` separately from
 `coverage.status`. A PR can have `status: review` solely because it edited
 a destination decision (`decision_change`) while behavior remains
 `not_assessed` with zero comparisons. A review request alone is insufficient
@@ -310,7 +309,7 @@ in-scope files. A file can have multiple gaps.
 | `no_recognized_bound`, `no_comparable_field` | A linked decision lacks a supported bound or a single named constant for that bound. |
 | `no_changed_limit`, `unmatched_limit`, `incompatible_binding` | Inspect the changed declaration or guard and the name and scope of the rule. |
 
-The development checkout reports `local_anchors` for eligible changed
+ContractMesh 0.5.0 reports `local_anchors` for eligible changed
 files missing from the regular index. They cover named TypeScript and
 TSX exports, Java types and Vue components, with hints near changed
 lines listed first. Each entry identifies its repository, file, source
@@ -335,7 +334,7 @@ notice in an example or later section does not change document trust.
 
 ### Review a possible rename
 
-In the development checkout, a linked contract may still name `MAX_ITEMS`
+In 0.5.0, a linked contract may still name `MAX_ITEMS`
 after a PR replaces it with `BATCH_LIMIT`. Suppose the old value matches
 the approved maximum of 80. If the new value is 125 and the same reads
 now use the replacement, `inferred_renames` shows both declaration lines,
@@ -391,7 +390,7 @@ policy. They pin the CLI to the same release from PyPI and require no
 ContractMesh repository variables.
 
 ```bash
-python -I -m pip install --no-deps "contractmesh==0.4.0"
+python -I -m pip install --no-deps "contractmesh==0.5.0"
 ```
 
 - **GitHub Actions.** Copy [the workflow](examples/github-contractmesh.yml)
