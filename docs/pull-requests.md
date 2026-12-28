@@ -8,6 +8,9 @@ ContractMesh 0.5.0 also supports [agent-assisted review, optional
 PR comments and learning from selected reviews](pr-reviews.md). The default
 command stays local.
 
+To see what happens when a PR changes both code and its contract,
+[run the 500-row demo](pr-demo.md) in a temporary repository.
+
 ## Try a committed change
 
 [Install ContractMesh 0.5.0 or later](../README.md#install). The CLI alone

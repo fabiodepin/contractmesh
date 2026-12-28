@@ -16,10 +16,13 @@ the index through the Model Context Protocol (MCP).
 
 A team caps catalog pages at **500 rows**. A pull request raises the limit
 to **1,000** and updates the contract in the same commit. ContractMesh
-[flags the change against the original rule](#check-contracts-on-a-pull-request)
-so the reviewer can decide whether to accept the new limit.
+flags the change against the original rule so the reviewer can decide
+whether to accept the new limit.
 
-[Ask your coding agent](#ask-your-coding-agent) · [Try the demo](#try-the-demo) · [Use in your project](#use-in-your-project) · [MCP setup](#mcp-setup) · [PR checks](#check-contracts-on-a-pull-request) · [Benchmarks](#benchmarks)
+[Run the 500-row example](docs/pr-demo.md) with Git and uv. Compare two
+local branches in a temporary repository, with no AI agent required.
+
+[Ask your coding agent](#ask-your-coding-agent) · [Try the greeting demo](#try-the-demo) · [Use in your project](#use-in-your-project) · [MCP setup](#mcp-setup) · [PR checks](#check-contracts-on-a-pull-request) · [Benchmarks](#benchmarks)
 
 ## Install
 
@@ -272,10 +275,10 @@ Selected lines from the report show the code change and the original rule.
 
 ```text
 Review changes against the destination version of docs/contracts/catalog.md
-  Potential conflict  src/catalog.py:1  MAX_PAGE_ROWS  500 -> 1000  docs/contracts/catalog.md:15
+  Potential conflict  src/catalog.py:1  MAX_PAGE_ROWS  500 -> 1000  docs/contracts/catalog.md:16
 ```
 
-The example links the named constant to a confirmed rule. See
+The [runnable example](docs/pr-demo.md) links the named constant to a confirmed rule. See
 [which changes the checker supports](docs/pull-requests.md#integer-limits)
 and [how to read coverage by file](docs/pull-requests.md#read-the-coverage-report).
 
