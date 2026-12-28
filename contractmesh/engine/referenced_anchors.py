@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .build_code_anchors import (
     AnchorEntry, DeferredAnchors,
-    excerpt_from_line, extract_java_declarations, infer_java_anchor_type, normalize_cap_by_repo,
+    excerpt_from_line, infer_java_anchor_type, java_declarations, normalize_cap_by_repo,
     resolve_cap_per_repo, resolve_repo_cap, write_anchor,
 )
 from .build_contract_crosslinks import build_anchor_registry
@@ -17,7 +17,7 @@ from .display_evidence import LOCALE_DIRS
 from .index_policy import IndexPolicy
 from .scoped_declarations import ScopedDeclarations, consumer_heading
 from .symbol_diagnostics import ImportEvidence
-from .symbol_resolution import Candidate, explicit_sources
+from .symbol_resolution import Candidate, explicit_sources, export_form
 from .symbol_context import context_issue, context_only
 from .php_go_symbols import go_methods, php_declarations
 from .source_mask import TS_NON_CODE, mask_source
@@ -105,9 +105,10 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
                     if sym in wanted:
                         found[sym].append(Candidate(repo, rel, line, atype, sym, atype.removeprefix("php_")))
             elif name.endswith(".java"):
-                for sym, line, kind in extract_java_declarations(text):
+                for sym, line, kind, form in java_declarations(text):
                     if sym in wanted:
-                        found[sym].append(Candidate(repo, rel, line, infer_java_anchor_type(rel, sym), sym, kind))
+                        found[sym].append(Candidate(repo, rel, line, infer_java_anchor_type(rel, sym), sym,
+                                                    kind, declaration_form=form))
             else:
                 for match in _JSX.finditer(text):
                     kind, sym = match.groups()
@@ -116,7 +117,8 @@ def _candidates(workspace: Path, policy: IndexPolicy, wanted: set[str]):
                             imports.local.tsx_exports.add((rel, sym))
                         line = text.count("\n", 0, match.start()) + 1
                         atype = "ts_type" if kind in ("interface", "type") else "tsx_component"
-                        found[sym].append(Candidate(repo, rel, line, atype, sym, kind))
+                        found[sym].append(Candidate(repo, rel, line, atype, sym, kind,
+                                                    declaration_form=export_form(text, match)))
     for name, repo, use in imports.vue.local:
         target = resolve_vue_import(workspace, policy.repo_paths[repo], use.path, use.package)
         if target and imports.vue.components.get(target) == repo:
@@ -195,7 +197,7 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
 
     def materialize(candidate: Candidate, *, scoped: bool = False,
                     documented: bool = True) -> dict | None:
-        repo, rel, line, atype, qualified, declaration, go_package = candidate
+        repo, rel, line, atype, qualified, declaration, go_package, form = candidate
         if atype == "java_type" and "." in qualified:
             # Both spellings may be requested in this pass, in either order.
             short = qualified.rsplit(".", 1)[1]
@@ -222,7 +224,7 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
                         ".vue": "vue", ".php": "php", ".go": "go"}[Path(rel).suffix]
             entry = write_anchor(workspace, chunks, repo, rel, qualified, f"{qualified} ({repo})",
                                  excerpt, atype, language, line, end, roles, weight,
-                                 declaration_kind=declaration, go_package=go_package)
+                                 declaration_kind=declaration, go_package=go_package, declaration_form=form)
             entry[0]["discovery"] = "document_reference"
         if used >= cap:
             entry[0]["uses_reserve"] = True
@@ -258,7 +260,8 @@ def supplement_anchors(workspace: Path, policy: IndexPolicy, docs: list[dict],
             root = policy.repo_paths.get(doc["repo"], ".")
             if issue := context_issue(doc, sym, category, matches, repo_root=root):
                 pending[key] = issue
-                continue
+                if issue["reason"] != "unverified_claim":
+                    continue
         paths = [c.display_path for c in matches]
         if len(matches) > 1:
             extra_methods.update(c for c in matches if c.is_go_method)

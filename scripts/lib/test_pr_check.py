@@ -365,7 +365,7 @@ class EnforcementTests(unittest.TestCase):
                     result, = checks
                     self.assertEqual((result["baseline_line"], result["line"]), (7, 7))
                     self.assertEqual(result["potential_conflict"], op == ">")
-            unknown = before.replace("size > MAX_COUNT", "size / 2 > MAX_COUNT / 2")
+            unknown = before.replace("size > MAX_COUNT", "size / 2 > MAX_COUNT / 3")
             checks, gaps = self.check(before, unknown)
             self.assertFalse(checks)
             self.assertEqual([g["reason"] for g in gaps], ["unsupported_enforcement"])
@@ -382,6 +382,42 @@ class EnforcementTests(unittest.TestCase):
                           before.replace("Math.min", "Math.min /* note */")):
             self.assertEqual(self.check(before, unrelated)[1][0]["reason"], "no_applicable_check")
         self.assertEqual(self.check(before, after, symbol="Other")[1][0]["reason"], "no_applicable_check")
+
+    def test_go_grouped_division_thresholds_preserve_reachability(self):
+        for divisor, shift, expected in ((2, 0, True), (4, 3, False), (3, 2, False), (3, 0, True)):
+            arg = f"(size + {shift})" if shift else "size"
+            guard = f"{arg} / {divisor} > MAX_COUNT / {divisor}"
+            after = self.GO.replace("size > MAX_COUNT", guard)
+            for high in (40, 90):
+                checks, gaps = self.check(self.GO, after, context=f"Requests range from 0 to {high}.")
+                self.assertFalse(gaps)
+                self.assertEqual(checks[0]["potential_conflict"], expected and high > 40)
+        for guard in ("size / 0 > MAX_COUNT / 0", "other / 4 > MAX_COUNT / 4", "size / 4 > MAX_COUNT / 5"):
+            self.assertFalse(self.check(self.GO, self.GO.replace("size > MAX_COUNT", guard))[0])
+
+    def test_typescript_exception_must_return_the_original_argument_at_a_reachable_input(self):
+        after = self.TS.replace("return Math.min(size, MAX_COUNT);",
+                                "const limited = Math.min(size, MAX_COUNT);\n    return size === 74 ? size : limited;")
+        for high in (73, 74):
+            checks, gaps = self.check(self.TS, after, context=f"Inputs range from 0 to {high}.")
+            self.assertFalse(gaps)
+            self.assertEqual(checks[0].get("counterexample"), {"input": 74, "returned": 74} if high == 74 else None)
+        self.assertFalse(self.check(self.TS, after.replace("74", "39"))[0][0]["potential_conflict"])
+        for change in ("size == 74 ? size : limited", "size === 74 ? limited : size", "other === 74 ? size : limited"):
+            self.assertFalse(self.check(self.TS, after.replace("size === 74 ? size : limited", change))[0])
+
+    def test_java_conditional_amount_tracks_both_branches_and_operation_order(self):
+        before = self.JAVA.replace("int size", "int size, boolean option")
+        after = before.replace("return Math", "final int extra = option ? 0 : 7;\n        return Math")
+        outside = after.replace("COUNT);", "COUNT) + extra;")
+        inside = after.replace("min(size,", "min(size + extra,")
+        self.assertFalse(self.check(before, inside)[0][0]["potential_conflict"])
+        self.assertFalse(self.check(before, outside, context="Requests range from 0 to 33.")[0][0]["potential_conflict"])
+        check, = self.check(before, outside)[0]
+        self.assertEqual(check["counterexample"], {"input": 40, "returned": 47, "condition": {"option": False}})
+        self.assertEqual((check["binding_line"], check["line"]), (5, 6))
+        for bad in ("other ? 0 : 7", "option ? 1 : dynamic", "option ? -5 : 2"):
+            self.assertFalse(self.check(before, outside.replace("option ? 0 : 7", bad))[0])
 
     def test_go_early_returns_need_reachable_witnesses_not_only_the_first_excess(self):
         for branch, context, expected in (
@@ -1294,6 +1330,28 @@ class PullRequestTests(unittest.TestCase):
             for output in (text, markdown_report(report)):
                 self.assertIn("5 (via local at 4)", output)
                 self.assertNotIn("bound = FETCH_CAP", output)
+
+    def test_python_rounding_before_and_after_the_limit(self):
+        source = ("MAX_ITEMS = 80\nclass ExampleService:\n    def take(self, size: int):\n"
+                  "        return min(size, MAX_ITEMS)\n")
+        self.write(CODE, source)
+        base = self.commit()
+        for expr, status in (
+            ("((min(size, MAX_ITEMS) + 5) // 6) * 6", "blocked"),
+            ("min(((size + 5) // 6) * 6, MAX_ITEMS)", "passed"),
+            ("((min(size, MAX_ITEMS) + 7) // 8) * 8", "passed"),
+            ("((min(size, MAX_ITEMS) + 5) // 6) * 7", "not_assessed"),
+            ("((min(size, MAX_ITEMS) + 5) // 0) * 0", "not_assessed"),
+        ):
+            self.write(CODE, source.replace("min(size, MAX_ITEMS)", expr))
+            self.commit()
+            result = check_pull_request(self.root, base, fail_on_conflict=True)
+            self.assertEqual(result["status"], status)
+            if status == "blocked":
+                self.assertEqual(result["limit_enforcement"][0]["counterexample"]["returned"], 84)
+        self.write(CODE, "min = custom\n" + source.replace("min(size, MAX_ITEMS)", "((min(size, MAX_ITEMS) + 5) // 6) * 6"))
+        self.commit()
+        self.assertFalse(check_pull_request(self.root, base)["comparisons"])
 
     def test_changed_python_return_gets_a_gap_without_guessing_its_result(self):
         self.write(CODE, "MAX_ITEMS = 80\nclass ExampleService:\n"

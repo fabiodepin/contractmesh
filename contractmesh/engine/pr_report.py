@@ -18,6 +18,10 @@ def comparison_text(finding: dict) -> str:
             suffix = f" ({pooled[0]} + {pooled[1]})"
     elif scale := finding.get("limit_conversion"):
         suffix = f" ({scale['count']} × {scale['multiplier']})"
+    elif calc := claim.get("calculation"):
+        operator = "×" if calc["kind"] == "groups" else "+"
+        scale = f" × {calc['multiplier']}" if calc["multiplier"] != 1 else ""
+        prefix = f"{calc['left']}{scale} {operator} {calc['right']} = "
     elif parts := claim.get("parts"):
         prefix = " + ".join(str(part["count"]) for part in parts) + " = "
     elif conversion := claim.get("conversion"):
@@ -29,6 +33,9 @@ def enforcement_text(item: dict) -> str:
     prefix = ""
     if item.get("binding_scope") == "local":
         prefix = f"local {item['binding_value']} at line {item['binding_line']}, "
+    if "condition" in item:
+        name, value = next(iter(item["condition"].items()))
+        prefix = f"{name}={str(value).lower()}, "
     if example := item.get("counterexample"):
         return f"{prefix}input {example['input']} returns {example['returned']}, maximum {item['limit']}"
     return f"{prefix}return stays within maximum {item['limit']}"

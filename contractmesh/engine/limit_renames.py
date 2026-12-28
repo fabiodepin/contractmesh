@@ -5,28 +5,13 @@ import ast
 import re
 
 from .limit_enforcement import typescript_limit_shape
+from .python_expressions import python_binding
 from .referenced_anchors import masked_lines
 
 _MAX_CHARS = 512_000
 _MAX_LINES = 10_000
 _MAX_USES = 32
 _MAX_ALIASES = 4
-
-
-def python_binding(node: ast.AST) -> str | None:
-    """Include binding sites that are not simple assignment targets."""
-    if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
-        return node.id
-    if isinstance(node, ast.alias):
-        return node.asname or node.name.split(".")[0]
-    if isinstance(node, ast.arg):
-        return node.arg
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler,
-                         ast.MatchAs, ast.MatchStar)):
-        return node.name
-    if isinstance(node, ast.MatchMapping):
-        return node.rest
-    return None
 
 
 def _fold_locals(tree: ast.Module, name: str) -> list[int] | None:

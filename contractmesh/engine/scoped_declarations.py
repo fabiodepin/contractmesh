@@ -6,7 +6,7 @@ from collections import defaultdict
 from pathlib import PurePosixPath
 
 from .php_go_symbols import declared_go_package
-from .symbol_resolution import Candidate
+from .symbol_resolution import Candidate, export_form
 
 _JAVA = re.compile(r"\b(?:class|interface|enum|record)\s+(\w+)\b[^;{}]*\{")
 _STRUCT = re.compile(r"^[ \t]*type\s+([A-Z]\w*)(\s*\[[^]{}]+\])?\s+struct\s*\{", re.M)
@@ -144,6 +144,7 @@ class ScopedDeclarations:
                 continue
             item = _candidate(repo, path, text, name, decl.start(3),
                               "ts_class" if kind == "class" else "ts_type", kind)
+            item = item._replace(declaration_form=export_form(text, decl))
             self.names[name].append(item)
             if exported and kind == "interface":
                 body = re.match(r"\s*\{", text[decl.end():])

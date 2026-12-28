@@ -187,7 +187,23 @@ following uses in the original method.
   checking 81 alone would miss the bypass. The checker also evaluates 97
   and cites the matching branch if it produces a counterexample.
 
-For all three languages, the checker restricts counterexamples to the
+The checker also follows these operations on a previously capped value.
+
+- Java can compute an integer bonus with a boolean parameter and two
+  nonnegative literal amounts. The larger amount gives the highest result.
+  JSON identifies the branch in `condition`. Adding a bonus after `Math.min`
+  can exceed the limit even when adding it to the input would be safe.
+- TypeScript can return the unmodified argument for one exact value, as in
+  `return n === 97 ? n : capped;`. The checker tests that exception separately.
+- Go can compare integer quotients with the same positive divisor. For
+  `n / 4 > MAX_ITEMS / 4` and a limit of 80, inputs up to 83 pass through.
+  Using `(n + 3) / 4` moves the threshold back to 80.
+- A Python method can round up to a multiple with `((n + 5) // 6) * 6`.
+  Rounding a capped value of 80 gives 84. Applying `min` last keeps the
+  result at or below 80. The reader requires a single return, a unique
+  module constant and an unshadowed `min`.
+
+For all four languages, the checker restricts counterexamples to the
 input range in the same decision section. It recognizes sentences such
 as `Inputs range from 0 to 200.`, `Requests range from 0 to 200.` and
 `Requests are integers from 0 to 200.`. JSON records both inclusive

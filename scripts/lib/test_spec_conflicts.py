@@ -15,6 +15,50 @@ def compare(proposal, constraint, artifact="spec"):
 
 
 class ConflictTests(unittest.TestCase):
+    def test_composed_totals_need_their_own_decision_evidence(self):
+        time = "The clip result is the total playing time in seconds, including ads.\n"
+        for request, policy, unit, comparison in (
+            ("Show 44 seconds of news followed by 7 seconds of ads.",
+             time + "News and ads play consecutively within the same clip.", "seconds", "44 + 7 = 51 > 50"),
+            ("When selected, the app shall play a clip lasting 1 minute and 4 seconds.",
+             time + "One minute equals 60 seconds.", "seconds", "1 × 60 + 4 = 64 > 50"),
+            ("Reserve 3 full boxes of 20 tickets each for one session.",
+             "Reserve returns the total tickets for a single session.\nAll boxes belong to the same area.",
+             "tickets", "3 × 20 = 60 > 50"),
+            ("Deliver 15 units from the east store and 36 units from the west store simultaneously.",
+             "The order result is the total units delivered in a single order.\n"
+             "The east store and west store share one delivery limit.", "units", "15 + 36 = 51 > 50"),
+            ("Produce 48 final panels in a single batch including sample.",
+             "The build result is the total number of panels for one batch.\n"
+             "Each batch consumes exactly 3 sample panels in addition to its final panels. "
+             "Both count against the same limit.", "panels", "48 + 3 = 51 > 50"),
+        ):
+            with self.subTest(request=request):
+                bound = f"\nMaximum 50 {unit}."
+                proposal = "FR-002: " + request
+                result = compare(proposal, policy + bound)
+                conflict, = result["potential_conflicts"]
+                self.assertEqual(comparison_text(conflict), comparison)
+                self.assertEqual({s["line"] for s in conflict["evidence"]}, {1, 2, 3})
+                for evidence in (bound, policy.splitlines()[0] + bound, policy + "\n## Other" + bound,
+                                 policy + bound[:-1] + " per group."):
+                    self.assertFalse(compare(proposal, evidence)["behavior_checked"])
+                self.assertFalse(compare(proposal[:-1] + " or cancel.", policy + bound)["behavior_checked"])
+
+    def test_ambiguous_or_unrelated_scales_and_costs_do_not_support_a_proposal(self):
+        duration = "FR-001: Play a clip lasting 1 minute and 4 seconds."
+        policy = ("The clip result is the total playing time in seconds, including ads.\n"
+                  "Maximum 50 seconds.\nOne minute equals 60 seconds.")
+        for rule in (policy.replace("clip", "ad"), policy + "\nOne minute equals 45 seconds."):
+            self.assertFalse(compare(duration, rule)["behavior_checked"])
+        issue = "FR-002: After pooling 11 points and 6 points, issue 9 tokens."
+        rule = "Each token consumes 2 points. Points are pooled before issue."
+        conflict, = compare(issue, rule)["potential_conflicts"]
+        self.assertEqual(comparison_text(conflict), "9 × 2 = 18 > 17 (11 + 6)")
+        for other in (rule.replace("issue", "purchase"), rule.replace("Points", "Credits"),
+                      rule + " Points are not pooled before issue.", rule + " Each token consumes 1 point."):
+            self.assertFalse(compare(issue, other)["behavior_checked"])
+
     def test_conditional_compares_only_the_response(self):
         for request, limit, count in (
             ("When clients send 5 items, return 13 items.", "Maximum 12 items.", 13),

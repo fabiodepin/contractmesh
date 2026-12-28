@@ -6,7 +6,7 @@ import operator
 import re
 from typing import NamedTuple
 
-from .limit_renames import python_binding
+from .python_expressions import parse_module, python_binding
 
 PREDICATES = {">": operator.gt, ">=": operator.ge, "<": operator.lt,
               "<=": operator.le, "==": operator.eq, "!=": operator.ne}
@@ -148,11 +148,8 @@ def guard_outcome(value, param, flag_value, flag_name, checks, read, used):
 
 def python_function(text, names, builtins, read):
     """Bind an unambiguous module function or plain method and its earlier constants."""
-    if len(text) > 512_000 or text.count("\n") >= 10_000:
-        return None
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError, OverflowError, RecursionError):
+    tree = parse_module(text)
+    if not tree:
         return None
     bindings = [python_binding(node) for node in ast.walk(tree)]
     if (builtins | {"*", "__builtins__"}).intersection(bindings):

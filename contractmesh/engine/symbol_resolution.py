@@ -20,6 +20,7 @@ class Candidate(NamedTuple):
     qualified: str
     declaration_kind: str = ""
     go_package: str = ""
+    declaration_form: str = ""
 
     @property
     def is_go_method(self) -> bool:
@@ -33,7 +34,16 @@ class Candidate(NamedTuple):
     def from_anchor(cls, anchor: dict) -> Candidate:
         return cls(anchor["repo"], anchor["path"], anchor.get("line_start", 1),
                    anchor.get("anchor_type", ""), anchor["symbol"], anchor.get("declaration_kind", ""),
-                   anchor.get("go_package", ""))
+                   anchor.get("go_package", ""), anchor.get("declaration_form", ""))
+
+
+def export_form(masked: str, match: re.Match) -> str:
+    """Only a direct, module-level export proves a name or a default."""
+    if masked.count("{", 0, match.start()) != masked.count("}", 0, match.start()):
+        return ""
+    if not re.match(r"^\s*export\s+", match[0]):
+        return ""
+    return "default" if re.match(r"^\s*export\s+default\s+", match[0]) else "named"
 
 
 class LocalImports:

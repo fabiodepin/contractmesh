@@ -210,6 +210,15 @@ of `AuditService` exists, these examples illustrate the distinction.
 | `AuditService` será removido após a migração. | Eligible for linking |
 | Se `AuditService` não existe, use o padrão. | Eligible for linking |
 
+The development checkout checks direct TypeScript exports by name or
+as default, and distinguishes top-level from nested Java classes. A
+known symbol can remain linked with an `unverified_claim` diagnostic
+when its export form or nesting cannot be established. A qualified
+removal such as “The class `AuditService` is no longer defined in
+src/AuditService.java.” requires a declaration at that path. A Portuguese
+two-item statement with `apenas` or `somente` must name the other item
+unambiguously to imply the class is absent.
+
 ContractMesh also recognizes local scope in English and Portuguese.
 Suppose the current repository has a single indexed declaration of
 `Parcel`, a Go struct.

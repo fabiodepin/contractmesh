@@ -5,6 +5,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
+from . import spec_quantities
 from .check_coverage import CheckCoverage
 from .spec_extraction import proposed_statements, visible_lines
 
@@ -16,8 +17,8 @@ def is_authority(doc: dict) -> bool:
             and (doc.get("status") or "").lower() in {"", "active", "approved", "confirmed", "accepted"})
 
 
-_WORD = r"[^\W\d_]\w{0,63}"
-_INT = r"\d{1,9}(?!\w|[.,]\d)"
+_WORD = spec_quantities.WORD
+_INT = spec_quantities.INTEGER
 _DOZEN = r"(?:dozens?|d[uú]zias?)"
 # A decision must state its bound in base units, even when the field precedes it.
 _BOUND = rf"{_INT}(?!\s+{_DOZEN}\b)"
@@ -73,8 +74,9 @@ _REFUND = re.compile(
 )
 _POOL = re.compile(
     rf"(?:after pooling|após somar) ({_NUM}) ({_WORD}) (?:and|e) ({_NUM}) ({_WORD}), "
-    rf"(?:create|criar) ({_NUM}) ({_WORD})\.?"
+    rf"(?:create|criar|(?P<action>issue|allocate|produce)) ({_NUM}) ({_WORD})\.?"
 )
+_OPERATION_POOL = re.compile(rf"({_WORD}) are (not |never )?pooled before ({_WORD})")
 _POOL_POLICY = (
     re.compile(rf"(?P<unit>{_WORD}) balances are (?P<neg>not |never )?pooled before "
                rf"(?:any )?(?P<item>{_WORD}) are created\.?"),
@@ -202,7 +204,10 @@ def _outcome(text: str) -> str:
     response = clauses[1]
     modal = _MODAL.match(response)
     start = modal.end() if modal else 0
-    return response if _REQUEST.match(response, start) or _RETENTION.fullmatch(response, start) else ""
+    if (_REQUEST.match(response, start) or _RETENTION.fullmatch(response, start)
+            or spec_quantities.composition(response[start:])):
+        return response
+    return ""
 
 
 def _comparison_unit(rule: str, unit: str) -> str:
@@ -272,7 +277,13 @@ def _quantities(statement: dict, steps: list[dict]):
         a, b = _number(m[1]), _number(m[3])
         unit = _singular(m[2])
         if unit == _singular(m[4]) and a + b <= 999_999_999:
-            yield ("capacity", unit, _number(m[5]), (_singular(m[6]), a + b)), {"pooled": [a, b]}
+            details = {"pooled": [a, b]}
+            if m["action"]:
+                details["action"] = m["action"]
+            yield ("capacity", unit, _number(m[6]), (_singular(m[7]), a + b)), details
+        return
+    if expr := spec_quantities.composition(_MODAL.sub("", outcome)):
+        yield ("upper_bound", expr.unit, expr.left, None), {"composition": expr}
         return
     if m := _RETENTION.fullmatch(_MODAL.sub("", outcome)):
         if re.search(r"\b(?:nothing|none|nada|no)\b", outcome):
@@ -374,13 +385,16 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
     resources = defaultdict(dict)
     pools = defaultdict(dict)
     proposals = list(_claims(files))
-    needs_support = any("parts" in claim or "pooled" in claim for _, claim in proposals)
+    facts = defaultdict(dict)
+    needs_support = any({"parts", "pooled", "composition"}.intersection(claim) for _, claim in proposals)
     for doc in sources:
         if not is_authority(doc):
             continue
         if needs_support:
             for line, source, start in decision_lines(texts[doc["path"]]):
                 section = doc["path"], start
+                for sentence in re.split(r"\.\s+", line.removesuffix(".")):
+                    facts[section][sentence] = source
                 if not _NEGATIVE.search(line) and (total := _DISPLAY_TOTAL.fullmatch(line)):
                     totals[section][total[1]] = source
                 if shared := _SHARED.fullmatch(line):
@@ -419,6 +433,8 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         scope = scopes[claim["path"]]
         item = capacity[0] if capacity else ""
         limits = defaultdict(list)
+        expr = claim.pop("composition", None)
+        calculations = {}
         match_unit = _comparison_unit(rule, unit)
         conversion = claim.get("conversion", {})
         days = conversion.get("unit") == "days"
@@ -426,6 +442,13 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         for value, source, section in by_unit[rule, bound_unit, item]:
             if source["doc_id"] not in scope:
                 continue
+            if expr:
+                resolved = spec_quantities.resolve(expr, facts[section])
+                if not resolved or not _plain_bound(source["text"], rule):
+                    continue
+                result, calculation, support = resolved
+                calculations[result] = calculation
+                source = {**source, "support": support}
             if "parts" in claim:
                 shared = resources[section]
                 if (unit not in totals[section] or len(shared) != 1 or claim["resource"] not in shared
@@ -434,9 +457,19 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
                 source = {**source, "support": [totals[section][unit], shared[claim["resource"]]]}
             if "pooled" in claim:
                 policies = pools.get((section, unit, item), {})
+                cost = _plain(source["text"]).removesuffix(".")
+                if action := claim.get("action"):
+                    policies = {not m[2]: src for m, src in spec_quantities.matches(facts[section], _OPERATION_POOL)
+                                if _singular(m[1]) == unit and m[3] == action}
+                    costs = {m[0] for m, _ in spec_quantities.matches(facts[section], _COST)
+                             if (_singular(m[1]), _singular(m[3])) == (item, unit)}
+                    if len(costs) > 1:
+                        ambiguous.add(location)
+                    if len(costs) != 1 or cost.split(". ", 1)[0] not in costs:
+                        continue
+                    cost, = costs
                 if len(policies) > 1:
                     ambiguous.add(location)
-                cost = _plain(source["text"]).removesuffix(".")
                 if set(policies) != {True} or " with " in cost or not _COST.fullmatch(cost):
                     continue
                 source = {**source, "support": [policies[True]]}
@@ -455,13 +488,17 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
                 source = {**source, "scale": factors[factor]}
             limits[value].append(source)
         # Different limits for the same field may describe separate operations.
-        if len(limits) != 1 or ((days or minutes or "pooled" in claim) and location in ambiguous):
+        if len(calculations) > 1:
+            ambiguous.add(location)
+        if len(limits) != 1 or ((expr or days or minutes or "pooled" in claim) and location in ambiguous):
             if limits:
                 ambiguous.add(location)
             continue
         checked.add(location)
         coverage.checked(claim["path"], "proposal")
         value, evidence = next(iter(limits.items()))
+        if expr:
+            (count, claim["calculation"]), = calculations.items()
         if days:
             count *= conversion["multiplier"]
         proposed = count * value if capacity else count
@@ -469,7 +506,7 @@ def check_conflicts(files: list[dict], sources: list[dict], texts: dict[str, str
         if minutes:
             limit *= _MINUTES_PER_HOUR
         key = (rule, match_unit, item, proposed, limit, value, frozenset(scope), claim.get("resource"),
-               "pooled" in claim, minutes)
+               "pooled" in claim, minutes, expr, claim.get("action"))
         comparisons.add(key)
         if not violates_bound(rule, proposed, limit):
             continue

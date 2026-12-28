@@ -7,20 +7,12 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator
 
 from .integer_literals import Assignment, assignments, integer_expression
-from .limit_renames import java_field_shape, python_binding
+from .limit_renames import java_field_shape
+from .python_expressions import parse_module, python_binding
 from .referenced_anchors import masked_lines
 
 _MAX_CHARS = 512_000
 _MAX_LINES = 10_000
-
-
-def _module(text: str) -> ast.Module | None:
-    if len(text) > _MAX_CHARS or text.count("\n") >= _MAX_LINES or "\ufffd" in text:
-        return None
-    try:
-        return ast.parse(text)
-    except (SyntaxError, ValueError, OverflowError, RecursionError):
-        return None
 
 
 def resolved_assignments(path: str, lines: list[str], *, source: str | None = None) -> Iterator[Assignment]:
@@ -32,7 +24,7 @@ def resolved_assignments(path: str, lines: list[str], *, source: str | None = No
     if not any(e.value is None and re.search(r"\b[A-Z][A-Z0-9_]{2,}\b", e.expression) for e in entries):
         yield from entries
         return
-    tree = _module(source if source is not None else "\n".join(lines))
+    tree = parse_module(source if source is not None else "\n".join(lines))
     if tree:
         _resolve_dependencies(tree, entries)
     yield from entries
@@ -103,7 +95,7 @@ def python_module_limits(text: str, groups: dict[str, list[Assignment]]) -> dict
     """Resolve calls in a literal module preamble and consecutive writes before first use."""
     candidates = {k for k, entries in groups.items()
                   if len(entries) > 1 or re.match(r"(?:min|max)\s*\(", entries[0].expression)}
-    if not candidates or not (tree := _module(text)):
+    if not candidates or not (tree := parse_module(text)):
         return {}
 
     # Match every write to an unconditional, single-target module statement.

@@ -367,12 +367,13 @@ def apply_contract_crosslinks(
                     continue
                 issue = {"reason": "ambiguous", "candidate_kind": "test_anchor",
                          "candidates": sorted(t["path"] for t in matches)}
-            if resolved and not issue:
+            # A known declaration remains navigable while its property awaits review.
+            if resolved and (not issue or issue["reason"] == "unverified_claim"):
                 for aid in resolved:
                     if aid not in seen_anchors:
                         seen_anchors.add(aid)
                         anchor_ids.append(aid)
-            else:
+            if issue or not resolved:
                 stats.contract_symbols_unresolved_total += 1
                 key = f"{repo}:{sym}"
                 unresolved_unique.add(key)

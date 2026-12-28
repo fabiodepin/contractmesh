@@ -59,6 +59,85 @@ class ScenarioTests(unittest.TestCase):
         self.assertFalse(report["tests_executed"])
         return report["rules"][0]
 
+    def test_integer_helper_must_be_pure_local_and_fully_cited(self):
+        code = """class Pages {
+    static final int PAGE_SIZE = 8;
+    int pages(int n) {
+        return (n + PAGE_SIZE - 1) / PAGE_SIZE;
+    }
+    int empty(int rows) {
+        return pages(rows) * PAGE_SIZE - rows;
+    }
+}"""
+        for count, expected in ((0, 0), (8, 1), (9, 2)):
+            case = scenario("pages", {"n": count}, expected)
+            self.assertEqual(self.check(code, case, [2, 3, 4])["status"], "supported")
+        refs = [2, 3, 4, 6, 7]
+        claim = "For 19 rows, empty returns 5."
+        self.assertEqual(self.check(code, claim, refs)["status"], "supported")
+        self.assertEqual(self.check(code, claim.replace("5.", "3."), refs)["status"], "contradicted")
+        for removed in refs:
+            self.assertEqual(self.check(code, claim, [n for n in refs if n != removed])["status"],
+                             "insufficient_evidence")
+        for change in (code.replace("int empty", "}\nclass B {\n    int empty"),
+                       code.replace("return (n", "save(); return (n"),
+                       code.replace("pages(rows)", "pages(rows + 1)"), code.replace("8;", "0;"),
+                       code.replace("int empty", "int pages(long n) { return 1; }\n    int empty")):
+            self.assertEqual(self.check(change, claim, range(1, 12))["status"], "insufficient_evidence")
+
+    def test_explicit_string_operations_keep_bytes_and_units_distinct(self):
+        code = """import java.nio.charset.StandardCharsets;
+class Record {
+    static final int BYTE_CAP = 6;
+    void send(String name) {
+        if (name.getBytes(StandardCharsets.UTF_8).length > BYTE_CAP) throw new Large();
+    }
+    int width(String name) {
+        return name.strip().length();
+    }
+}"""
+        for name, outcome in (("é🍕", "accepted"), ("aé🍕", "rejected")):
+            claim = scenario("send", {"name": name}, outcome)
+            result = self.check(code, claim, [3, 4, 5])
+            self.assertEqual(result["status"], "supported")
+            self.assertEqual(result["utf8_bytes"], len(name.encode("utf-8")))
+            self.assertNotIn(name, str(result))
+        for src in (code.replace("java.nio", "custom"), code.replace("UTF_8", "UTF_16"),
+                    code.replace("void send", "Object StandardCharsets;\n    void send")):
+            self.assertEqual(self.check(src, claim, range(1, 8))["status"], "insufficient_evidence")
+        width = 'width returns 4 for the name " é 🍕 ".'
+        self.assertEqual(self.check(code, width, [7, 8])["status"], "supported")
+        self.assertEqual(self.check(code, width, [8])["status"], "insufficient_evidence")
+        self.assertEqual(self.check(code.replace("strip", "trim"), width, [7, 8])["status"], "insufficient_evidence")
+
+    def test_compound_guard_checks_the_total_and_relative_limit(self):
+        code = QUEUE.replace("> MAX_ROWS", "> MAX_ROWS || incoming >= 3 * queued")
+        for a, b, outcome in ((3, 8, "accepted"), (3, 9, "rejected"), (11, 6, "rejected")):
+            case = scenario("append", {"queued": a, "incoming": b}, outcome)
+            self.assertEqual(self.check(code, case, [1, 3, 4], "ts")["status"], "supported")
+        for src in (code.replace("||", "&&"), code.replace("3 * queued", "3 * x"),
+                    code.replace("3 * queued", "3 * queued || active")):
+            self.assertEqual(self.check(src, case, [1, 3, 4], "ts")["status"], "insufficient_evidence")
+
+    def test_python_remainder_and_independent_calls_require_explicit_operations(self):
+        code = """def round_up(amount):
+    units, extra = divmod(amount, 10)
+    return units + int(extra > 4)
+"""
+        for amount, expected in ((14, 1), (15, 2), (20, 2)):
+            case = scenario("round_up", {"amount": amount}, expected)
+            self.assertEqual(self.check(code, case, [1, 2, 3], "py")["status"], "supported")
+        for src in (code.replace("10", "0"), code.replace("extra >", "amount >"),
+                    code + "int = other", code + "from math import divmod", code.replace("> 4", "> 4 < 6")):
+            self.assertEqual(self.check(src, case, [1, 2, 3], "py")["status"], "insufficient_evidence")
+        self.assertEqual(self.check(code, case, [1, 3], "py")["status"], "insufficient_evidence")
+        claim = "Três chamadas independentes a fare com 5 viagens cada somam 30 créditos."
+        result = self.check(FARE, claim, [1, 2, 4, 5], "py")
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(result["example"]["per_call"], 10)
+        for src in (FARE.replace("return min", "self.update(); return min"), FARE.replace("rides -", "self.rides -")):
+            self.assertEqual(self.check(src, claim, [1, 2, 4, 5], "py")["status"], "insufficient_evidence")
+
     def test_prose_examples_use_other_names_boundaries_and_counts(self):
         pairs = (
             (ACCESS, "java", [2, 4], "A group of 25 non-member guests can visit.",

@@ -68,7 +68,7 @@ _STILL_ABSENT = (
 )
 _MISSING_AFTER = re.compile(
     r"(?:no longer exists|does not exist(?: anymore)?|is absent|(?:has (?:already )?been|was|is) (?:deleted|removed)|"
-    rf"{_STILL_ABSENT}|(?P<scoped>is missing|está ausente|não está mais definid[ao])|"
+    rf"{_STILL_ABSENT}|(?P<scoped>is missing|is no longer defined|está ausente|não está mais definid[ao])|"
     r"não existe(?: mais)?|(?:já )?deixou de existir|(?:já )?foi (?:removid|excluíd|apagad)[ao])\b", re.I
 )
 _REMOVAL_BEFORE = re.compile(r"\b(?:removed|deleted)\s+(?P<others>" + _LIST + r")$", re.I)
@@ -500,6 +500,14 @@ def _ordinal_subject(review: re.Match, right: str) -> str | None:
     return subject
 
 
+_EXPORT_DENIAL = re.compile(r"this module (?:does not|doesn't) export", re.I)
+_LEVEL_DENIAL = re.compile(r"(?:there is )?no (top-level|nested) class (?:named|called)", re.I)
+_EXCLUSIVE = re.compile(rf"dos dois itens, [ao] ({_KIND_PT})", re.I)
+_ONLY_PRESENT = re.compile(
+    r"e [ao] ([^\W\d_]+)(?: global| local)?, (?:apenas|somente) [ao] \1 existe neste módulo", re.I
+)
+
+
 def _compound_claim(prefix: str, after: str, details: dict | None) -> str | None:
     """Require a complete proposition and one local declaration for each subject."""
     prior, _, before = prefix.rpartition("\n")
@@ -530,7 +538,23 @@ def _compound_claim(prefix: str, after: str, details: dict | None) -> str | None
     right = " ".join(line.split()).removesuffix(".")
     subject = ""
     claim = {}
-    if not right and (exception := _EXCEPT_FILE.fullmatch(left)):
+    if _EXPORT_DENIAL.fullmatch(left):
+        form = {"by name": "named", "as its default": "default"}.get(right.lower())
+        if not form or follow:
+            return None
+        claim["declaration_form"] = form
+    elif level := _LEVEL_DENIAL.fullmatch(left):
+        if right.lower() != "in this file" or follow:
+            return None
+        claim["declaration_form"] = level[1].lower().replace("-", "_")
+        subject = "class"
+    elif pair := _EXCLUSIVE.fullmatch(left):
+        selected = _ONLY_PRESENT.fullmatch(right)
+        if not selected or follow or selected[1].lower() == pair[1].lower():
+            return None
+        subject = pair[1]
+        claim["ordinal"] = True
+    elif not right and (exception := _EXCEPT_FILE.fullmatch(left)):
         claim["excluded_file"] = exception["file"]
     elif review:
         # Require a paragraph-final conclusion. A heading cannot introduce
@@ -694,6 +718,7 @@ def context_issue(doc: dict, name: str, category: str, matches: list[Candidate],
 
     paths = set()
     lines = set()
+    unverified = set()
     for mention in doc["symbol_mentions"][name]:
         # "This module" cannot choose between homonyms or borrow another repository.
         local = mention.get("local_scope")
@@ -708,6 +733,13 @@ def context_issue(doc: dict, name: str, category: str, matches: list[Candidate],
             if excluded := mention.get("excluded_file"):
                 if not candidate.go_package or PurePosixPath(candidate.path).name == excluded:
                     continue
+            if form := mention.get("declaration_form"):
+                forms = {"named", "default"} if form in {"named", "default"} else {"nested", "top_level"}
+                if candidate.declaration_form not in forms:
+                    unverified.add(mention["line"])
+                    continue
+                if form != candidate.declaration_form:
+                    continue
             actual = candidate.declaration_kind
             if (expected or local or scope) and not actual:
                 continue
@@ -718,7 +750,10 @@ def context_issue(doc: dict, name: str, category: str, matches: list[Candidate],
                     lines.add(mention["line"] + 1)
     if paths:
         issue.update(candidates=sorted(paths), possible_contradiction=True, claim_lines=sorted(lines))
-    elif all(m.get("ordinal") for m in doc["symbol_mentions"][name]):
+    elif unverified:
+        return {"reason": "unverified_claim", "claim_lines": sorted(unverified),
+                "candidates": [exact[0].display_path]}
+    elif all(m.get("ordinal") or m.get("declaration_form") for m in doc["symbol_mentions"][name]):
         # An indirect denial without corroborating evidence must not hide
         # ordinary links, ambiguous declarations or an unresolved name.
         return None

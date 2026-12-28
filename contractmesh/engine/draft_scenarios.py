@@ -20,6 +20,7 @@ class Scenario(NamedTuple):
     arguments: dict
     expected: int | str
     unit: str | None = None
+    calls: int = 1
 
     def describe(self) -> str:
         args = ", ".join(f"{name}={json.dumps(value, ensure_ascii=False)}"
@@ -57,6 +58,12 @@ _RUN = re.compile(rf"A (?:print )?run of ({NUMBER}) ({_NAME}) (succeeds|fails)",
 _BILL = re.compile(rf"A ({NUMBER})-minute {_NAME} is billed as ({NUMBER}) blocks?", re.I)
 _ADD = re.compile(rf"With ({NUMBER}) ({_NAME}) ({_NAME}), ({_NAME}) (accepts|rejects) ({NUMBER}) more", re.I)
 _RESIDUAL = re.compile(rf"With ({NUMBER}) slots used, ({_NAME}) returns ({NUMBER}) for a request of ({NUMBER})", re.I)
+_POINT = re.compile(rf"For ({NUMBER}) ({_NAME}), ({_NAME}) returns ({NUMBER})", re.I)
+_WIDTH = re.compile(rf'({_NAME}) returns ({NUMBER}) for the ({_NAME}) "([^"\\]{{0,256}})"', re.I)
+_INDEPENDENT = re.compile(
+    rf"(duas|três|[2-9]) chamadas independentes a ({_NAME}) com ({NUMBER}) ({_NAME}) cada "
+    rf"somam ({NUMBER}) {_NAME}", re.I
+)
 _FARE = re.compile(rf"(?:A tarifa de ({NUMBER}) viagens é ({NUMBER})|The fare for ({NUMBER}) rides is ({NUMBER}))", re.I)
 
 
@@ -66,6 +73,10 @@ def from_text(path: str, text: str, claim) -> Scenario | None:
         if claim and claim[0] == "string_literal":
             field = claim[1].removesuffix(".length()")
             return Scenario(None, {field: claim[4]}, "accepted" if claim[2] == "pass" else "rejected")
+        if m := _POINT.fullmatch(text):
+            return Scenario(m[3], {m[2]: int(m[1])}, int(m[4]))
+        if (m := _WIDTH.fullmatch(text)) and m[4].isprintable():
+            return Scenario(m[1], {m[3]: m[4]}, int(m[2]))
         if m := _GROUP.fullmatch(text):
             return Scenario(m[6], {m[4]: int(m[1]), m[3]: not m[2]}, "accepted" if m[5].lower() == "can" else "rejected")
         if m := _RUN.fullmatch(text):
@@ -78,8 +89,13 @@ def from_text(path: str, text: str, claim) -> Scenario | None:
             return Scenario(m[4], {m[2]: int(m[1]), "incoming": int(m[6])}, outcome, m[3])
         if m := _RESIDUAL.fullmatch(text):
             return Scenario(m[2], {"used": int(m[1]), "requested": int(m[4])}, int(m[3]))
-    elif path.endswith(".py") and (m := _FARE.fullmatch(text)):
-        return Scenario("fare", {"rides": int(m[1] or m[3])}, int(m[2] or m[4]))
+    elif path.endswith(".py"):
+        if m := _FARE.fullmatch(text):
+            return Scenario("fare", {"rides": int(m[1] or m[3])}, int(m[2] or m[4]))
+        if m := _INDEPENDENT.fullmatch(text):
+            calls = int(m[1]) if m[1].isdecimal() else {"duas": 2, "três": 3}[m[1].lower()]
+            param = {"visitas": "visits", "viagens": "rides"}.get(m[4], m[4])
+            return Scenario(m[2], {param: int(m[3])}, int(m[5]), calls=calls)
     return None
 
 
@@ -88,10 +104,18 @@ _JAVA = re.compile(
     rf"(?:final\s+)?(int|(?:java\.lang\.)?String)\s+({_NAME})"
     rf"(?:\s*,\s*(?:final\s+)?boolean\s+({_NAME}))?\s*\)\s*\{{\s*"
 )
-_DIVIDE = re.compile(rf"return\s+\(\s*({_NAME})\s*\+\s*({OPERAND})\s*\)\s*/\s*({OPERAND})\s*;")
+_DIVIDE = re.compile(
+    rf"return\s+\(\s*({_NAME})\s*\+\s*({OPERAND})\s*(-\s*1)?\s*\)\s*/\s*({OPERAND})\s*;"
+)
+_SPARE = re.compile(
+    rf"return\s+({_NAME})\(\s*({_NAME})\s*\)\s*\*\s*({OPERAND})\s*-\s*\2\s*;"
+)
+_STRIP = re.compile(rf"return\s+({_NAME})\.strip\(\)\.length\(\)\s*;")
+_UTF8 = r"getBytes\(\s*StandardCharsets\.UTF_8\s*\)\.length"
+_CHARSET_IMPORT = re.compile(r"\s*import\s+java\.nio\.charset\.StandardCharsets\s*;\s*")
 _STRING_IF = re.compile(r"if\s*\((.{1,256})\)\s*(\{)?\s*(throw\b.*)?")
 _MEASURE = re.compile(
-    rf"({_NAME})\.(length\(\)|codePointCount\(\s*0\s*,\s*\1\.length\(\)\s*\))"
+    rf"({_NAME})\.({_UTF8}|length\(\)|codePointCount\(\s*0\s*,\s*\1\.length\(\)\s*\))"
     rf"\s*(>=|<=|>|<|==|!=)\s*({OPERAND})"
 )
 _SHADOW_STRING = re.compile(r"\b(?:class|record|interface|enum)\s+String\b|\bimport\s+(?!java\.lang\.)[\w.]+\.String\s*;")
@@ -100,6 +124,7 @@ _TS = re.compile(
     rf"\s*({_NAME})\s*:\s*number\s*\)\s*(?::\s*(void|number)\s*)?\{{\s*"
 )
 _SUM = re.compile(rf"({_NAME})\s*\+\s*({_NAME})\s*(>=|<=|>|<|==|!=)\s*({OPERAND})")
+_RATIO = re.compile(rf"({_NAME})\s*(>=|<=|>|<|==|!=)\s*({OPERAND})\s*\*\s*({_NAME})")
 _TS_THROW = re.compile(rf"throw\s+new\s+{_NAME}\s*\(\s*\)\s*;?")
 _MIN = re.compile(rf"return\s+Math\.min\(\s*({_NAME})\s*,\s*({OPERAND})\s*-\s*({_NAME})\s*\)\s*;?")
 
@@ -115,10 +140,18 @@ def _single_return(lines, start, pattern, cited, used):
 
 def _string(case, lines, start, signature, cited, read, used):
     field, literal = next(iter(case.arguments.items()))
-    if type(literal) is not str or signature[5] or signature[1] != "void":
+    if type(literal) is not str or signature[5]:
         return None
     if signature[3] == "String" and any(_SHADOW_STRING.search(line) for line in lines):
         return None
+    if signature[1] == "int":
+        expr = _single_return(lines, start, _STRIP, cited, used)
+        if not expr or expr[1] != field:
+            return None
+        # Of the printable literals accepted at the boundary, only ASCII
+        # space is Java whitespace. A supplementary character takes two units.
+        width = len(literal.strip(" ").encode("utf-16-le")) // 2
+        return {"returned": width, "utf16_units": width}
     checks = guards(lines, start, cited, condition_pattern=_STRING_IF)
     if not checks or len(checks) != 1:
         return None
@@ -135,14 +168,67 @@ def _string(case, lines, start, signature, cited, read, used):
         return None
     used.update((first, last))
     units = len(literal.encode("utf-16-le")) // 2
-    actual = len(literal) if points else units
+    octets = measure[2].startswith("getBytes")
+    if octets:
+        imports = [n for n, line in enumerate(lines, 1) if _CHARSET_IMPORT.fullmatch(line)]
+        if (len(imports) != 1 or imports[0] >= start or field == "StandardCharsets"
+                or any(re.search(r"\bStandardCharsets\b(?!\.UTF_8\b)", line)
+                       for n, line in enumerate(lines, 1) if n != imports[0])):
+            return None
+        if imports[0] in cited:
+            used.add(imports[0])
+    actual = len(literal.encode("utf-8")) if octets else len(literal) if points else units
     rejected = PREDICATES[measure[3]](actual, limit)
     result = {"outcome": "rejected" if rejected else "accepted", "utf16_units": units}
     if points:
         result["code_points"] = actual
+    if octets:
+        result["utf8_bytes"] = actual
     if rejected:
         result["rejected_at"] = f"S1:{first}"
     return result
+
+
+def _quotient(expr, param, value, read):
+    if not expr or expr[1] != param:
+        return None
+    offset, divisor = read(expr[2]), read(expr[4])
+    if offset is None or not divisor:
+        return None
+    if expr[3]:
+        if expr[2] != expr[4]:
+            return None
+        offset -= 1
+    # Each addend is bounded to nine digits, so Java int cannot overflow.
+    return {"returned": (value + offset) // divisor, "offset": offset, "divisor": divisor}
+
+
+def _java_integer(lines, start, method, param, value, cited, read, used):
+    expr = _single_return(lines, start, _DIVIDE, cited, used)
+    if expr:
+        return _quotient(expr, param, value, read)
+    # Allow one pure helper with a single return. Never follow a call chain.
+    call = _single_return(lines, start, _SPARE, cited, used)
+    if not call or call[2] != param or call[1] == method:
+        return None
+    helpers = [(n, m) for n, line in enumerate(lines, 1) if (m := _JAVA.fullmatch(line)) and m[2] == call[1]]
+    if len(helpers) != 1:
+        return None
+    line, signature = helpers[0]
+    if line not in cited or signature[1] != "int" or signature[3] != "int" or signature[5]:
+        return None
+    used.add(line)
+    expr = _single_return(lines, line, _DIVIDE, cited, used)
+    if not expr or expr[4] != call[3] or signature[4] in (expr[2], expr[4]):
+        return None
+    division = _quotient(expr, signature[4], value, read)
+    if not division:
+        return None
+    product = division["returned"] * division["divisor"]
+    if product > 2_147_483_647:
+        return None
+    return {"helper": call[1], "helper_line": line, "quotient": division["returned"],
+            "divisor": division["divisor"], "returned": product - value}
 
 
 def _java(case, lines, cited, read, used, structured):
@@ -166,14 +252,9 @@ def _java(case, lines, cited, read, used, structured):
     elif returns == "void":
         result = guard_outcome(args[param], param, args.get(flag), flag, guards(lines, start, cited), read, used)
     else:
-        expr = _single_return(lines, start, _DIVIDE, cited, used)
-        if flag or not expr or expr[1] != param:
+        if flag:
             return None
-        offset, divisor = read(expr[2]), read(expr[3])
-        if offset is None or not divisor:
-            return None
-        # Each addend is bounded to nine digits, so Java int cannot overflow.
-        result = {"returned": (args[param] + offset) // divisor, "offset": offset, "divisor": divisor}
+        result = _java_integer(lines, start, name, param, args[param], cited, read, used)
     return (start, {"method": name, **result}) if result else None
 
 
@@ -202,7 +283,8 @@ def _typescript(case, lines, cited, read, used):
     if returns == "number" or not checks or len(checks) != 1:
         return None
     condition, guard, thrown = checks[0]
-    match = _SUM.fullmatch(condition)
+    capacity, either, ratio = condition.partition("||")
+    match = _SUM.fullmatch(capacity.strip())
     if not match or {match[1], match[2]} != set(args):
         return None
     if case.unit and match[4] != "MAX_" + case.unit.upper():
@@ -213,7 +295,18 @@ def _typescript(case, lines, cited, read, used):
     used.update((guard, thrown))
     total = args[first] + args[second]
     result = {"method": name, "total": total, "outcome": "accepted"}
-    if PREDICATES[match[3]](total, limit):
+    rejected = PREDICATES[match[3]](total, limit)
+    if either:
+        test = _RATIO.fullmatch(ratio.strip())
+        if not test or {test[1], test[4]} != set(args):
+            return None
+        multiplier = read(test[3])
+        if multiplier is None or multiplier * args[test[4]] > 2**53 - 1:
+            return None
+        bound = multiplier * args[test[4]]
+        result.update(ratio_operand=test[1], ratio_limit=bound)
+        rejected |= PREDICATES[test[2]](args[test[1]], bound)
+    if rejected:
         result.update(outcome="rejected", rejected_at=f"S1:{guard}")
     return start, result
 
@@ -223,14 +316,52 @@ def _call(node, name):
             and not node.keywords and len(node.args) == 2)
 
 
+def _divmod_bonus(fn, param, count, bound, cited, used):
+    assignment, result = fn.body
+    if (not isinstance(assignment, ast.Assign) or len(assignment.targets) != 1
+            or not isinstance(assignment.targets[0], ast.Tuple) or not _call(assignment.value, "divmod")
+            or not isinstance(result, ast.Return) or not isinstance(result.value, ast.BinOp)
+            or not isinstance(result.value.op, ast.Add)):
+        return None
+    parts = assignment.targets[0].elts
+    if len(parts) != 2 or not all(isinstance(n, ast.Name) for n in parts):
+        return None
+    quotient, remainder = (n.id for n in parts)
+    value, step = assignment.value.args
+    total = result.value
+    cast = total.right
+    if (len({quotient, remainder, param}) != 3 or not isinstance(value, ast.Name) or value.id != param
+            or not isinstance(total.left, ast.Name) or total.left.id != quotient
+            or not isinstance(cast, ast.Call) or not isinstance(cast.func, ast.Name) or cast.func.id != "int"
+            or cast.keywords or len(cast.args) != 1 or not isinstance(cast.args[0], ast.Compare)):
+        return None
+    test = cast.args[0]
+    if (not isinstance(test.left, ast.Name) or test.left.id != remainder
+            or len(test.ops) != 1 or not isinstance(test.ops[0], (ast.Gt, ast.GtE))):
+        return None
+    divisor, threshold = bound(step), bound(test.comparators[0])
+    required = {fn.lineno, assignment.lineno, result.lineno}
+    if (not divisor or threshold is None or not required <= cited or len(required) != 3
+            or assignment.end_lineno != assignment.lineno or result.end_lineno != result.lineno):
+        return None
+    used.update(required)
+    full, rest = divmod(count, divisor)
+    bonus = rest >= threshold if isinstance(test.ops[0], ast.GtE) else rest > threshold
+    return {"method": fn.name, "quotient": full, "remainder": rest, "bonus": int(bonus),
+            "returned": full + int(bonus)}
+
+
 def _python(case, source, cited, read, used):
-    match = python_function(source, {case.method}, {"min", "max"}, read)
+    match = python_function(source, {case.method}, {"min", "max", "int", "divmod"}, read)
     if not match or len(case.arguments) != 1:
         return None
     fn, bound = match
     param, count = next(iter(case.arguments.items()))
-    if (type(count) is not int or fn.args.args[-1].arg != param or len(fn.body) != 1
-            or not isinstance(fn.body[0], ast.Return) or fn.lineno == fn.body[0].lineno
+    if type(count) is not int or fn.args.args[-1].arg != param:
+        return None
+    if len(fn.body) == 2 and case.calls == 1:
+        return _divmod_bonus(fn, param, count, bound, cited, used)
+    if (len(fn.body) != 1 or not isinstance(fn.body[0], ast.Return) or fn.lineno == fn.body[0].lineno
             or fn.end_lineno != fn.body[0].lineno or not {fn.lineno, fn.end_lineno} <= cited):
         return None
     call = fn.body[0].value
@@ -248,19 +379,27 @@ def _python(case, source, cited, read, used):
         return None
     used.update((fn.lineno, fn.end_lineno))
     charged = max(0, count - free)
-    return {"method": fn.name, "charged": charged, "rate": rate, "maximum": ceiling,
-            "returned": min(charged * rate, ceiling)}
+    result = min(charged * rate, ceiling)
+    details = {"method": fn.name, "charged": charged, "rate": rate, "maximum": ceiling,
+               "returned": result * case.calls}
+    if case.calls > 1:
+        details.update(calls=case.calls, per_call=result)
+    return details
 
 
-def _bindings_match(lines, java, start, name, constants):
+def _bindings_match(lines, java, start, details, constants):
     """Count overloads too. A same-named field in a sibling class is not evidence."""
-    declaration = re.compile(rf"(?:{_NAME}\s+){{0,6}}{re.escape(name)}\s*\(")
+    methods = {start: details["method"]}
+    if "helper" in details:
+        methods[details["helper_line"]] = details["helper"]
+    names = "|".join(map(re.escape, methods.values()))
+    declaration = re.compile(rf"(?:{_NAME}\s+){{0,6}}(?:{names})\s*\(")
     stack, owners = [], {}
     for n, raw in enumerate(lines, 1):
         line = raw.strip()
-        if n != start and declaration.match(line):
+        if n not in methods and declaration.match(line) and not re.match(r"return\s+", line):
             return False
-        if n == start or n in constants:
+        if n in methods or n in constants:
             owners[n] = tuple(stack)
         for brace in re.finditer(r"[{}]", line):
             if brace[0] == "{":
@@ -270,7 +409,7 @@ def _bindings_match(lines, java, start, name, constants):
             else:
                 stack.pop()
     # Nested classes and closures may capture a parameter instead of the cited field.
-    if stack or len(owners[start]) != 1:
+    if stack or len(owners[start]) != 1 or any(owners[n] != owners[start] for n in methods):
         return False
     for n, token in constants.items():
         line = lines[n - 1].strip()
@@ -313,7 +452,7 @@ def check_scenario(case, path, lines, cited, definitions, source, *, structured)
         if not matched:
             return None
         start, details = matched
-        if not _bindings_match(lines, java, start, details["method"], constants):
+        if not _bindings_match(lines, java, start, details, constants):
             return None
     else:
         return None

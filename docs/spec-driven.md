@@ -182,6 +182,16 @@ distinct sections, the same unit and an explicit shared resource.
 A missing decision link or support split across sections leaves the
 comparison open.
 
+Other supported English outcomes include consecutive segments, minutes
+plus seconds, equal-sized groups for one event, simultaneous deliveries
+and fixed overhead. The proposal records the operands in `calculation`.
+For example, `Reserve 3 full boxes of 20 tickets each for one session.`
+can yield `3 × 20 = 60 > 50` when the decision establishes a single
+session total, a shared area for all boxes and a 50-ticket maximum.
+Conversions need a stated scale. Pooled balances for an operation such
+as `issue` need its own pooling policy and an unqualified item cost.
+Supporting statements and the limit must belong to the same section.
+
 The following checks in the development checkout keep the inputs to each
 calculation with the proposed outcome.
 

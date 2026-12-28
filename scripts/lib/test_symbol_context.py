@@ -57,6 +57,39 @@ class TestSymbolContext(unittest.TestCase):
         self.assertIsNone(error)
         return [d["path"] for d in result["contracts"]]
 
+    def test_export_form_is_distinct_from_declaration_and_module_scope(self):
+        path = "src/BrushView.ts"
+        named = "This module does not export `BrushView` by name."
+        default = "This module does not export `BrushView` as its default."
+        for declaration, risk, control in (("export class", named, default), ("export default class", default, named)):
+            with self.subTest(declaration=declaration):
+                self.write(path, f"// export class BrushView\n{declaration} BrushView {{}}")
+                self.assertTrue(self.build(risk)["BrushView"]["possible_contradiction"])
+                self.assertNotIn("BrushView", self.build(control))
+                self.assertTrue(self.doc["code_anchors"])
+        self.write(path, "class BrushView {}\nexport { BrushView as Other };")
+        self.assertEqual(self.build(named)["BrushView"]["reason"], "unverified_claim")
+        self.assertTrue(self.doc["code_anchors"])
+        self.assertEqual(self.report["symbol_review"]["pending"], 1)
+        self.assertFalse(self.conflicts)
+
+    def test_java_level_uses_masked_braces_and_paths_stay_exact(self):
+        self.write("src/Box.java", 'class Box {\n    String key = "}";\n    class WidgetView {}\n}')
+        self.assertTrue(self.build("There is no nested class named `WidgetView` in this file.")
+                        ["WidgetView"]["possible_contradiction"])
+        self.assertNotIn("WidgetView", self.build("There is no top-level class named `WidgetView` in this file."))
+        move = "After the move, the class `WidgetView` is no longer defined in src/Box.java."
+        self.assertTrue(self.build(move)["WidgetView"]["possible_contradiction"])
+        for control in (move.replace("src/", "src/old/"), move.replace("After the move", "If enabled")):
+            self.assertNotIn("WidgetView", self.build(control))
+
+    def test_exclusive_subject_must_select_the_distinct_other_item(self):
+        self.write("src/PageView.py", "class PageView:\n    pass")
+        text = "Dos dois itens, a classe `PageView` e a lista global, apenas a lista existe neste módulo."
+        self.assertTrue(self.build(text)["PageView"]["possible_contradiction"])
+        for control in ("classe", "tarefa", "lista ou a classe"):
+            self.assertNotIn("PageView", self.build(text.replace("lista existe", control + " existe")))
+
     def test_absent_page_detects_conflict_without_promoting_it(self):
         text = "There is **no** security menu and **no** `TenantSecurityPage`."
         self.assertEqual(self.build(text)["TenantSecurityPage"]["category"], "absence")

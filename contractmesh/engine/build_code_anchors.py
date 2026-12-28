@@ -13,6 +13,7 @@ from pathlib import Path
 from .chunk_ids import chunk_id_for
 from .php_go_symbols import declared_go_package
 from .source_mask import mask_source
+from .symbol_resolution import export_form
 from .workspace_paths import chunk_rel_path
 from .index_policy import IndexPolicy, load_index_policy
 
@@ -242,9 +243,17 @@ def should_index_java(path: Path) -> bool:
     return any(hint in norm for hint in JAVA_PATH_HINTS)
 
 
+def java_declarations(text: str):
+    """Classify nesting in masked code. Unbalanced braces cannot prove a level."""
+    balanced = text.count("{") == text.count("}")
+    for m in JAVA_CLASS_RE.finditer(text):
+        level = text.count("{", 0, m.start()) - text.count("}", 0, m.start())
+        form = ("nested" if level else "top_level") if balanced and level >= 0 else ""
+        yield m[2], text.count("\n", 0, m.start(2)) + 1, m[1].lstrip("@"), form
+
+
 def extract_java_declarations(text: str) -> list[tuple[str, int, str]]:
-    return [(m[2], text.count("\n", 0, m.start(2)) + 1, m[1].lstrip("@"))
-            for m in JAVA_CLASS_RE.finditer(text)]
+    return [(name, line, kind) for name, line, kind, _ in java_declarations(text)]
 
 
 def extract_java_classes(text: str) -> list[tuple[str, int]]:
@@ -309,7 +318,7 @@ def write_anchor(
     roles: dict[str, str],
     weight: int,
     kind: str = "code_anchor",
-    *, declaration_kind: str = "", go_package: str = "",
+    *, declaration_kind: str = "", go_package: str = "", declaration_form: str = "",
 ) -> tuple[dict, dict, int]:
     doc_id = anchor_id_for(repo, rel_path, symbol)
     keywords = curated_anchor_keywords(repo, symbol, anchor_type, language)
@@ -348,6 +357,8 @@ def write_anchor(
     }
     if declaration_kind:
         manifest["declaration_kind"] = declaration_kind
+    if declaration_form:
+        manifest["declaration_form"] = declaration_form
     if go_package:
         manifest["go_package"] = go_package
     if line_start is not None:
@@ -381,7 +392,7 @@ def index_java_file(
         return []
     text = abs_path.read_text(encoding="utf-8", errors="replace")
     out: list[tuple[dict, dict, int]] = []
-    for class_name, line_no, declaration in extract_java_declarations(mask_source(rel_path, text)):
+    for class_name, line_no, declaration, form in java_declarations(mask_source(rel_path, text)):
         excerpt, end_line = excerpt_from_line(text, line_no)
         atype = infer_java_anchor_type(rel_path, class_name)
         title = f"{class_name} ({repo})"
@@ -400,7 +411,7 @@ def index_java_file(
                 end_line,
                 roles,
                 weight,
-                declaration_kind=declaration,
+                declaration_kind=declaration, declaration_form=form,
             )
         )
     return out
@@ -517,11 +528,16 @@ def index_typescript_file(
 ) -> list[tuple[dict, dict, int]]:
     text = abs_path.read_text(encoding="utf-8", errors="replace")
     code = mask_source(rel_path, text)
-    declarations = extract_ts_values(code)
+    declarations = {}
+    forms = {}
     type_symbols = set()
-    for kind, name in TS_EXPORT_TYPE_RE.findall(code):
-        type_symbols.add(name)
-        declarations[name] = kind
+    for pattern in (TS_EXPORT_VALUE_RE, TS_EXPORT_TYPE_RE):
+        for match in pattern.finditer(code):
+            name = match.groups()[-1]
+            forms[name] = export_form(code, match) if name not in declarations else ""
+            declarations[name] = match[1] or match[2]
+            if pattern is TS_EXPORT_TYPE_RE:
+                type_symbols.add(name)
     symbols = list(declarations)
     if not symbols:
         symbols = _typescript_stem_fallback(abs_path.stem)
@@ -551,7 +567,7 @@ def index_typescript_file(
                 min(len(text.splitlines()), 120),
                 roles,
                 weight,
-                declaration_kind=declarations.get(sym, ""),
+                declaration_kind=declarations.get(sym, ""), declaration_form=forms.get(sym, ""),
             )
         )
     return out

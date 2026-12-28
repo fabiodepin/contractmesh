@@ -305,7 +305,7 @@ includes a reason, the primary lines used and `unchecked_citations`.
 | --- | --- |
 | `MAX_SIZE = 40` | Unique constant declaration with a literal or supported arithmetic expression |
 | `size > 40 triggers BatchException` | Matching guard, adjacent throw and any named limit declaration |
-| `Reject size above 40.` or `Rejeitar size acima de 40.` | Matching operand, comparison, throw and any named limit declaration |
+| `Reject size above 40.`, `Rejeitar size acima de 40.` or `Rejeite size acima de 40.` | Matching operand, comparison, throw and any named limit declaration |
 | `Never reject size above 40.` or `Nunca rejeitar size acima de 40.` | A matching rejection contradicts the claim |
 | `size is capped at 40` | Direct `return Math.min(size, …)` and any named limit declaration |
 | `items @Size(max=80)`, `count @Min(1)` or `name @NotBlank` | Annotation, corresponding Java field and any named limit declaration |
@@ -446,6 +446,20 @@ both `text` and `scenario` is invalid.
   TypeScript checks cover a sum against a limit and
   `Math.min(requested, capacity - used)`. Python checks cover
   `min(max(0, count - free) * rate, cap)` in a single return.
+
+The development checkout also checks these operations on concrete inputs.
+
+- Java can round up with `(n + width - 1) / width` and call that helper
+  once to compute unused capacity. Cite both signatures and both returns.
+  With the standard `StandardCharsets` import, `getBytes(StandardCharsets.UTF_8).length`
+  counts bytes. `strip().length()` counts UTF-16 units after stripping.
+- A TypeScript guard can combine a capacity and a ratio, such as
+  `total + incoming > CAP || incoming > 2 * total`. Both operands and
+  both comparisons must be understood, even when the first one rejects.
+- Python can use `divmod` followed by an integer bonus on a remainder
+  threshold. For a pure capped calculation, prose such as
+  `Duas chamadas independentes a fare com 5 viagens cada somam 20 créditos.`
+  applies the free tier and cap separately to each call.
 
 The checker reads source without running the method or the tests.
 Independent review receives the call and citations without the first

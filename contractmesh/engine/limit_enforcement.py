@@ -6,6 +6,7 @@ from collections import Counter
 from typing import NamedTuple
 
 from .integer_literals import go_declarations, integer_expression
+from .python_expressions import rounding_sites
 from .source_mask import mask_source
 
 _NAME = r"[A-Za-z_]\w{0,79}"
@@ -20,7 +21,13 @@ _JAVA_CLASS = re.compile(rf"{_ACCESS}(?:final\s+)?class\s+({_NAME})\s*\{{")
 # The shared literal reader validates the entire initializer, including continued lines.
 _JAVA_FIELD = re.compile(rf"{_ACCESS}static\s+final\s+int\s+({_BOUND})\s*=(?!=)")
 _JAVA_METHOD = re.compile(rf"{_ACCESS}(?:static\s+)?(?:final\s+)?int\s+({_NAME})\s*\(")
-_JAVA_ARG = re.compile(rf"\s*(?:final\s+)?int\s+({_NAME})\s*\)\s*\{{")
+_JAVA_ARG = re.compile(
+    rf"\s*(?:final\s+)?int\s+({_NAME})(?:\s*,\s*(?:final\s+)?boolean\s+({_NAME}))?\s*\)\s*\{{"
+)
+_BONUS = re.compile(
+    rf"(?:final\s+)?int\s+({_NAME})\s*=\s*({_NAME})\s*\?\s*({_NUMBER})\s*:\s*({_NUMBER})\s*;"
+)
+_SELECT = re.compile(rf"({_NAME})\s*===\s*({_NUMBER})\s*\?\s*({_NAME})\s*:\s*({_NAME})")
 _JAVA_RETURN = re.compile(
     rf"return\s+Math\.min\(\s*({_NAME})(?:\s*\+\s*({_NUMBER}))?\s*,\s*"
     rf"({_NAME})(?:\s*\+\s*({_NUMBER}))?\s*\)(?:\s*\+\s*({_NUMBER}))?\s*;"
@@ -36,11 +43,18 @@ _GUARD = re.compile(
 )
 
 
+_GROUP_GUARD = re.compile(
+    rf"if\s+(?:({_NAME})|\(\s*({_NAME})\s*\+\s*({_NUMBER})\s*\))\s*/\s*({_NUMBER})"
+    rf"\s*(>=?)\s*({_BOUND})\s*/\s*\4\s*\{{\s*return\s+\6\s*;?\s*\}}\s*return\s+({_NAME})\s*;?"
+)
+
+
 class _Method(NamedTuple):
     arg: str
     line: int
     body: tuple[str, ...]
     lines: tuple[int, ...]
+    flag: str | None = None
 
 
 class _Source(NamedTuple):
@@ -87,6 +101,7 @@ def _source(path: str, text: str) -> _Source | None:
                 header = (_JAVA_CLASS if java else _CLASS).fullmatch(line)
                 owner = header[1] if header else None
         signature = None
+        flag = None
         if java and depth == 1 and owner:
             if declaration := _JAVA_FIELD.match(line):
                 constants.add((declaration[1], number, owner))
@@ -94,21 +109,22 @@ def _source(path: str, text: str) -> _Source | None:
                 java_methods[owner, method[1]] += 1
                 if arg := _JAVA_ARG.fullmatch(line, method.end()):
                     signature = (owner, method[1], arg[1])
+                    flag = arg[2]
         elif ts and depth == 1 and owner and (m := _TS.fullmatch(line)):
             signature = (owner, m[1], m[2])
         elif go and depth == 0 and (m := _GO.fullmatch(line)):
             signature = m.groups()
         if signature:
-            active = signature
+            active = (*signature, flag)
             body.clear()
             lines.clear()
             start = number
         depth += line.count("{") - line.count("}")
         if active and not signature:
             if depth == method_depth:
-                cls, method, arg = active
+                cls, method, arg, boolean = active
                 key = cls, method
-                methods[key] = (_Method(arg, start, tuple(body), tuple(lines))
+                methods[key] = (_Method(arg, start, tuple(body), tuple(lines), boolean)
                                 if key not in methods and line == "}" else None)
                 active = None
             else:
@@ -123,7 +139,7 @@ def _source(path: str, text: str) -> _Source | None:
     for key, count in java_methods.items():
         if count > 1:
             methods[key] = None
-    shadowed = (ts or java) and bool(re.search(r"\bMath\b(?!\.(?:min|max)\()", code))
+    shadowed = (ts or java) and bool(re.search(r"\bMath\b(?!\.(?:min|max)\s*\()", code))
     if java and re.search(r"\bimport\s+[^;]+\.\*\s*;", code):
         shadowed = True
     return _Source(methods, constants, Counter(re.findall(r"\b[A-Z][A-Z0-9_]+\b", code)), shadowed)
@@ -134,6 +150,7 @@ class _TsClamp(NamedTuple):
     offset: int
     floor: int
     bypass: bool
+    exception: int | None = None
 
 
 def _ts_clamp(method: _Method) -> _TsClamp | None:
@@ -145,9 +162,16 @@ def _ts_clamp(method: _Method) -> _TsClamp | None:
         return None
     expression = ret[1]
     local = None
+    exception = None
     if len(method.body) == 2:
         local = _LOCAL.fullmatch(method.body[0].removesuffix(";").rstrip())
-        if not local or local[1] in {method.arg, "Math"} or expression not in {local[1], method.arg}:
+        if not local or local[1] in {method.arg, "Math"}:
+            return None
+        if selected := _SELECT.fullmatch(expression):
+            if selected[1] != method.arg or selected[3] != method.arg or selected[4] != local[1]:
+                return None
+            exception = int(selected[2])
+        elif expression not in {local[1], method.arg}:
             return None
         expression = local[2]
     floor = _FLOOR.fullmatch(expression)
@@ -164,7 +188,7 @@ def _ts_clamp(method: _Method) -> _TsClamp | None:
     if bound == method.arg or (local and bound == local[1]):
         return None
     offset = int(amount or 0) * (-1 if op == "-" else 1)
-    return _TsClamp(bound, offset, int(floor[1]) if floor else 0, ret[1] == method.arg)
+    return _TsClamp(bound, offset, int(floor[1]) if floor else 0, ret[1] == method.arg, exception)
 
 
 def typescript_limit_shape(text: str, name: str, line: int):
@@ -198,11 +222,18 @@ class _GoGuard(NamedTuple):
     offset: int
     line: int
     early: tuple[tuple[int, int], ...]
+    divisor: int = 1
+    shift: int = 0
+
+    def threshold(self, cap: int) -> int:
+        # The final admitted quotient q covers inputs through (q + 1) * d - 1.
+        quotient = cap // self.divisor + self.offset
+        return (quotient + 1) * self.divisor - 1 - self.shift
 
 
 def _go_guard(method: _Method) -> _GoGuard | None:
     """Collect exact input exceptions before the final guard, in source order."""
-    if len(method.body) > 16 or any(len(line) > 1024 for line in method.body):
+    if not method.body or len(method.body) > 16 or any(len(line) > 1024 for line in method.body):
         return None
     body = "\n".join(method.body)
     early = {}
@@ -213,12 +244,19 @@ def _go_guard(method: _Method) -> _GoGuard | None:
         # Keep the first reachable branch and its line, even after blank lines.
         early.setdefault(int(match[2]), method.lines[body.count("\n", 0, pos)])
         pos = match.end()
+    line = method.lines[body.count("\n", 0, pos)]
+    if groups := _GROUP_GUARD.fullmatch(body, pos):
+        arg, shifted, adjustment, divisor, op, name, returned = groups.groups()
+        if (not int(divisor) or (arg or shifted) != method.arg or returned != method.arg
+                or name == method.arg):
+            return None
+        return _GoGuard(name, -int(op == ">="), line, tuple(early.items()), int(divisor), int(adjustment or 0))
     guard = _GUARD.fullmatch(body, pos)
     if not guard or guard[1] != method.arg or guard[3] == method.arg:
         return None
     # x > cap + k passes through cap + k, while >= passes through one less.
     offset = int(guard[4] or 0) - (guard[2] == ">=")
-    return _GoGuard(guard[3], offset, method.lines[body.count("\n", 0, pos)], tuple(early.items()))
+    return _GoGuard(guard[3], offset, line, tuple(early.items()))
 
 
 def _java_clamp(method: _Method) -> tuple[str, int, int] | None:
@@ -245,13 +283,17 @@ class _Return(NamedTuple):
     floor: int = 0
     passthrough: int | None = None
     early: tuple[tuple[int, int], ...] = ()
+    round_input: int = 1
+    round_result: int = 1
 
     def at(self, value: int) -> int:
         if self.cap is None:
             return value
         if self.passthrough is not None:
             return value if value <= self.passthrough else self.cap
-        return max(self.floor, min(value + self.inside, self.cap) + self.outside)
+        rounded = (value + self.round_input - 1) // self.round_input * self.round_input
+        result = max(self.floor, min(rounded + self.inside, self.cap) + self.outside)
+        return (result + self.round_result - 1) // self.round_result * self.round_result
 
 
 def _domain(result: dict, ranges: dict) -> tuple[int, int | None] | None:
@@ -302,6 +344,8 @@ def check_return(use: dict, limit: int, ranges: dict) -> dict:
             result["potential_conflict"] = True
             result["line"] = exceptions.get(value, result["line"])
             result["counterexample"] = {"input": value, "returned": returned}
+            if "condition" in result:
+                result["counterexample"]["condition"] = result["condition"]
             break
     return result
 
@@ -352,8 +396,52 @@ def _local_cap(left: _Method, right: _Method, name: str) -> int | None:
     return integer_expression("method.ts", local[2].strip())
 
 
+def _conditional_bonus(method: _Method, name: str, cap: int) -> dict | None:
+    """A nonnegative addition is monotone on either side of the clamp."""
+    if not method.flag or len(method.body) != 2 or any(len(line) > 1024 for line in method.body):
+        return None
+    assignment = _BONUS.fullmatch(method.body[0])
+    if not assignment:
+        return None
+    local, flag, yes, no = assignment.groups()
+    if flag != method.flag or len({name, local, flag, method.arg, "Math"}) != 5:
+        return None
+    # The larger branch attains the maximum for every input. Require one
+    # standalone read after '+', so the local cannot act as another bound.
+    chosen = int(yes) >= int(no)
+    amount = yes if chosen else no
+    expression, count = re.subn(rf"\+\s*{local}\b", "+ " + amount, method.body[1])
+    if count != 1:
+        return None
+    clamp = _java_clamp(method._replace(body=(expression,)))
+    if not clamp or clamp[0] != name:
+        return None
+    return {"condition": {flag: chosen}, "binding_line": method.line, "line": method.lines[1],
+            "return_check": _Return(cap, clamp[1], clamp[2])}
+
+
+def _rounding_changes(before: str, after: str, old: dict, new: dict) -> dict:
+    baseline = rounding_sites(before, old)
+    current = rounding_sites(after, new) if baseline else {}
+    changes = {}
+    for key, (line, original) in baseline.items():
+        if original or key not in current:
+            continue
+        owner, method, arg, name = key
+        end, rounding = current[key]
+        if rounding:
+            position, step = rounding
+            changes[name] = {"owner": owner, "method": method, "baseline_line": line, "line": end,
+                             "rounding": {"position": position, "multiple": step},
+                             "return_check": _Return(new[name][0], round_input=step if position == "input" else 1,
+                                                     round_result=step if position == "result" else 1)}
+    return changes
+
+
 def enforcement_changes(path: str, before: str, after: str, old: dict, new: dict) -> dict:
     """Match a unique, previously enforced module constant to the same method in the PR."""
+    if path.endswith(".py") and old and new:
+        return _rounding_changes(before, after, old, new)
     ts = path.endswith(".ts")
     if not old or not path.endswith((".ts", ".go", ".java")):
         return {}
@@ -380,12 +468,12 @@ def enforcement_changes(path: str, before: str, after: str, old: dict, new: dict
             name = original[0]
         elif ts:
             prior = _ts_clamp(left)
-            if not prior or prior.bypass or prior.offset:
+            if not prior or prior.bypass or prior.offset or prior.exception is not None:
                 continue
             name, floor = prior.name, prior.floor
         else:
             guard = _go_guard(left)
-            if not guard or guard.offset > 0 or guard.early:
+            if not guard or guard.offset > 0 or guard.early or guard.divisor != 1 or guard.shift:
                 continue
             name = guard.name
         if name not in old or base.mentions[name] != mentions:
@@ -408,14 +496,20 @@ def enforcement_changes(path: str, before: str, after: str, old: dict, new: dict
                                      "binding_value": value, "return_check": _Return(value, floor=floor)}
             continue
         binding = (name, new[name][1], field_owner)
-        if (right and right.arg == left.arg and right.body == left.body and not head.shadowed_math
-                and (not java or (binding in head.constants and head.mentions[name] == mentions))):
+        if (right and right.arg == left.arg and right.flag == left.flag and not head.shadowed_math
+                and (not java or (binding in head.constants and head.mentions[name] == mentions))
+                and (right.body == left.body or left.flag and
+                     re.findall(r"\w+|\S", " ".join(left.body)) == re.findall(r"\w+|\S", " ".join(right.body)))):
             continue
         change = {"owner": owner, "method": method, "baseline_line": left.line,
                   "line": right.line if right else new[name][1]}
         changes[name] = change
-        if (not right or right.arg != left.arg or head.shadowed_math
+        if (not right or right.arg != left.arg or right.flag != left.flag or head.shadowed_math
                 or binding not in head.constants):
+            continue
+        if java and right.flag:
+            if head.mentions[name] == mentions and (bonus := _conditional_bonus(right, name, new[name][0])):
+                change.update(bonus)
             continue
         direct = (len(right.body) == 1 and head.mentions[name] == 1
                   and re.fullmatch(rf"return\s+{re.escape(right.arg)}\s*;?", right.body[0]))
@@ -434,9 +528,12 @@ def enforcement_changes(path: str, before: str, after: str, old: dict, new: dict
                 change.update(binding_line=right.line, line=right.lines[-1])
             effective = new[name][0] + cap.offset
             if effective >= 0:
-                change["return_check"] = _Return(None if cap.bypass else effective, floor=cap.floor)
+                early = ((cap.exception, change["line"]),) if cap.exception is not None else ()
+                change["return_check"] = _Return(None if cap.bypass else effective, floor=cap.floor, early=early)
         elif (guard := _go_guard(right)) and guard.name == name:
             value = new[name][0]
             change["line"] = guard.line
-            change["return_check"] = _Return(value, passthrough=value + guard.offset, early=guard.early)
+            if guard.divisor != 1 or guard.shift:
+                change["division"] = {"divisor": guard.divisor, "shift": guard.shift}
+            change["return_check"] = _Return(value, passthrough=guard.threshold(value), early=guard.early)
     return changes

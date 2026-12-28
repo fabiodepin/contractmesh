@@ -43,7 +43,7 @@ def _claim(text: str, *, java: bool):
     if m := re.fullmatch(rf"({_ACCESS})\s*({_OPERATOR})\s*({_NUMBER}) (?:triggers|lança) ({_NAME})", text):
         return "guard", m[1], m[2], int(m[3]), m[4]
     if m := re.fullmatch(
-            rf"(?:[Rr]eject|[Rr]ejeitar) ({_ACCESS}) (above|below|acima de|abaixo de) ({_NUMBER})", text):
+            rf"(?:[Rr]eject|[Rr]ejeit(?:ar|e)) ({_ACCESS}) (above|below|acima de|abaixo de) ({_NUMBER})", text):
         return "guard", m[1], _DIRECTIONS[m[2]], int(m[3]), None
     if m := re.fullmatch(
             rf"(?:[Nn]ever|[Dd]o not) reject ({_ACCESS}) (above|below) ({_NUMBER})", text):
@@ -256,7 +256,8 @@ def verify_rules(rules: list[dict], primary: dict, lines: list[str], *, source: 
         if primary["kind"] == "test":
             status, reason, evidence = _UNKNOWN, "test_only", []
         elif case and (checked := check_scenario(
-                case, primary["path"], lines, cited, constants if structured else definitions, source,
+                case, primary["path"], lines, cited, constants if structured or type(case.expected) is int else definitions,
+                source,
                 structured=structured)):
             status, reason, evidence, example = checked
         elif structured:
@@ -273,7 +274,7 @@ def verify_rules(rules: list[dict], primary: dict, lines: list[str], *, source: 
             result["origin"] = "agent"
         if example:
             result["example"] = example
-            for key in ("utf16_units", "code_points"):
+            for key in ("utf16_units", "code_points", "utf8_bytes"):
                 if key in example:
                     result[key] = example[key]
         if bounds:
