@@ -189,6 +189,21 @@ following uses in the original method.
   equality checks before the guard. For `if n == 97 { return n }`,
   checking 81 alone would miss the bypass. The checker also evaluates 97
   and cites the matching branch if it produces a counterexample.
+- **Python (unreleased)** recognizes an instance method that returns
+  `min(requested, MAX_ROWS)` or `min(MAX_ROWS, requested)`. It matches
+  the same class, method and parameter in the PR even when the new return
+  no longer reads the constant. The method must have a single return,
+  one parameter after `self` (unannotated or `int`), no decorators and
+  an unshadowed built-in `min`. The baseline needs a single read of a
+  module constant declared before the class.
+
+  With a confirmed maximum of 500, lowering `MAX_ROWS` to 400 while
+  replacing the return with `return requested` admits a request of 501
+  unless the documented input range excludes it. The report checks the
+  declaration and the return independently. Keeping the original clamp
+  still satisfies the maximum. Replacing it with `return adjust(requested)`
+  leaves an `unsupported_enforcement` gap. Even if the declaration passes,
+  the result is `review` with partial coverage.
 
 The checker also follows these operations on a previously capped value.
 

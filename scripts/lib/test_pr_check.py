@@ -98,6 +98,8 @@ class InlineLimitTests(unittest.TestCase):
 
 
 class EnforcementTests(unittest.TestCase):
+    PY = ("MAX_COUNT = 40\nclass PageService:\n"
+          "    def take(self, size: int):\n        return min(size, MAX_COUNT)\n")
     TS = ("export const MAX_COUNT = 40;\nexport class PageService {\n"
           "  take(size: number) {\n    return Math.min(size, MAX_COUNT);\n  }\n}\n")
     GO = ("package app\nconst MAX_COUNT = 40\ntype PageService struct{}\n"
@@ -108,6 +110,8 @@ class EnforcementTests(unittest.TestCase):
         path = "src.go" if before.startswith("package app") else "src.ts"
         if "static final" in before:
             path = "src.java"
+        if "class PageService:" in before:
+            path = "src.py"
         docs = [{"kind": "code_anchor", "id": "anchor", "path": path, "symbol": symbol,
                  "related_doc_ids": ["contract"]},
                 {"kind": "contract", "id": "contract", "path": "rule.md", "trust_level": trust}]
@@ -321,6 +325,7 @@ class EnforcementTests(unittest.TestCase):
 
     def test_counterexamples_must_fit_the_request_domain_in_the_matching_section(self):
         for before, after in (
+            (self.PY, self.PY.replace("min(size, MAX_COUNT)", "size")),
             (self.TS, self.TS.replace("Math.min(size, MAX_COUNT)", "size")),
             (self.GO, self.GO.replace("size > MAX_COUNT", "size > MAX_COUNT + 1")),
             (self.JAVA, self.JAVA.replace("Math.min(size, MAX_COUNT)", "size")),
@@ -337,6 +342,53 @@ class EnforcementTests(unittest.TestCase):
                         self.assertEqual(item["potential_conflict"], high == 41)
                         self.assertEqual(item.get("counterexample"),
                                          {"input": 41, "returned": 41} if high == 41 else None)
+
+    def test_python_direct_return_requires_an_unambiguous_original_cap(self):
+        bypass = self.PY.replace("min(size, MAX_COUNT)", "size")
+        for opts in ({"trust": "draft"}, {"symbol": "OtherService"},
+                     {"rule": "Minimum 40"}, {"rule": "Maximum 50"}):
+            with self.subTest(opts=opts):
+                self.assertFalse(self.check(self.PY, bypass, **opts)[0])
+        for before in (
+            "from custom import min\n" + self.PY,
+            "from custom import *\n" + self.PY,
+            self.PY.replace("def take", "@wrapper\n    def take"),
+            self.PY.replace("size: int", "size: str"),
+            self.PY.replace("return min", "return custom.min"),
+            self.PY.replace("return min", "return max"),
+            self.PY.replace("min(size", "min(other"),
+            self.PY + "log(MAX_COUNT)\n",
+        ):
+            with self.subTest(before=before):
+                self.assertFalse(self.check(before, bypass)[0])
+
+    def test_python_unknown_replacement_is_a_gap_even_when_the_limit_changes(self):
+        lowered = self.PY.replace("= 40", "= 35")
+        direct = lowered.replace("min(size, MAX_COUNT)", "size")
+        for after in (
+            lowered.replace("min(size, MAX_COUNT)", "adjust(size)"),
+            lowered.replace("min(size, MAX_COUNT)", "min(size, MAX_COUNT) + bonus"),
+            direct.replace("return size", "size = adjust(size)\n        return size"),
+            direct.replace("size: int", "size: str"),
+            direct.replace("def take", "@wrapper\n    def take"),
+            direct.replace("def take", "def other"),
+            direct.replace("return size", "return self.size"),
+            direct + "    def take(self, size):\n        return 0\n",
+            "from helpers import *\n" + direct,
+        ):
+            with self.subTest(after=after):
+                checks, gaps = self.check(self.PY, after)
+                self.assertFalse(checks)
+                gap, = gaps
+                self.assertEqual((gap["reason"], gap["method"], gap["baseline_line"]),
+                                 ("unsupported_enforcement", "take", 4))
+        for safe in (lowered, lowered.replace("min(size, MAX_COUNT)", "min(MAX_COUNT, size)"),
+                     lowered.replace("return min", "# comment\n        return min"),
+                     "MAX_COUNT = 40\n" + lowered,
+                     lowered + "    def current_limit(self):\n        return MAX_COUNT\n",
+                     lowered + "    def other(self, size):\n        return size\n"):
+            with self.subTest(safe=safe):
+                self.assertEqual(self.check(self.PY, safe), ([], []))
 
     def test_uncertain_request_domain_leaves_a_gap_instead_of_guessing_an_input(self):
         after = self.TS.replace("Math.min(size, MAX_COUNT)", "size")
@@ -1868,6 +1920,50 @@ public class OrdersController {
             for output in (text, markdown_report(report)):
                 self.assertIn("5 (via local at 4)", output)
                 self.assertNotIn("bound = FETCH_CAP", output)
+
+    def test_python_removed_cap_is_independent_of_the_constant_and_contract_edits(self):
+        source = ("MAX_ITEMS = 80\nclass ExampleService:\n    def take(self, n):\n"
+                  "        return min(n, MAX_ITEMS)\n")
+        self.write(CODE, source)
+        base = self.commit()
+        self.git("branch", "-f", "main", base)
+        rule = self.read(RULE)
+        for limit, edit_rule in ((80, False), (60, False), (60, True)):
+            with self.subTest(limit=limit, edit_rule=edit_rule):
+                self.write(CODE, source.replace("= 80", f"= {limit}").replace(
+                    "return min(n, MAX_ITEMS)", "# no cap\n        return n"))
+                if edit_rule:
+                    self.write(RULE, rule.replace("Maximum 80", "Maximum 60"))
+                self.commit()
+                report = self.check(fail_on_conflict=True)
+                self.assertEqual((report["status"], report["potential_conflicts"]), ("blocked", 1))
+                self.assertEqual(len(report["code_limits"]), int(limit != 80))
+                item, = report["limit_enforcement"]
+                self.assertEqual((item["owner"], item["method"], item["name"]),
+                                 ("ExampleService", "take", "MAX_ITEMS"))
+                self.assertEqual((item["baseline_line"], item["line"], item["limit"]), (4, 5, 80))
+                self.assertEqual(item["evidence"]["path"], RULE)
+                self.assertEqual(item["counterexample"], {"input": 81, "returned": 81})
+                self.assertIn("input 81 returns 81", markdown_report(report))
+        self.assertEqual(self.check()["status"], "review")
+        exit_code, output = self.cli("--fail-on-conflict")
+        self.assertEqual(exit_code, 1)
+        self.assertIn("input 81 returns 81", output)
+
+    def test_python_unknown_return_prevents_an_unqualified_pass(self):
+        source = ("MAX_ITEMS = 80\nclass ExampleService:\n    def take(self, n):\n"
+                  "        return min(n, MAX_ITEMS)\n")
+        self.write(CODE, source)
+        base = self.commit()
+        self.write(CODE, source.replace("= 80", "= 60").replace("min(n, MAX_ITEMS)", "adjust(n)"))
+        self.commit()
+        report = check_pull_request(self.root, base, fail_on_conflict=True)
+        self.assertEqual((report["status"], report["coverage"]["status"]), ("review", "partial"))
+        self.assertEqual((report["comparisons"], report["potential_conflicts"]), (1, 0))
+        self.assertEqual(report["coverage"]["paths"][0]["checks"], ["code_limit"])
+        gap, = report["coverage"]["paths"][0]["gaps"]
+        self.assertEqual((gap["reason"], gap["line"], gap["evidence"]["path"]),
+                         ("unsupported_enforcement", 4, RULE))
 
     def test_python_rounding_before_and_after_the_limit(self):
         source = ("MAX_ITEMS = 80\nclass ExampleService:\n    def take(self, size: int):\n"

@@ -6,7 +6,7 @@ from collections import Counter
 from typing import NamedTuple
 
 from .integer_literals import go_declarations, integer_expression
-from .python_expressions import rounding_sites
+from .python_expressions import limit_returns
 from .source_mask import mask_source
 
 _NAME = r"[A-Za-z_]\w{0,79}"
@@ -420,28 +420,35 @@ def _conditional_bonus(method: _Method, name: str, cap: int) -> dict | None:
             "return_check": _Return(cap, clamp[1], clamp[2])}
 
 
-def _rounding_changes(before: str, after: str, old: dict, new: dict) -> dict:
-    baseline = rounding_sites(before, old)
-    current = rounding_sites(after, new) if baseline else {}
+def _python_changes(before: str, after: str, old: dict, new: dict) -> dict:
+    # Match by method because removing the cap also removes the read of the constant.
+    baseline = {key: site for key, site in limit_returns(before, old).items()
+                if not site.rounding and site.name in new}
+    current = limit_returns(after, new, baseline) if baseline else {}
     changes = {}
-    for key, (line, original) in baseline.items():
-        if original or key not in current:
+    for key, original in baseline.items():
+        owner, method = key
+        name = original.name
+        site = current.get(key)
+        if site and site.kind == "clamp" and not site.rounding:
             continue
-        owner, method, arg, name = key
-        end, rounding = current[key]
-        if rounding:
-            position, step = rounding
-            changes[name] = {"owner": owner, "method": method, "baseline_line": line, "line": end,
-                             "rounding": {"position": position, "multiple": step},
-                             "return_check": _Return(new[name][0], round_input=step if position == "input" else 1,
-                                                     round_result=step if position == "result" else 1)}
+        change = {"owner": owner, "method": method, "baseline_line": original.line,
+                  "line": site.line if site else new[name][1]}
+        changes[name] = change
+        if site and site.kind == "direct":
+            change["return_check"] = _Return(None)
+        elif site and site.rounding:
+            position, step = site.rounding
+            change["rounding"] = {"position": position, "multiple": step}
+            change["return_check"] = _Return(new[name][0], round_input=step if position == "input" else 1,
+                                             round_result=step if position == "result" else 1)
     return changes
 
 
 def enforcement_changes(path: str, before: str, after: str, old: dict, new: dict) -> dict:
     """Match a unique, previously enforced module constant to the same method in the PR."""
     if path.endswith(".py") and old and new:
-        return _rounding_changes(before, after, old, new)
+        return _python_changes(before, after, old, new)
     ts = path.endswith(".ts")
     if not old or not path.endswith((".ts", ".go", ".java")):
         return {}
