@@ -35,7 +35,7 @@ account, API key, AI model or access to your project's files.
 
 From the root of the ContractMesh checkout, run
 `uv run --no-project docs/examples/pr_demo.py`. If you already have Python
-3.10+ and the ContractMesh 0.5.0 CLI on your PATH, you can also run
+3.10+ and the ContractMesh 0.5.0 or 0.5.1 CLI on your PATH, you can also run
 `python3 docs/examples/pr_demo.py` without uv.
 
 </details>

@@ -32,7 +32,7 @@ Open your project in your IDE and paste this prompt. You can start with
 just code and tests. Your agent can use the CLI before you configure MCP.
 
 ```text
-Set up ContractMesh 0.5.0 or later. If missing, use pipx install "contractmesh[mcp]".
+Set up ContractMesh 0.5.1 or later. If missing, use pipx install "contractmesh[mcp]".
 Upgrade an older pipx install with pipx upgrade contractmesh.
 Run contractmesh self check. Preserve existing files.
 Only run contractmesh init --here if contractmesh.yml is missing.
@@ -51,7 +51,7 @@ pipx install "contractmesh[mcp]"
 contractmesh self check
 ```
 
-[Upgrading from 0.4.0?](#upgrade-from-040) Keep your existing configuration.
+[Upgrading from 0.5.0 or 0.4.0?](#upgrade-to-051) Keep your existing configuration.
 
 ## Try the demo
 
@@ -391,11 +391,11 @@ review and verification tools.
 - [Contributing and local development](CONTRIBUTING.md) and [release validation](docs/release-checklist.md)
 - [Roadmap](ROADMAP.md) and [release notes](RELEASE_NOTES.md)
 
-### Upgrade from 0.4.0
+### Upgrade to 0.5.1
 
 Run `pipx upgrade contractmesh` once. Keep your existing configuration.
 From each workspace root, run the following commands and then restart
-your MCP server so the client can discover the new tools.
+your MCP server. Rebuilding picks up Python tests next to source files.
 
 ```bash
 contractmesh sync --force

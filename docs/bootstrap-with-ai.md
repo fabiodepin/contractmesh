@@ -73,7 +73,7 @@ Grouping is a navigation aid. A single file can contain unrelated rules.
 | Multiple checks in one test | 5 |
 | Companion test with enforcement in the source file | 5 |
 | Java test mentions the linked `Class.MAX_NAME` or `Class.MIN_NAME` | 10 |
-| Python assertion calls a method linked to a limit (unreleased) | 10 |
+| Python assertion calls a method linked to a limit (0.5.1) | 10 |
 | Optional Git history shows at least three focused changes to the group file | 5 |
 | Optional Git history links a test that also mentions the implementation symbol | 10 |
 
@@ -95,9 +95,9 @@ For example, use `contractmesh bootstrap --agent --repo api --focus MAX_SIZE`
 or `bootstrap_review(repo="api", focus="MAX_SIZE")`. Ask your agent to check
 the boundary at and above the limit, find exceptions and identify missing tests.
 
-## Python pagination example (unreleased)
+## Python pagination example (0.5.1)
 
-After upgrading, rebuild the index with `contractmesh sync`. Consider
+After upgrading, rebuild the index with `contractmesh sync --force`. Consider
 `src/catalog.py` and its test in `tests/test_catalog.py` or
 `src/test_catalog.py`.
 

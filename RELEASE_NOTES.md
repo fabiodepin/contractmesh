@@ -1,5 +1,28 @@
 # ContractMesh Release Notes
 
+## v0.5.1
+
+### Python limits in pull requests and draft contracts
+
+- [PR checks](docs/pull-requests.md#changes-to-limit-enforcement) now
+  flag a direct return that bypasses a previously enforced Python maximum,
+  even if the PR also lowers the constant. An unsupported replacement
+  leaves a coverage gap for review.
+- [Bootstrap](docs/bootstrap-with-ai.md#python-pagination-example-051)
+  links simple Python pagination tests to the method and constant they
+  exercise. It preserves distinct assertion lines for repeated results
+  and finds tests under `src/` as well as in mirrored test directories.
+- Draft previews can check a cited call such as `page_size(501)` against
+  a simple `min` expression. A supported example still needs human review.
+- The [reproducible PR demo](docs/pr-demo.md) shows why a change to the
+  contract itself can require review even when CI passes.
+
+### Upgrade
+
+Run `pipx upgrade contractmesh`, then `contractmesh sync --force` and
+`contractmesh check` in each workspace. Restart your MCP server. Existing
+contracts and index policies can stay in place.
+
 ## v0.5.0
 
 ### See what was checked and what still needs review

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "contractmesh"
-version = "0.5.0"
-description = "Trust-aware engineering knowledge layer for AI agents."
+version = "0.5.1"
+description = "Local CLI and MCP server for checking pull requests against Markdown contracts and finding regression tests."
 dynamic = ["readme"]
 requires-python = ">=3.10"
 license = "Apache-2.0"

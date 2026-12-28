@@ -5,7 +5,7 @@ against those rules and decide which behavior to preserve. The
 [release notes](RELEASE_NOTES.md) record what changed in each version.
 Plans below can change as teams use the tools.
 
-## Available in 0.5.0
+## Available in 0.5.1
 
 | When | What you can do |
 | --- | --- |

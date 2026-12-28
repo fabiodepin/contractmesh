@@ -45,7 +45,7 @@ tests, follow the [demo](../README.md#try-the-demo).
 ## Generate settings
 
 The PyPI package includes `contractmesh mcp config` from version 0.4.0.
-For an older installation, [upgrade ContractMesh](../README.md#upgrade-from-040)
+For an older installation, [upgrade ContractMesh](../README.md#upgrade-to-051)
 or use the [manual configuration](#manual-configuration).
 
 Run the command for your client inside the initialized workspace. It prints

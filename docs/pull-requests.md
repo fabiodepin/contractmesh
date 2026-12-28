@@ -189,7 +189,7 @@ following uses in the original method.
   equality checks before the guard. For `if n == 97 { return n }`,
   checking 81 alone would miss the bypass. The checker also evaluates 97
   and cites the matching branch if it produces a counterexample.
-- **Python (unreleased)** recognizes an instance method that returns
+- **Python (0.5.1)** recognizes an instance method that returns
   `min(requested, MAX_ROWS)` or `min(MAX_ROWS, requested)`. It matches
   the same class, method and parameter in the PR even when the new return
   no longer reads the constant. The method must have a single return,
@@ -408,7 +408,7 @@ policy. They pin the CLI to the same release from PyPI and require no
 ContractMesh repository variables.
 
 ```bash
-python -I -m pip install --no-deps "contractmesh==0.5.0"
+python -I -m pip install --no-deps "contractmesh==0.5.1"
 ```
 
 - **GitHub Actions.** Copy [the workflow](examples/github-contractmesh.yml)
