@@ -73,6 +73,7 @@ Grouping is a navigation aid. A single file can contain unrelated rules.
 | Multiple checks in one test | 5 |
 | Companion test with enforcement in the source file | 5 |
 | Java test mentions the linked `Class.MAX_NAME` or `Class.MIN_NAME` | 10 |
+| Python assertion calls a method linked to a limit (unreleased) | 10 |
 | Optional Git history shows at least three focused changes to the group file | 5 |
 | Optional Git history links a test that also mentions the implementation symbol | 10 |
 
@@ -93,6 +94,50 @@ each. Check omission counts and read the files before making a proposal.
 For example, use `contractmesh bootstrap --agent --repo api --focus MAX_SIZE`
 or `bootstrap_review(repo="api", focus="MAX_SIZE")`. Ask your agent to check
 the boundary at and above the limit, find exceptions and identify missing tests.
+
+## Python pagination example (unreleased)
+
+After upgrading, rebuild the index with `contractmesh sync`. Consider
+`src/catalog.py` and its test in `tests/test_catalog.py` or
+`src/test_catalog.py`.
+
+```python
+MAX_ROWS = 500
+
+class Catalog:
+    def page_size(self, requested):
+        return min(requested, MAX_ROWS)
+```
+
+```python
+from catalog import Catalog
+
+def test_page_size():
+    catalog = Catalog()
+    assert catalog.page_size(500) == 500
+    result = catalog.page_size(501)
+    assert result == 500
+```
+
+With `src` on the Python import path, the first check exercises the
+boundary. Only the second distinguishes the cap from returning the input.
+Bootstrap preserves both assertion lines, even if the test reuses a result
+variable. It also recognizes `self.assertEqual`. The review group's
+`bound_links` records the method, argument, expected value and call site.
+These are static observations. Run the project's tests separately.
+
+The association requires a matching module, imported class and method.
+It supports absolute `from` imports, a local instance created without
+arguments, straight-line assignments and a single nonnegative integer
+argument. Ambiguous indexed modules, dynamic dispatch and complex control
+flow can leave tests unlinked. The method must use a simple unshadowed
+`min` with a module-level maximum. Either operand order works.
+
+To check the second example in a draft, use a structured scenario with
+method `page_size`, arguments `{"requested": 501}` and expected value
+`500`. Cite the constant, method signature, return and test assertion.
+The preview evaluates that specific input and keeps the rule in draft
+for human review.
 
 ## Local Git history
 

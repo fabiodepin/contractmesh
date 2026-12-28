@@ -824,7 +824,7 @@ def collect_python_tests(workspace: Path, repo_path: str) -> list[Path]:
     found: set[Path] = set()
     if not base.is_dir():
         return []
-    for pattern in ("tests/**/*.py", "test/**/*.py", "test_*.py"):
+    for pattern in ("tests/**/*.py", "test/**/*.py", "test_*.py", "src/**/test_*.py"):
         for p in base.glob(pattern):
             if not p.is_file():
                 continue

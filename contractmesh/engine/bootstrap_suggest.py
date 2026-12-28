@@ -155,7 +155,7 @@ def suggest_bootstrap(
         d["repo"], d["evidence"][0]["path"],
         d["evidence"][0]["line"], d["id"],
     ))
-    groups = review_groups(contracts)
+    groups = review_groups(contracts, policy.repo_paths if contracts else {}, indexed_paths=files.keys())
     history = None
     if history_limit:
         history = add_history(workspace, policy, contracts, groups, history_limit, test_sources)

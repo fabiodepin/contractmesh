@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 from typing import NamedTuple
 
+from .bootstrap_python import CallEvidence, tested_calls
+from .python_expressions import limit_returns
 from .build_structural_graph import FIELD_SERVICE
 from .integer_literals import Assignment
 from .java_ranges import clamps
@@ -20,7 +22,7 @@ class Evidence(NamedTuple):
 class Candidate(NamedTuple):
     kind: str
     title: str
-    evidence: tuple[Evidence, ...]
+    evidence: tuple[Evidence | CallEvidence, ...]
 
 
 # Restrict rendered expressions to identifiers, simple accessors and literal bounds.
@@ -110,10 +112,12 @@ def _test_bodies(path: str, lines: list[str]):
         yield start[1], first, end
 
 
-def _tests(path: str, lines: list[str]):
+def _tests(path: str, lines: list[str], raw: str):
     """Pair each test with concrete expectations in its own body."""
+    calls = tested_calls(raw) if path.endswith(".py") else {}
     for name, first, end in _test_bodies(path, lines):
         checks: dict[str, int] = {}
+        locations = set()
         for i in range(first, end):
             if path.endswith(".go"):
                 guard = _GO_FAIL.match(lines[i])
@@ -124,9 +128,18 @@ def _tests(path: str, lines: list[str]):
                         checks.setdefault(f"{guard[1]} {op} {guard[3]}", i + 1)
             elif expected := _assertion(lines[i]):
                 checks.setdefault(expected, i + 1)
+                if path.endswith(".py"):
+                    locations.add(i + 1)
+        observations = calls.get(first + 1, ())
+        locations.update(checks.values())
+        for call in observations:
+            label = f"{call.symbol}({call.argument}) == {call.expected}"
+            checks.setdefault(label, call.line)
+            locations.add(call.line)
         if checks:
             refs = [Evidence("test", name, first + 1)]
-            refs.extend(Evidence("assertion", name, n) for n in checks.values())
+            refs.extend(Evidence("assertion", name, n) for n in sorted(locations))
+            refs.extend(observations)
             if path.endswith(".java"):
                 refs.extend(Evidence("test_reference", m[0], i + 1)
                             for i in range(first, end) for m in _TEST_BOUND.finditer(lines[i]))
@@ -182,6 +195,16 @@ def _implementation(path: str, lines: list[str], symbol: str | None, services: s
             usable = entry.constant and entry.value is not None and entry.name not in limits
             limits[entry.name] = entry if usable else None
     used = set()
+    if path.endswith(".py") and limits:
+        caps = {name: (entry.value, entry.lines[0]) for name, entry in limits.items()
+                if entry and name.startswith("MAX_")}
+        for (owner, method), site in limit_returns(raw, caps).items():
+            if site.rounding:
+                continue
+            entry = limits[site.name]
+            used.add(site.name)
+            yield Candidate("limit", f"{site.name} ({entry.value}) caps {owner}.{method}",
+                            (*_constant_refs(entry), Evidence("clamp", f"{owner}.{method}", site.line)))
     if path.endswith(".java"):
         for candidate in _annotations(lines, limits):
             used.update(e.symbol for e in candidate.evidence if e.kind == "constant")
@@ -260,6 +283,6 @@ def extract(path: str, raw: str, symbol: str | None, is_test: bool, services: se
             return
     lines = masked_lines(path, raw)
     if is_test:
-        yield from _tests(path, lines)
+        yield from _tests(path, lines, raw)
     else:
         yield from _implementation(path, lines, symbol, services, raw)

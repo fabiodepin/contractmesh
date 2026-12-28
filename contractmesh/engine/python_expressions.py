@@ -105,7 +105,7 @@ def limit_returns(
     if not tree:
         return {}
     writes = Counter(python_binding(n) for n in ast.walk(tree))
-    if writes["*"] or writes["min"]:
+    if writes["*"] or writes["min"] or writes["__builtins__"]:
         return {}
     reads = Counter(n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load))
     declarations = defaultdict(list)

@@ -74,7 +74,7 @@ def _packet(group: dict, report: dict, sources: dict[str, bytes]) -> dict:
                         [hashlib.sha256(sources[path]).hexdigest() for path in paths]])
     observations = [
         {"id": item["id"], "kind": item["kind"], "title": item["title"][:240],
-         "locations": [f"{ids[e['path']]}:{e['line']}" for e in item["evidence"][:6]]}
+         "locations": [f"{ids[e['path']]}:{e['line']}" for e in item["evidence"][:6] if e["kind"] != "tested_call"]}
         for item in items[:15]
     ]
     return {

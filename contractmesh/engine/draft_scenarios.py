@@ -368,6 +368,14 @@ def _python(case, source, cited, read, used):
     if not _call(call, "min"):
         return None
     product, cap = call.args
+    if isinstance(cap, ast.Name) and cap.id == param:
+        product, cap = cap, product
+    if isinstance(product, ast.Name) and product.id == param and case.calls == 1:
+        ceiling = bound(cap)
+        if ceiling is None:
+            return None
+        used.update((fn.lineno, fn.end_lineno))
+        return {"method": fn.name, "maximum": ceiling, "returned": min(count, ceiling)}
     if not isinstance(product, ast.BinOp) or not isinstance(product.op, ast.Mult) or not _call(product.left, "max"):
         return None
     zero, diff = product.left.args

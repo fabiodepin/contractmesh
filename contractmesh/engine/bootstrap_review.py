@@ -56,13 +56,24 @@ def _bound_links(path: str, items: list[dict]) -> list[dict]:
                 e["line"] for e in item["evidence"] if e["kind"] == _USAGE[item["kind"]]
             )
     refs = defaultdict(list)
+    methods = {e["symbol"]: bound["symbol"] for item in items if item["kind"] == "limit"
+               for bound in _bounds(item) for e in item["evidence"] if e["kind"] == "clamp"}
+    calls = defaultdict(list)
     for item in items:
         for e in item["evidence"]:
+            if e["kind"] == "tested_call" and e["symbol"] in methods:
+                calls[methods[e["symbol"]]].append({
+                    "path": e["path"], "line": e["line"], "candidate_id": item["id"],
+                    "call_line": e["call_line"], "argument": e["argument"], "expected": e["expected"],
+                    "method": e["symbol"],
+                })
             if e["kind"] == "test_reference":
                 refs[e["symbol"]].append({"path": e["path"], "line": e["line"], "candidate_id": item["id"]})
     links = []
     for (line, name), lines in sorted(sites.items()):
         matches = refs.get(f"{PurePosixPath(path).stem}.{name}", [])
+        if path.endswith(".py"):
+            matches = calls[name]
         links.append({"symbol": name, "declaration_line": line, "usage_lines": sorted(lines),
                       "test_references": sorted(matches, key=lambda r: (r["path"], r["line"], r["candidate_id"]))})
     return links
@@ -81,7 +92,9 @@ def _priority(items: list[dict], kinds: set[str], links: list[dict]) -> dict:
         if any(len(link["usage_lines"]) > 1 for link in links):
             signals["bound_used_at_multiple_sites"] = 10
         if any(link["test_references"] for link in links):
-            signals["test_mentions_bound"] = 10
+            key = "tested_limit_method" if any("method" in ref for link in links
+                                              for ref in link["test_references"]) else "test_mentions_bound"
+            signals[key] = 10
     if "test" in kinds:
         signals["test_expectations"] = 20
         if behavior:
@@ -104,14 +117,52 @@ def _item_order(item: dict, direct: set[str]) -> tuple:
             item["evidence"][0]["line"], item["id"])
 
 
-def review_groups(contracts: list[dict]) -> list[dict]:
+def _python_target(path, item, sources, root, methods):
+    # Resolve an absolute import against the repository root and its src layout.
+    # Matching filenames alone cannot identify the module a test exercised.
+    modules = {e["module"] for e in item["evidence"] if e["kind"] == "tested_call"}
+    if not modules:
+        return _companion(path)
+    if len(modules) != 1:
+        return None
+    module = modules.pop().replace(".", "/") + ".py"
+    options = {str(PurePosixPath(root, prefix, module)) for prefix in ("", "src")}
+    found = [p for p in options if (item["repo"], p) in sources]
+    if len(found) != 1:
+        return None
+    calls = {e["symbol"] for e in item["evidence"] if e["kind"] == "tested_call"}
+    if not calls.intersection(methods.get((item["repo"], found[0]), ())):
+        return None
+    source = PurePosixPath(found[0])
+    test = PurePosixPath(path)
+    if test.name != "test_" + source.name:
+        return None
+    if test.parent == source.parent or any(
+        test.parent == PurePosixPath(root, folder, PurePosixPath(module).parent)
+        for folder in ("tests", "test")
+    ):
+        return found[0]
+    return None
+
+
+def review_groups(contracts: list[dict], repo_paths: dict | None = None, *,
+                  indexed_paths=None) -> list[dict]:
     """Partition drafts by scoped subject, preserving IDs and all original evidence."""
     sources = {(c["repo"], c["evidence"][0]["path"]) for c in contracts if c["kind"] != "test"}
+    # A second indexed module can shadow the first even if it supplies no drafts.
+    python_paths = sources if indexed_paths is None else indexed_paths
+    methods = defaultdict(set)
+    for item in contracts:
+        if item["kind"] == "limit":
+            for e in item["evidence"]:
+                if e["kind"] == "clamp":
+                    methods[item["repo"], e["path"]].add(e["symbol"])
     members = defaultdict(list)
     for item in contracts:
         repo, path = item["repo"], item["evidence"][0]["path"]
         if item["kind"] == "test":
-            target = _companion(path)
+            target = (_python_target(path, item, python_paths, (repo_paths or {}).get(repo, "."), methods)
+                      if path.endswith(".py") else _companion(path))
             if (repo, target) in sources:
                 path = target
         members[repo, path].append(item)
