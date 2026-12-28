@@ -1,14 +1,36 @@
 # ContractMesh offline benchmarks
 
-Five datasets exercise the same workflows on fictional inputs. The
-regression cases guided development. The [first challenge](#generalization-v1)
-was written against `6394750`. The [second challenge](#generalization-v2)
-was written after the first 40 pairs had guided engine changes through
-`e7f9915`. The [third challenge](#generalization-v3) measures transfer
-after the next round of changes through `cd0d41a`. The [fourth challenge](#generalization-v4)
-tests the engine at `075207e` and includes agent-proposed examples with
-typed arguments. Keep the scores separate. An expected abstention can
-still be a missed risk.
+Five datasets test draft verification, pull request checks and symbol
+resolution on fictional inputs. For examples from real codebases, see
+[results from two projects](../docs/project-results.md).
+
+## Results at a glance
+
+The [original regression suite](#dataset-v3) has 33 cases. Version 0.5.0
+flagged 15 of 17 risks directly. A citation suggestion and a possible
+rename brought two more to a reviewer's attention. None of the 14
+compatible cases raised an alarm. Two ambiguous cases count only toward
+coverage.
+
+Each challenge pairs 40 risks with 40 compatible examples, called controls.
+The **first run** used the revision shown, before those examples guided
+development. The **0.5.0 rerun** measures progress on the same, now familiar
+inputs. Each row starts with a different revision and a different dataset.
+
+| Challenge | First revision | First run including advisories | 0.5.0 direct | 0.5.0 advisory only | 0.5.0 inconclusive controls |
+|---|---|---:|---:|---:|---:|
+| [v1](#generalization-v1) | `6394750` | 21/40 | 36/40 | 4/40 | 5/40 |
+| [v2](#generalization-v2) | `e7f9915` | 17/40 | 37/40 | 3/40 | 3/40 |
+| [v3](#generalization-v3) | `cd0d41a` | 13/40 | 37/40 | 3/40 | 3/40 |
+| [v4](#generalization-v4) | `075207e` | 13/40 | 39/40 | 1/40 | 1/40 |
+
+No control raised an alarm in these reruns. An inconclusive control still
+needs review. For example, in v4 a possible rename in `cistern-rename`
+raised an advisory on the risky change while its compatible alternative
+remained inconclusive. That leaves 39 pairs with both a risk signal and a
+decisive, alarm-free answer on the control.
+
+[How to read the scores](#how-to-read-the-scores) · [How to compare future changes](#comparing-future-changes)
 
 ## Reproduce the results
 
