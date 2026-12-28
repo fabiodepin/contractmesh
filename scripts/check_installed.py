@@ -289,6 +289,17 @@ async def check_changes(client):
     learned = json.loads(cli("pr", "learn", "--from-json", "-", "--reviewer", "alex", stdin=json.dumps(reviews)))
     assert learned == await call(client, "learn_from_pr_reviews", pulls=reviews, reviewers=["alex"])
     assert learned["suggestions"][0]["pr_count"] == 2
+    write(rule, contract + "\n## Recovery\n" + "Background. " * 50
+          + "`RETRY_BATCH` requires approval.\n")
+    destination = commit()
+    write(SERVICE, service.replace("if (size", "dispatch(Action.RETRY_BATCH);\n        if (size"))
+    commit()
+    direct = json.loads(cli("pr", "check", "--base", destination, "--agent"))
+    assert direct == await call(client, "review_pull_request", base=destination)
+    packet = direct["semantic_review"]
+    suggestion, = [p for p in packet["direct_suggestions"] if p["reason"] == "constant"]
+    quote = next(q for q in packet["decisions"] if q["id"] == suggestion["decision_id"])
+    assert "RETRY_BATCH" in quote["text"] and quote["column"] > 400 and quote["truncated"]
     print("Installed package passed spec, PR and post-merge checks")
 
 

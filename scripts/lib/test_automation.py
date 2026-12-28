@@ -105,6 +105,7 @@ class AutomationTests(unittest.TestCase):
         self.assertIn("bootstrap_draft", path.read_text())
         self.assertIn("review_pull_request", path.read_text())
         self.assertIn("assessments", path.read_text())
+        self.assertIn("direct_suggestions", path.read_text())
         path.write_bytes(b"My instructions\r\n")
         self.cli("agents", "init")
         first = path.read_bytes()

@@ -987,6 +987,36 @@ class PullRequestTests(unittest.TestCase):
                          {"retryCount": (5, 1), "delay": (3, 2), "MIN_DELAY_MS": (0, 3), "MAX_DELAY_MS": (50, 3)})
         self.assertTrue(all(i["advisory"] and i["trust_level"] == "inferred" for i in links))
 
+    def test_agent_suggests_direct_excerpts_on_their_own_lines_without_new_pending_pairs(self):
+        self.write(RULE, self.read(RULE) + "\n## Actions\n" + "Unrelated text. " * 40
+                   + "`RETRY_ORDER` requires a reason.\n- `CANCEL_ORDER`: reject shipped items.\n")
+        self.git("branch", "-f", "main", self.commit())
+        self.write(CODE, self.read(CODE) + "\nexecute(Action.RETRY_ORDER)\nexecute(Action.CANCEL_ORDER)\n")
+        self.commit()
+        report = self.check(agent=True, fail_on_conflict=True)
+        self.assertEqual(json.loads(self.cli("--agent", "--fail-on-conflict")[1]), report)
+        packet = report["semantic_review"]
+        self.assertEqual(packet["evidence_pairs"], [])
+        self.assertEqual(len(packet["direct_suggestions"]), 2)
+        for pick in packet["direct_suggestions"]:
+            change = next(c for c in packet["changes"] if c["id"] == pick["change_id"])
+            quote = next(d for d in packet["decisions"] if d["id"] == pick["decision_id"])
+            self.assertIn(quote["id"], change["decision_ids"])
+            self.assertIn(quote["text"].split("`")[1], change["text"])
+            self.assertEqual(pick["reason"], "constant")
+            if "RETRY_ORDER" in change["text"]:
+                self.assertGreater(quote["column"], 400)
+                self.assertTrue(quote["truncated"])
+        feedback = {"snapshot": packet["snapshot"], "assessments": [{
+            "change_id": change["id"], "decision_id": quote["id"], "change_operation": "Invoke action.",
+            "decision_scope": "Preconditions.", "applicability": "context_only",
+            "explanation": "The call alone does not demonstrate which preconditions were checked.",
+        }]}
+        result = self.check(feedback=feedback, fail_on_conflict=True)
+        self.assertFalse(result["semantic_review"]["pending_pairs"])
+        for key in ("status", "review_reasons", "coverage", "potential_conflicts", "comparisons"):
+            self.assertEqual(report[key], result[key])
+
     def test_agent_classifies_inferred_evidence_before_judging_behavior(self):
         path = "src/offgrid/storage.ts"
         self.write(path, "export const scriptContent = 1;\n")

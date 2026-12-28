@@ -547,7 +547,10 @@ contractmesh pr check --base origin/main --agent-review review.json --markdown
 contractmesh pr learn --from-json reviews.json --reviewer alex
 ```
 
-Your IDE agent can [check whether each cited rule applies](docs/pr-reviews.md#decide-whether-a-rule-applies).
+Your IDE agent can [find the relevant passage](docs/pr-reviews.md#find-the-passage-for-a-particular-operation)
+and [check whether each cited rule applies](docs/pr-reviews.md#decide-whether-a-rule-applies).
+For directly linked files, the CLI and MCP suggest up to two excerpts
+per changed line, with the reason and source coordinates for each match.
 For example, changing a storage limit and displaying a usage chart can
 touch the same field. The agent can mark the chart rule as `context_only`
 without raising a conflict. ContractMesh validates each citation and
