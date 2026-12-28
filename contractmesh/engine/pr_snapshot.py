@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import subprocess
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .change_specs import can_enter, identify
 from .git_workspace_tools import _run_git, resolve_commit
 from .index_policy import load_index_policy
 from .obligations.paths import normalize_relative_path
+from .pr_diagnostics import CODE_SUFFIXES
 from .workspace_manifest import load_workspace_manifest, validate_manifest
 
 
@@ -23,6 +25,7 @@ class Snapshot:
     decision_changes: list[str]
     previous_code: dict[str, str]
     prefix: str
+    excluded_by_reason: dict[str, int] = field(default_factory=dict)
 
 
 def _tree(repo: Path, revision: str) -> dict[str, str]:
@@ -113,15 +116,21 @@ def build_snapshot(workspace: Path, dest: Path, base: str, head: str, repo: str 
     after = _tree(root, tip)
     included, decisions = [], []
     selected, previous = {}, {}
+    exclusions = Counter()
     for rel in sorted(before.keys() | after.keys() | {p[len(prefix):] for p in changes}):
         path = prefix + rel
         if not _safe(path):
+            if path in changes:
+                exclusions["unsafe_path"] += 1
             continue
         if rel in _POLICY:
             if path in changes:
                 decisions.append(path)
             continue
-        if not policy.allows(path, count=False):
+        inclusion = policy.explain(path)
+        if not inclusion.allowed:
+            if path in changes:
+                exclusions[inclusion.reason] += 1
             continue
         if path in changes:
             included.append(path)
@@ -134,13 +143,13 @@ def build_snapshot(workspace: Path, dest: Path, base: str, head: str, repo: str 
         if rel in tree:
             selected[path] = tree[rel]
         if (path in changes and rel in before and rel in after and not decision
-                and path.endswith((".java", ".kt", ".go", ".py", ".js", ".jsx", ".ts", ".tsx", ".php", ".vue"))):
+                and path.endswith(CODE_SUFFIXES)):
             previous[path] = before[rel]
 
     _copy(root, dest, selected)
     previous_code = {p: data.decode("utf-8", errors="replace") for p, data in _blobs(root, previous)}
     return Snapshot(
         revisions={"base": target, "head": tip, "merge_base": common, "policy": config_revision, "repo": repo},
-        changed=included, excluded=len(changes - set(included) - set(decisions)),
+        changed=included, excluded=sum(exclusions.values()), excluded_by_reason=dict(exclusions),
         decision_changes=decisions, previous_code=previous_code, prefix=prefix,
     )

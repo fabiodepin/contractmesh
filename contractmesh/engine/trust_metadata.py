@@ -3,7 +3,12 @@
 
 from __future__ import annotations
 
+import re
+
+from .spec_extraction import visible_lines
+
 TRUST_RANK = {
+    "partial": 50,
     "confirmed": 70,
     "accepted": 60,
     "draft": 55,
@@ -45,9 +50,25 @@ def trust_rank(trust_level: str) -> int:
     return TRUST_RANK.get(trust_level, 0)
 
 
+def partial_notice_line(text: str) -> int | None:
+    """Only a status notice in the opening metadata, never quoted examples."""
+    for number, line in visible_lines(text):
+        if number > 80 or line.startswith("##"):
+            break
+        if line.startswith("# "):
+            continue
+        if re.match(r"^(?:status|estado|situação)\s*:\s*(?:partial|parcial)\b",
+                    line.replace("**", "").replace("__", ""), re.I):
+            return number
+        break
+    return None
+
+
 def infer_trust(kind: str, status: str | None = None) -> tuple[str, str]:
     source_type, trust_level = KIND_DEFAULTS.get(kind, ("contract", "confirmed"))
     status_l = (status or "").strip().lower()
+    if kind in {"contract", "adr"} and status_l in {"partial", "parcial"}:
+        return source_type, "partial"
     if kind in ("contract", "request_flow", "frontend_contract", "backend_contract"):
         if status_l in ("draft", "proposed"):
             trust_level = "draft"

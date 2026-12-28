@@ -649,6 +649,159 @@ class PullRequestTests(unittest.TestCase):
             code = main(["--workspace", str(self.root), "pr", "check", "--base", "main", *args])
         return code, output.getvalue()
 
+    def test_review_reason_does_not_imply_behavioral_coverage(self):
+        self.write(RULE, self.read(RULE) + "\nAdd a documented exception.\n")
+        self.write("secrets/internal.py", "PRIVATE DATA")
+        self.write("src/new.py", "x = 42\n")
+        self.write("src/asset.txt", "data")
+        self.write("tests/test_model.py", "def test_pass(): pass")
+        self.commit()
+        result = self.check()
+        self.assertEqual(result["review_reasons"], ["decision_change"])
+        self.assertEqual(result["coverage"]["status"], "not_assessed")
+        self.assertEqual(result["coverage"]["gap_counts"], {
+            "decision_change": 1, "no_baseline_source": 1, "unsupported_file_type": 1, "test_file": 1,
+        })
+        self.assertEqual(result["coverage"]["excluded_by_reason"], {"not_included": 1})
+        self.assertNotIn("internal.py", json.dumps(result))
+        self.assertIn("decision_change", markdown_report(result))
+        self.assertIn("not_included", self.cli()[1])
+
+    def test_partial_destination_is_agent_context_only(self):
+        self.write(RULE, self.read(RULE).replace("## Responsibilities",
+                                               "**Status: Partial — implementation**\n\n## Responsibilities"))
+        base = self.commit()
+        self.write(CODE, self.read(CODE).replace("= 80", "= 180"))
+        self.commit()
+        result = check_pull_request(self.root, base, agent=True, fail_on_conflict=True)
+        self.assertEqual(result["status"], "not_assessed")
+        self.assertEqual(result["comparisons"], 0)
+        self.assertEqual(result["coverage"]["gap_counts"], {"partial_decision": 1})
+        self.assertEqual(result["coverage"]["paths"][0]["gaps"][0]["partial_decisions"], [RULE])
+        self.assertEqual({d["trust_level"] for d in result["semantic_review"]["decisions"]}, {"partial"})
+
+    def test_explain_first_missing_prerequisite_with_specific_gaps_preserved(self):
+        from contractmesh.engine.pr_diagnostics import DecisionIndex
+        from contractmesh.engine.pr_snapshot import Snapshot
+
+        snap = Snapshot({}, [CODE], 0, [], {CODE: self.read(CODE)}, "")
+        doc = {"id": "rule", "kind": "contract", "trust_level": "confirmed", "path": RULE}
+        anchor = {"kind": "code_anchor", "path": CODE, "symbol": "ExampleService"}
+        linked = {**anchor, "related_doc_ids": ["rule"]}
+        for documents, reason in (([], "no_code_anchor"), ([anchor], "no_linked_decision"),
+                                  ([linked, {**doc, "trust_level": "draft"}], "no_active_decision"),
+                                  ([linked, doc], "no_changed_limit")):
+            with self.subTest(reason=reason):
+                index = DecisionIndex(self.root, documents)
+                self.assertEqual(index.explain(CODE, snap)["reason"], reason)
+        index.changed_limits[CODE] = {"MAX_ROWS"}
+        self.assertEqual(index.explain(CODE, snap)["reason"], "unmatched_limit")
+        self.write(RULE, "## Delivery\n| `items` | Maximum 80 |\n")
+        index = DecisionIndex(self.root, [linked, doc])
+        self.assertEqual(index.explain(CODE, snap)["reason"], "no_comparable_field")
+        self.write(RULE, "## Delivery\nKeep the existing format.\n")
+        index = DecisionIndex(self.root, [linked, doc])
+        self.assertEqual(index.explain(CODE, snap)["reason"], "no_recognized_bound")
+        coverage = CheckCoverage([CODE])
+        coverage.skipped(CODE, "unsupported_expression")
+        report = coverage.report()
+        index.annotate(snap, report)
+        self.assertEqual(report["gap_counts"], {"unsupported_expression": 1})
+
+    def test_omissions_keep_late_guards_and_disclose_truncation(self):
+        self.write(CODE, self.read(CODE) + "\n" + "# note\n" * 15 + "if amount > 42:  #" + "z" * 410 + "\n    pass\n")
+        self.commit()
+        result = self.check(agent=True)
+        packet = result["semantic_review"]
+        change = next(row for row in packet["changes"] if row["text"].startswith("if amount"))
+        self.assertTrue(change["truncated"])
+        self.assertEqual(len(change["text"]), 400)
+        self.assertEqual(result["coverage"]["agent_omissions"], {"line_limit": 1, "excerpt_truncated": 1})
+
+    def test_status_notice_is_not_a_mention_in_examples(self):
+        from contractmesh.engine.trust_metadata import infer_trust, partial_notice_line
+
+        self.assertEqual(infer_trust("adr", "parcial")[1], "partial")
+        self.assertEqual(partial_notice_line("---\nid: A\n---\n# Title\n\n**Status:** Parcial"), 6)
+        for text in ("# Title\n## Notes\nStatus: Partial", "```\nStatus: Partial\n```",
+                     "An example\nStatus: Partial", "# Title\n> Status: Partial"):
+            self.assertIsNone(partial_notice_line(text))
+
+    def test_field_citations_match_resource_and_keep_destination_line(self):
+        path = "src/ProductRequest.java"
+        self.write(path, """public class ProductRequest {
+    @Size(max = 42, message = "TITLE_LIMIT")
+    @Schema(description = "Title")
+    private String title;
+}
+""")
+        self.write(RULE, self.read(RULE) + """
+**Category (POST)**
+| `TITLE_LIMIT` | Longer than 42 characters |
+**Product (POST)**
+| `TITLE_LIMIT` | Longer than 42 characters |
+""")
+        base = self.commit()
+        imports = "".join(f"import example.Model{i};\n" for i in range(16))
+        self.write(path, imports + self.read(path).replace("42", "84"))
+        self.write(RULE, self.read(RULE).replace("42", "84"))
+        self.commit()
+        report = check_pull_request(self.root, base, agent=True, fail_on_conflict=True)
+        self.assertEqual(report["comparisons"], 0)
+        self.assertEqual(report["coverage"]["status"], "not_assessed")
+        self.assertEqual(report["coverage"]["agent_omissions"]["line_limit"], 1)
+        link, = report["field_links"]
+        self.assertEqual((link["field"], link["operation"], link["previous"], link["value"]),
+                         ("title", "Size.max", 42, 84))
+        self.assertEqual(link["field_line"], 20)
+        self.assertEqual(link["evidence"]["line"], len(self.read(RULE).splitlines()))
+        self.assertIn("Inferred field", markdown_report(report))
+        packet = report["semantic_review"]
+        self.assertEqual(len(packet["decisions"]), 1)
+        self.assertIn("42 characters", packet["decisions"][0]["text"])
+        self.assertEqual({(c["side"], c["line"]) for c in packet["changes"]},
+                         {("merge_base", 2), ("head", 18)})
+        self.assertTrue(all(c["decision_ids"] == ["D1"] for c in packet["changes"]))
+
+    def test_field_matching_rejects_ambiguous_wrong_repo_and_draft(self):
+        from contractmesh.engine.pr_diagnostics import DecisionIndex
+        from contractmesh.engine.pr_fields import field_links
+
+        path = "src/UserRequest.java"
+        before = 'class UserRequest {\n @Max(value=4, message="RANK_TOO_HIGH")\n private int rank;\n}\n'
+        self.write(path, before.replace("=4", "=5"))
+        anchor = {"id": "a", "path": path, "repo": "app", "kind": "code_anchor"}
+        doc = {"id": "d", "kind": "contract", "repo": "app", "trust_level": "confirmed", "path": RULE}
+        line = "| `RANK_TOO_HIGH` | Rank above 4 |\n"
+        for metadata, text in (({"repo": "other"}, line), ({"trust_level": "draft"}, line),
+                               ({}, line + line), ({}, line.replace("4", "5"))):
+            self.write(RULE, "## User\n" + text)
+            index = DecisionIndex(self.root, [anchor, {**doc, **metadata}])
+            self.assertEqual(list(field_links(index, {path: before})), [])
+
+    def test_field_evidence_includes_defaults_conditions_and_units(self):
+        from contractmesh.engine.pr_diagnostics import DecisionIndex
+        from contractmesh.engine.pr_fields import field_links
+
+        path = "src/Example.java"
+        before = """class Example {
+    private Integer retryCount = 5;
+    private static final long MAX_DELAY_MS = 50;
+    int timeout() { return req.getDelay() != null ? req.getDelay() : 3; }
+    boolean ok(long ms) { return ms >= 0 && ms <= MAX_DELAY_MS; }
+}
+"""
+        self.write(path, before.replace("= 5;", "= 8;").replace(": 3;", ": 4;")
+                   .replace(">= 0", ">= MIN_DELAY_MS").replace("= 50;", "= 60;\n    static final int MIN_DELAY_MS = 10;"))
+        self.write(RULE, "- `retryCount` default 5\n- `delay` default 3\n- `delayMs` from 0–50\n- Delay 50 seconds\n")
+        anchor = {"id": "a", "path": path, "kind": "code_anchor", "related_doc_ids": ["d"]}
+        doc = {"id": "d", "kind": "contract", "trust_level": "confirmed", "path": RULE}
+        index = DecisionIndex(self.root, [anchor, doc])
+        links = list(field_links(index, {path: before}))
+        self.assertEqual({i["field"]: (i["previous"], i["evidence"]["line"]) for i in links},
+                         {"retryCount": (5, 1), "delay": (3, 2), "MIN_DELAY_MS": (0, 3), "MAX_DELAY_MS": (50, 3)})
+        self.assertTrue(all(i["advisory"] and i["trust_level"] == "inferred" for i in links))
+
     def test_agent_verifies_citations_and_never_promotes_or_blocks(self):
         self.write(CODE, self.read(CODE).replace("= 80", "= 5 * batch_size"))
         self.write(RULE, self.read(RULE).replace("Maximum 80", "Maximum 9000"))
@@ -1484,7 +1637,7 @@ class PullRequestTests(unittest.TestCase):
         result = self.check()
         self.assertEqual(result["coverage"]["status"], "partial")
         self.assertEqual(result["status"], "review")
-        self.assertIn("src/other.py  no_applicable_check", self.cli()[1])
+        self.assertIn("src/other.py  no_baseline_source", self.cli()[1])
 
     def test_change_binding_is_read_from_destination(self):
         path = "docs/contracts/APP-CONTRACT-001.bindings.yml"

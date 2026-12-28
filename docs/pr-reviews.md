@@ -43,11 +43,13 @@ as `feedback` with the same `base`, `head` and optional workspace `repo`.
 ```
 
 - Each change cites a line at the head or merge base. Choose a decision
-  from its `decision_ids`. Only linked, current confirmed contracts and
-  accepted ADRs at the destination supply decision excerpts.
+  from its `decision_ids`. Inspect `trust_level` on the destination excerpt.
+  Current confirmed contracts and accepted ADRs can support checks.
+  A `partial` excerpt is context for review only.
 - The brief samples up to 12 linked files, 10 changed lines per file and
   five excerpts per decision from up to three decisions per file. Excerpts
-  stop at 400 characters. Inspect `skipped` and the full files directly.
+  stop at 400 characters. Look for `truncated: true` and inspect `skipped`
+  and the full files directly.
   Files above 512,000 bytes or 10,000 lines need manual review.
 - Return 1–50 findings. `potential_conflict` and `uncertain` request review.
   `no_conflict_detected` records the agent's opinion. None can clear a
@@ -55,6 +57,29 @@ as `feedback` with the same `base`, `head` and optional workspace `repo`.
 - ContractMesh checks the snapshot and citation pairs. A human still
   evaluates the reasoning. Stale or invalid submissions exit with code 2.
   No model service is built in. Your IDE agent handles inference.
+
+## Inspect inferred field links
+
+The development checkout also returns `field_links`. For example, suppose
+`ProductRequest.title` changes from `@Size(max = 42, message = "TITLE_LIMIT")`
+to a maximum of 84. A destination table under **Product (POST)** describes
+`TITLE_LIMIT` at 42 characters. ContractMesh can prioritize the annotation
+and that row even if another resource uses the same key. For an otherwise
+unlinked DTO, the validation key must match on both sides, the old value
+and resource must match the destination, and the document must be in the
+same repository. Only the matched field lines can cite that inferred row.
+
+Other candidates include Java integer defaults, getter fallbacks and
+constants with units. Each link includes the field, operation, values,
+line numbers and destination evidence. A new constant can have a null
+`previous` value. Ties are left unresolved. The brief prioritizes matched
+locations and conditions over imports when space runs out.
+
+These suggestions are inferred. They never count as checks, change a
+verdict or trigger a block. Verify the units, exceptions and operation
+before submitting an opinion. For a branch that has diverged, the
+previous field value comes from the destination, while changed lines in
+the brief come from the merge base and head.
 
 ## Preview or publish a comment
 

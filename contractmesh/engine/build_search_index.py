@@ -27,7 +27,7 @@ from .symbol_review import review_summary
 from .symbol_rules import validate_symbol_rules
 from .index_policy import IndexPolicy, load_index_policy
 from .workspace_manifest import load_workspace_manifest, validate_anchor_reserve
-from .trust_metadata import apply_trust_fields
+from .trust_metadata import apply_trust_fields, partial_notice_line
 from .build_structural_graph import collect_structural_edges
 from .detect_drift import detect_drift, write_drift_suggestions
 from .build_evolution_graph import build_evolution_links
@@ -451,6 +451,10 @@ def index_markdown_file(
         manifest_doc["external_id"] = str(front_matter["id"])
     if front_matter.get("status"):
         manifest_doc["status"] = str(front_matter["status"])
+    if kind in {"contract", "adr"} and (line := partial_notice_line(raw_text)):
+        manifest_doc["partial_notice_line"] = line
+        if manifest_doc.get("status", "").lower() in {"", "confirmed", "active", "approved", "accepted"}:
+            manifest_doc["status"] = "partial"
     owner = front_matter.get("owner")
     if isinstance(owner, dict):
         manifest_doc["owner"] = owner

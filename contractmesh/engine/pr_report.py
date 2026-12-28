@@ -101,6 +101,10 @@ def _evidence(report: dict):
         change = finding["change"]
         yield (f"Agent opinion (advisory) **{finding['verdict']}** on {change['side']} "
                f"{_location(change)}, destination {_location(finding['decision'])}")
+    for item in report.get("field_links", []):
+        source = item["evidence"]
+        yield (f"Inferred field (advisory) {_code(item['field'])} {_code(item['operation'])} "
+               f"at {_location(item)}, destination {_location(source)} ({_code(source['trust_level'])})")
     for path in report["decision_changes"]:
         yield f"Decision changed in {_code(path)}"
     for item in report["documentation_impact"]["required_reviews"]:
@@ -123,6 +127,12 @@ def markdown_report(report: dict) -> str:
         f"· {report['completion']['applicable_obligations']} obligations · {report['comparisons']} comparisons "
         f"· {report['potential_conflicts']} potential conflicts", "",
     ]
+    if reasons := report.get("review_reasons"):
+        body.append("Review reasons · " + ", ".join(_code(reason) for reason in reasons))
+    if excluded := coverage.get("excluded_by_reason"):
+        body.append("Excluded · " + ", ".join(f"{_code(k)} {n}" for k, n in excluded.items()))
+    if omissions := coverage.get("agent_omissions"):
+        body.append("Agent omissions · " + ", ".join(f"{_code(k)} {n}" for k, n in omissions.items()))
     for i, line in enumerate(_evidence(report)):
         if i >= 20 or len("\n".join(body)) + len(line) > 8000:
             body.append("- Additional findings omitted. Review the local JSON report.")

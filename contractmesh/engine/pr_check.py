@@ -5,7 +5,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import NamedTuple
 
@@ -20,10 +20,12 @@ from .limit_renames import infer_rename
 from .limit_values import inlined_java_limit, python_module_limits, resolved_assignments
 from .obligations import CompletionCheckError, WorkspaceState, completion_check, load_workspace_state
 from .obligations.registry_loader import load_obligation_registry
+from .pr_diagnostics import DecisionIndex
+from .pr_fields import field_links
 from .pr_snapshot import Snapshot, build_snapshot
 from .pr_semantic import review_packet, validate_feedback
 from .referenced_anchors import masked_lines
-from .spec_conflicts import constraints, decision_lines, decision_scopes, is_authority, violates_bound
+from .spec_conflicts import decision_lines, decision_scopes, is_authority, violates_bound
 from .spec_validation import validate_change_spec
 from .workspace_manifest import load_workspace_manifest, repo_specs
 from .workspace_search import load_index
@@ -92,9 +94,10 @@ def _input_ranges(text: str) -> dict:
 
 
 def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str],
-                 coverage: CheckCoverage) -> tuple[list[dict], list[dict], list[dict]]:
+                 coverage: CheckCoverage, index: DecisionIndex | None = None) -> tuple[list[dict], list[dict], list[dict]]:
     """Compare declarations and changes to their enforcement independently."""
-    by_id = {doc["id"]: doc for doc in documents}
+    index = index or DecisionIndex(workspace, documents)
+    by_id = index.documents
     links = defaultdict(lambda: defaultdict(set))
     for doc in documents:
         if doc["kind"] == "code_anchor" and doc["path"] in previous:
@@ -127,6 +130,7 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
         # An unchanged constant can still have a changed, unsupported return.
         unchecked = old.keys() - changed - uses.keys()
         uses.update(changed_return_reads(path, previous[path], current, unchecked))
+        index.changed_limits[path] = changed | uses.keys()
         if not changed and not uses:
             continue
         rename = None
@@ -135,12 +139,8 @@ def _code_limits(workspace: Path, documents: list[dict], previous: dict[str, str
             doc = by_id.get(doc_id)
             if not doc or not is_authority(doc):
                 continue
-            text = (workspace / doc["path"]).read_text(encoding="utf-8", errors="replace")
-            ranges = _input_ranges(text) if uses or inline else {}
-            for rule, source in constraints(text):
-                if rule.rule not in ("upper_bound", "lower_bound"):
-                    continue
-                names = re.findall(r"`([A-Z][A-Z0-9_]+)`", source["text"])
+            ranges = _input_ranges(index.text(doc_id)) if uses or inline else {}
+            for rule, source, names in index.bounds(doc_id):
                 if len(names) != 1:
                     continue
                 name = names[0]
@@ -273,29 +273,35 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool,
         coverage.merge(spec["coverage"])
     for path in skipped:
         coverage.skipped(path, "unindexed_proposal")
-    limits, renames, enforcement = _code_limits(workspace, docs, snapshot.previous_code, coverage)
+    decisions = DecisionIndex(workspace, docs)
+    limits, renames, enforcement = _code_limits(workspace, docs, snapshot.previous_code, coverage, decisions)
     assessed = coverage.report()
+    decisions.annotate(snapshot, assessed)
     impact = compute_documentation_impact(manifest=index, changed_paths=snapshot.changed, bindings=bindings)
     checks = limits + enforcement
     conflicts = sum(len(s["potential_conflicts"]) for s in specs) + sum(c["potential_conflict"] for c in checks)
     comparisons = len(checks) + sum(s["conflict_check"]["comparisons"] for s in specs)
+    reasons = [reason for reason, applies in (
+        ("obligation", any(o["status"] != "passed" for o in completion["obligations"])),
+        ("potential_conflict", conflicts), ("inferred_rename", renames),
+        ("unindexed_proposal", skipped), ("required_review", impact["required_reviews"]),
+        ("decision_change", snapshot.decision_changes), ("proposal", any(s["status"] != "review" for s in specs)),
+        ("partial_coverage", assessed["status"] == "partial"),
+    ) if applies]
     if completion["status"] == "blocked" or (fail_on_conflict and conflicts):
         status = "blocked"
-    elif (conflicts or renames or skipped or any(o["status"] != "passed" for o in completion["obligations"])
-          or impact["required_reviews"]
-          or snapshot.decision_changes or any(s["status"] != "review" for s in specs)):
-        status = "review"
-    elif assessed["status"] == "partial":
+    elif reasons:
         status = "review"
     elif assessed["status"] == "not_assessed":
         status = "not_assessed"
     else:
         status = "passed"
     report = {
-        "status": status, "git": snapshot.revisions, "paths": snapshot.changed,
+        "status": status, "review_reasons": reasons, "git": snapshot.revisions, "paths": snapshot.changed,
         "excluded_count": snapshot.excluded, "decision_changes": snapshot.decision_changes,
         "completion": completion, "documentation_impact": impact, "proposals": specs,
         "unindexed_proposals": skipped,
+        "field_links": list(field_links(decisions, snapshot.previous_code, policy)),
         "code_limits": limits, "inferred_renames": renames, "limit_enforcement": enforcement,
         "comparisons": comparisons, "potential_conflicts": conflicts,
         "coverage": assessed, "fail_on_conflict": fail_on_conflict,
@@ -303,9 +309,12 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool,
     if agent_root:
         packet = review_packet(agent_root, workspace, snapshot, docs, links, report)
         review = packet if feedback is None else validate_feedback(packet, feedback)
+        assessed["agent_omissions"] = dict(Counter(row["reason"] for row in packet["skipped"]))
         report["semantic_review"] = review
-        if review["status"] == "review" and status != "blocked":
-            report["status"] = "review"
+        if review["status"] == "review":
+            reasons.append("agent_opinion")
+            if status != "blocked":
+                report["status"] = "review"
     return report
 
 

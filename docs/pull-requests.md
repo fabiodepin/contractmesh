@@ -285,8 +285,40 @@ report shows `partial` (1/2 paths) and requests `review` even with
 
 Two changes in one file can also produce `partial` coverage (1/1 paths).
 Check `gaps` for ambiguous assignments, removed or renamed constants,
-baseline mismatches and [unmatched quantities](spec-driven.md). A path with
-no applicable check and no more specific reason gets `no_applicable_check`.
+baseline mismatches and [unmatched quantities](spec-driven.md).
+
+### Explain an unchecked PR
+
+In the development checkout, read `review_reasons` separately from
+`coverage.status`. A PR can have `status: review` solely because it edited
+a destination decision (`decision_change`) while behavior remains
+`not_assessed` with zero comparisons. A review request alone is insufficient
+evidence of a conflict.
+
+`coverage.paths[].gaps` retains specific failures from each check. Where
+no check applies, the PR report identifies the first missing prerequisite
+for comparing code limits. `coverage.gap_counts` counts occurrences across
+in-scope files. A file can have multiple gaps.
+
+| Reason | What to inspect |
+| --- | --- |
+| `decision_change`, `test_file`, `unsupported_file_type` | Review the document, test or other file directly. |
+| `no_baseline_source`, `no_head_source` | One side lacks a regular source file, as with additions or deletions. |
+| `no_code_anchor`, `no_linked_decision` | Check the index for a symbol and its contract or ADR links. |
+| `partial_decision`, `no_active_decision` | Check the destination document's status. Partial decisions can provide agent context only. |
+| `no_recognized_bound`, `no_comparable_field` | A linked decision lacks a supported bound or a single named constant for that bound. |
+| `no_changed_limit`, `unmatched_limit`, `incompatible_binding` | Inspect the changed declaration or guard and the name and scope of the rule. |
+
+`coverage.excluded_by_reason` counts paths rejected by the destination
+policy or path checks. Excluded filenames and contents stay out of the
+report. With `--agent`, `coverage.agent_omissions` summarizes the reasons
+in `semantic_review.skipped`, including file and line limits. These counts
+may overlap. See [reviewing the evidence](pr-reviews.md).
+
+A contract or ADR marked `status: partial` or `status: parcial` in the
+front matter, or with an opening notice like `**Status: Partial**` after
+the title, is ineligible for deterministic conflict checks. A partial
+notice in an example or later section does not change document trust.
 
 ### Review a possible rename
 

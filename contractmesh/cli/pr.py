@@ -106,6 +106,12 @@ def _lines(report: dict):
     git = report["git"]
     yield f"ContractMesh PR  {report['status']}  {git['base'][:12]}...{git['head'][:12]}"
     yield f"Paths  {len(report['paths'])} in scope, {report['excluded_count']} excluded"
+    if reasons := report.get("review_reasons"):
+        yield "Review reasons  " + ", ".join(reasons)
+    for reason, total in report["coverage"].get("excluded_by_reason", {}).items():
+        yield f"  Excluded  {reason}  {total}"
+    for reason, total in report["coverage"].get("agent_omissions", {}).items():
+        yield f"  Agent omissions  {reason}  {total}"
     yield from coverage_lines(report["coverage"])
     for finding in report.get("semantic_review", {}).get("findings", []):
         change, doc = finding["change"], finding["decision"]
@@ -138,6 +144,10 @@ def _lines(report: dict):
                    f"{comparison_text(item)} ({item['unit']})")
             for source in item["evidence"]:
                 yield f"    Destination  {source['path']}:{source['line']}"
+    for item in report.get("field_links", []):
+        source = item["evidence"]
+        yield (f"  Inferred field (advisory)  {item['path']}:{item['line']}  {item['field']}  {item['operation']}  "
+               f"{source['path']}:{source['line']}  {source['trust_level']}")
     for item in report["code_limits"]:
         source = item["evidence"]
         state = "Potential conflict" if item["potential_conflict"] else "Compared"
