@@ -9,7 +9,7 @@ from pathlib import Path
 from contractmesh.engine.pr_check import check_pull_request
 from contractmesh.engine.pr_history import learn_from_reviews
 from contractmesh.engine.pr_report import (
-    comparison_text, dependency_text, enforcement_text, markdown_report, rename_read_lines,
+    assessment_summary, comparison_text, dependency_text, enforcement_text, markdown_report, rename_read_lines,
 )
 from contractmesh.engine.workspace_paths import find_workspace
 
@@ -31,7 +31,7 @@ def register_pr(sub) -> None:
     output.add_argument("--markdown", action="store_true", help="preview a concise PR comment locally")
     agent = check.add_mutually_exclusive_group()
     agent.add_argument("--agent", action="store_true", help="include a JSON brief for your IDE agent")
-    agent.add_argument("--agent-review", metavar="FILE", help="validate advisory feedback (use - for stdin)")
+    agent.add_argument("--agent-review", metavar="FILE", help="validate evidence assessments and findings (use - for stdin)")
     check.add_argument("--agent-page", type=int, metavar="N", help="select a page of the local review brief")
     check.add_argument("--publish", choices=("github", "bitbucket"), help="post or refresh a PR comment")
     check.add_argument("--repository", help="remote OWNER/REPO or WORKSPACE/SLUG")
@@ -117,7 +117,14 @@ def _lines(report: dict):
     if anchors := report.get("local_anchors"):
         yield f"PR-local anchors (inferred)  {len(anchors)} files"
     yield from coverage_lines(report["coverage"])
-    for finding in report.get("semantic_review", {}).get("findings", []):
+    review = report.get("semantic_review", {})
+    if summary := assessment_summary(review):
+        yield summary
+    for assessment in review.get("assessments", []):
+        change, doc = assessment["change"], assessment["decision"]
+        yield (f"  Evidence  {assessment['applicability']}  {change['side']} "
+               f"{change['path']}:{change['line']}  destination {doc['path']}:{doc['line']}")
+    for finding in review.get("findings", []):
         change, doc = finding["change"], finding["decision"]
         yield (f"Agent (advisory)  {finding['verdict']}  {change['side']} "
                f"{change['path']}:{change['line']}  destination {doc['path']}:{doc['line']}")

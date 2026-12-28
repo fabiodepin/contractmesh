@@ -268,13 +268,21 @@ async def check_changes(client):
     change = next(c for c in packet["changes"] if "40 * factor()" in c["text"])
     decision = next(d for d in packet["decisions"]
                     if d["id"] in change["decision_ids"] and "Maximum 40" in d["text"])
-    feedback = {"snapshot": packet["snapshot"], "findings": [{
+    feedback = {"snapshot": packet["snapshot"], "assessments": [{
+        "change_id": change["id"], "decision_id": decision["id"], "applicability": "applicable",
+        "change_operation": "Compute the batch limit using a dynamic factor.",
+        "decision_scope": "The batch size has a maximum of 40.",
+        "explanation": "The multiplier changes the same batch size constrained by this decision.",
+    }], "findings": [{
         "change_id": change["id"], "decision_id": decision["id"],
         "verdict": "potential_conflict", "explanation": "A factor above one could exceed the batch limit.",
     }]}
     advised = json.loads(cli(*pr, "--agent-review", "-", stdin=json.dumps(feedback)))
     assert advised == await call(client, "review_pull_request", base=base, feedback=feedback)
-    assert advised["status"] == "review" and advised["coverage"] == partial["coverage"]
+    assert advised["semantic_review"]["assessment_counts"]["applicable"] == 1
+    assert advised["status"] == "review" and advised["coverage"] == brief["coverage"]
+    deterministic = {k: v for k, v in advised["coverage"].items() if k != "agent_omissions"}
+    assert deterministic == partial["coverage"]
     reviews = [{"number": number, "merged": True, "comments": [
         {"id": number, "reviewer": "alex", "body": "Always cap the batch size.", "path": SERVICE},
     ]} for number in (5, 6)]

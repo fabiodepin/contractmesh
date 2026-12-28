@@ -547,6 +547,12 @@ contractmesh pr check --base origin/main --agent-review review.json --markdown
 contractmesh pr learn --from-json reviews.json --reviewer alex
 ```
 
+Your IDE agent can [check whether each cited rule applies](docs/pr-reviews.md#decide-whether-a-rule-applies).
+For example, changing a storage limit and displaying a usage chart can
+touch the same field. The agent can mark the chart rule as `context_only`
+without raising a conflict. ContractMesh validates each citation and
+keeps the agent's reasoning in the local report.
+
 [Review with your agent, publish a comment or learn from previous PRs](docs/pr-reviews.md).
 Publishing to GitHub or Bitbucket Cloud requires an explicit `--publish`.
 Recurring suggestions from human reviews stay separate from approved rules.

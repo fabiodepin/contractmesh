@@ -941,6 +941,8 @@ class PullRequestTests(unittest.TestCase):
         self.assertIn("Inferred field", markdown_report(report))
         packet = report["semantic_review"]
         self.assertEqual(len(packet["decisions"]), 1)
+        self.assertEqual({(p["change_id"], p["decision_id"], p["source"]) for p in packet["evidence_pairs"]},
+                         {("C1", "D1", "field"), ("C2", "D1", "field")})
         self.assertIn("42 characters", packet["decisions"][0]["text"])
         self.assertEqual({(c["side"], c["line"]) for c in packet["changes"]},
                          {("merge_base", 2), ("head", 18)})
@@ -984,6 +986,86 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual({i["field"]: (i["previous"], i["evidence"]["line"]) for i in links},
                          {"retryCount": (5, 1), "delay": (3, 2), "MIN_DELAY_MS": (0, 3), "MAX_DELAY_MS": (50, 3)})
         self.assertTrue(all(i["advisory"] and i["trust_level"] == "inferred" for i in links))
+
+    def test_agent_classifies_inferred_evidence_before_judging_behavior(self):
+        path = "src/offgrid/storage.ts"
+        self.write(path, "export const scriptContent = 1;\n")
+        self.write(RULE, self.read(RULE) + "\n`src/offgrid/storage.ts` logs changes to `scriptContent`.\n")
+        base = self.commit()
+        self.git("branch", "-f", "main", base)
+        self.write(path, "export const scriptContent = 2;\n")
+        self.commit()
+        before = self.check(agent=True, fail_on_conflict=True)
+        packet = before["semantic_review"]
+        pair, = packet["evidence_pairs"]
+        self.assertEqual(pair["source"], "identifier")
+        cite = {key: pair[key] for key in ("change_id", "decision_id")}
+        row = {**cite, "change_operation": "Write private payload.", "decision_scope": "Display private history.",
+               "applicability": "context_only", "explanation": "The audit log does not constrain the write."}
+        feedback = {"snapshot": packet["snapshot"], "assessments": [row]}
+        for label in ("context_only", "unrelated", "applicable", "insufficient_evidence"):
+            item = {**row, "applicability": label}
+            report = self.check(feedback={**feedback, "assessments": [item]}, fail_on_conflict=True)
+            self.assertEqual(report["status"], before["status"])
+            self.assertEqual(report["coverage"], before["coverage"])
+            self.assertEqual(report["review_reasons"], before["review_reasons"])
+            self.assertEqual(report["potential_conflicts"], 0)
+            result = report["semantic_review"]
+            self.assertEqual(result["status"], "recorded")
+            self.assertEqual(result["assessment_counts"][label], 1)
+            self.assertEqual(result["assessments"][0]["decision"]["path"], RULE)
+            self.assertFalse(result["pending_pairs"])
+            self.assertFalse(result["findings"])
+            markdown = markdown_report(report)
+            self.assertIn(label, markdown)
+            for key in ("change_operation", "decision_scope", "explanation"):
+                self.assertNotIn(row[key], markdown)
+        with patch("sys.stdin", io.StringIO(json.dumps(feedback))):
+            code, text = self.cli("--agent-review", "-")
+        self.assertEqual(code, 0)
+        self.assertIn("context_only", text)
+        self.assertNotIn("private payload", text)
+        self.assertNotIn("private history", text)
+
+        finding = {**cite, "verdict": "potential_conflict", "explanation": "Check the approved limit."}
+        opinion = {**feedback, "findings": [finding]}
+        for invalid in (opinion, {**opinion, "assessments": []},
+                        {**opinion, "assessments": [{**row, "applicability": "insufficient_evidence"}]},
+                        {**opinion, "assessments": [{**row, "applicability": "unrelated"}]},
+                        {**feedback, "assessments": [row, row]}, {**feedback, "snapshot": "stale"}):
+            self.assertIn("error", check_pull_request(self.root, base, feedback=invalid))
+        for bad in ({"change_id": "C0"}, {"decision_id": "D0"}, {"applicability": "verified"},
+                    {"change_operation": " "}, {"decision_scope": 0}, {"explanation": "a" * 1001},
+                    {"trust_level": "confirmed"}):
+            self.assertIn("error", check_pull_request(
+                self.root, base, feedback={**feedback, "assessments": [{**row, **bad}]}))
+
+    def test_assessment_scope_is_one_pair_and_never_upgrades_partial_or_clears_a_block(self):
+        from contractmesh.engine.pr_semantic import validate_feedback
+
+        self.write(CODE, self.read(CODE).replace("= 80", "= 100"))
+        self.commit()
+        packet = self.check(agent=True)["semantic_review"]
+        change = packet["changes"][0]
+        first, second = change["decision_ids"][:2]
+        row = {"change_id": change["id"], "decision_id": first, "applicability": "applicable",
+               "change_operation": "Raise the item count.", "decision_scope": "Maximum item count.",
+               "explanation": "The changed constant is used for this limit."}
+        finding = {"change_id": change["id"], "decision_id": first,
+                   "verdict": "no_conflict_detected", "explanation": "An incorrect agent opinion."}
+        feedback = {"snapshot": packet["snapshot"], "assessments": [row], "findings": [finding]}
+        self.assertEqual(self.check(feedback=feedback, fail_on_conflict=True)["status"], "blocked")
+        packet["evidence_pairs"] = [{"change_id": change["id"], "decision_id": key, "source": "field"}
+                                    for key in (first, second)]
+        checked = validate_feedback(packet, feedback)
+        self.assertEqual(checked["pending_pairs"], packet["evidence_pairs"][1:])
+        with self.assertRaisesRegex(ValueError, "exact pair"):
+            validate_feedback(packet, {**feedback, "findings": [{**finding, "decision_id": second}]})
+        packet["decisions"][0]["trust_level"] = "partial"
+        with self.assertRaisesRegex(ValueError, "Partial"):
+            validate_feedback(packet, feedback)
+        uncertain = {**feedback, "findings": [{**finding, "verdict": "uncertain"}]}
+        self.assertEqual(validate_feedback(packet, uncertain)["status"], "review")
 
     def test_agent_verifies_citations_and_never_promotes_or_blocks(self):
         self.write(CODE, self.read(CODE).replace("= 80", "= 5 * batch_size"))

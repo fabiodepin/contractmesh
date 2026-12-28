@@ -116,6 +116,17 @@ def _evidence(report: dict):
             yield f"Unchecked {where} — {_code(gap['reason'])}{source}"
 
 
+def assessment_summary(review: dict) -> str:
+    """Expose only validated categories and counts outside the private JSON."""
+    counts = review.get("assessment_counts", {})
+    parts = [f"{n} {label}" for label, n in counts.items() if n]
+    if pending := review.get("pending_pairs"):
+        parts.append(f"{len(pending)} pending inferred pairs")
+    if not parts:
+        return ""
+    return f"Agent evidence (advisory, page {review['page']}) · " + ", ".join(parts)
+
+
 def markdown_report(report: dict) -> str:
     if "error" in report:
         return MARKER + "\n**error** — consult the local check log.\n"
@@ -133,6 +144,8 @@ def markdown_report(report: dict) -> str:
         body.append("Excluded · " + ", ".join(f"{_code(k)} {n}" for k, n in excluded.items()))
     if anchors := report.get("local_anchors"):
         body.append(f"PR-local anchors (inferred) · {len(anchors)} files · no additional checks")
+    if summary := assessment_summary(report.get("semantic_review", {})):
+        body.append(summary)
     if omissions := coverage.get("agent_omissions"):
         body.append("Agent omissions · " + ", ".join(f"{_code(k)} {n}" for k, n in omissions.items()))
     for i, line in enumerate(_evidence(report)):
