@@ -21,10 +21,13 @@ executable with `--workspace <absolute-root> mcp`.
 ## A review in two stages
 
 1. Before planning, call `preflight_change(task="Improve the README")`. Read
-   `details.intent.rules`, the linked ADRs and the indicated tests. Repeat
-   with `paths` or `symbols` as the scope becomes known. Without configured
+   `details.intent.rules`, the linked ADRs and the indicated tests. Reuse a
+   healthy `index_status` while the workspace and index stay unchanged.
+   Batch new `paths` or `symbols` in a follow-up preflight. Without configured
    bindings, keyword matches appear as suggestions only.
-2. Call `review_intent` with the task and `plan`. If the proposal contradicts a
+2. Call `review_intent` with the task and `plan`, or use the
+   [single-call option](#review-a-plan-in-one-call) to include the assessments.
+   If the proposal contradicts a
    decision, revise it or ask the decision owner. Keep the returned `baseline`.
 3. For each check, compare what the text actually promises with the cited
    section. Check the title and subsequent paragraphs in `opening_context`
@@ -123,6 +126,64 @@ the source path, kind, snippet and chunk ID. For example, if two reports
 define the same metric differently in Markdown tables, the agent can
 explain both definitions and ask which report the new feature should follow.
 A search result alone creates no review obligation.
+
+## Compare a request with partial documentation
+
+Suppose a museum guide says that a loan receipt includes the expected
+return date. A request to remove the return date might change an existing
+promise. When a request suggests removal, replacement or restriction and
+shares at least two content words with a partial contract snippet,
+`preflight_change` can highlight the first such suggestion in
+`details.intent.behavior_review`. This is a lexical hint. It can miss
+paraphrases or select incidental matches. Check the full source.
+
+- For a compatible change, such as moving the date on the receipt, proceed.
+- If the owner has already authorized removing the date, identify that
+  decision and plan the corresponding changes to code, documentation and tests.
+- If the decision is open, state what the receipt contains today, explain
+  the proposed difference and ask whether to change it. Keep the current
+  behavior until the owner decides.
+
+The agent evaluates the request and the evidence. ContractMesh neither
+infers approval from the wording nor promotes a partial document to a
+confirmed decision. This hint alone changes no risk level or obligation.
+
+## Review a plan in one call
+
+If a preflight selects rules with `required_review`, it also returns
+`details.intent.plan_review.preflight`. For a plan you can assess now,
+pass the following object as `plan_review` to `review_intent` together with
+the same task, category, `details.paths` and `details.symbols`. The review
+can recover symbols from indexed code anchors on those same paths. Repeat
+any additional symbols you supplied explicitly. Use the
+latest preflight key for that scope. The CLI accepts the same object via
+`contractmesh intent --task "Improve the README" --plan-review review.json`
+or `--plan-review -` for standard input.
+
+```json
+{
+  "preflight": "<copy the key returned for this request>",
+  "plan": "Help agents read engineering decisions before editing code.",
+  "assessments": [{
+    "rule_id": "CM-CONTRACT-001#2",
+    "rule_quote": "Lead the product introduction",
+    "target_quote": "Help agents read engineering decisions before editing code.",
+    "verdict": "aligned",
+    "explanation": "The introduction leads with guidance before implementation."
+  }]
+}
+```
+
+The key identifies the request, scope and current decisions. It is local
+change detection, not a credential or an approval. The server reloads the
+decisions, builds a fresh packet for the submitted plan and validates the
+citations against that packet. Missing assessments remain pending. Inspect
+the status and retain the returned baseline. The plan and assessments belong
+together. Never reuse an assessment after changing the plan.
+
+For draft or after-edit review, use the original packet and snapshot
+workflow. It also remains available for plans and older clients. After an
+edit, assess the actual files with fresh evidence.
 
 ## Keep a record of a human decision
 

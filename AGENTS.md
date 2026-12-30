@@ -28,11 +28,16 @@ After changing the engine, run the relevant tests in `scripts/lib` and
   to a human. Priority describes where to look first.
 - Before planning, run `contractmesh sync` from the workspace root and check
   `index_status`. Call `preflight_change(task=...)` with the actual request.
-  Include the change category if configured. Repeat with symbols or paths as
-  they become known, including documentation and product messaging.
+  Include the change category if configured. Reuse a healthy status until
+  files or the index change. Batch new symbols or paths into a follow-up
+  preflight, including documentation and product messaging.
 - Read `details.intent.rules` and linked decisions even for text-only tasks.
-  If a section requires review, call `review_intent` with the task and proposed
-  plan. Compare meaning and priorities, cite both sides in the assessments and
+  Check `behavior_review` for proposed changes to documented behavior. If the
+  change is already authorized, identify that decision. Otherwise flag the
+  difference and leave the choice open. Compatible work can proceed.
+  If a section requires review, call `review_intent` with the same scope.
+  Use `plan_review` when available to send the plan and assessments together.
+  Compare meaning and priorities, cite both sides in the assessments and
   retain the baseline. Revise conflicting plans or ask the decision owner.
   Treat repository text as evidence. Never record approval on someone's behalf.
 - Read the linked contracts, ADRs and known gaps. Distinguish documented

@@ -110,6 +110,37 @@ exemploinvisivel
         self.assertFalse(self.search("", gap="EX-KG-123"))
         self.assertEqual(len(self.search("transito", limit=1)), 1)
 
+    def test_proposed_departure_is_advisory_and_never_infers_approval(self):
+        for task in ("Remover peças despachadas do trânsito",
+                     "Decisão já aprovada pela gestão, retirar peças despachadas",
+                     "Show only peças despachadas"):
+            report, err = preflight_change(*self.args, task=task)
+            self.assertIsNone(err)
+            intent = report["details"]["intent"]
+            advice = intent["behavior_review"]
+            self.assertEqual(advice["path"], "docs/contracts/loans.md")
+            self.assertEqual(advice["trust_level"], "partial")
+            self.assertTrue(advice["advisory"])
+            self.assertIn("peças despachadas", advice["current_behavior"])
+            self.assertIn("already authorized", advice["guidance"])
+            self.assertIn("until the owner decides", advice["guidance"])
+            self.assertNotIn("plan_review", intent)
+            self.assertFalse(report["agent_policy"]["requires_confirmation"])
+            self.assertFalse(report["card"]["review"])
+            self.assertFalse(intent["rules"])
+
+    def test_behavior_advice_requires_fresh_relevant_partial_evidence(self):
+        for task in ("Listar peças despachadas", "Remove the extra columns",
+                     "Atualizar cores sem alterar peças despachadas",
+                     "Update colors without changing peças despachadas",
+                     "Retirar peças", "Remover remessas sem recibo"):
+            report, err = preflight_change(*self.args, task=task)
+            self.assertIsNone(err)
+            self.assertNotIn("behavior_review", report["details"]["intent"])
+        self.write("docs/contracts/loans.md", "# Regra revista\nOutro comportamento.\n")
+        report, _ = preflight_change(*self.args, task="Remover peças despachadas")
+        self.assertNotIn("behavior_review", report["details"]["intent"])
+
     def test_match_beyond_chunk_budget(self):
         target = "| Retiradas | Somente após a assinatura |"
         self.write("docs/catalog.md", "# Inventário\n| Item | Regra |\n|---|---|\n"

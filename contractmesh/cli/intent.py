@@ -20,6 +20,7 @@ def register_intent(sub):
     parser.add_argument("--symbol", action="append", default=[], help="target symbol, repeatable")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan", help="proposed plan text, or - for stdin")
+    mode.add_argument("--plan-review", help="JSON with preflight, plan and cited assessments, or - for stdin")
     mode.add_argument("--draft", help="standalone text to assess, or - for stdin (does not read a path)")
     mode.add_argument("--after", action="store_true", help="read actual files from the working tree")
     parser.add_argument("--baseline", help="compare decisions with a plan packet's baseline")
@@ -48,13 +49,19 @@ def run_intent(args):
     try:
         index = load_index(root)
         options = dict(task=args.task, category=args.category, paths=args.path, symbols=args.symbol)
-        if args.after or args.plan is not None or args.draft is not None:
+        if args.after or args.plan is not None or args.draft is not None or args.plan_review is not None:
+            if args.plan_review is not None and args.feedback is not None:
+                raise ValueError("Use --plan-review without --feedback")
             if args.feedback == "-" and "-" in (args.plan, args.draft):
                 raise ValueError("Cannot read plan and feedback from the same stdin")
             plan = sys.stdin.read() if args.plan == "-" else args.plan
             draft = sys.stdin.read() if args.draft == "-" else args.draft
             feedback = json.loads(_read(args.feedback)) if args.feedback else None
-            result = review_intent(root, *index, **options, plan=plan, draft=draft, baseline=args.baseline, feedback=feedback)
+            inline = json.loads(_read(args.plan_review)) if args.plan_review is not None else None
+            if args.plan_review is not None and not isinstance(inline, dict):
+                raise ValueError("Expected a JSON object for --plan-review")
+            result = review_intent(root, *index, **options, plan=plan, draft=draft, baseline=args.baseline,
+                                   feedback=feedback, plan_review=inline)
         else:
             if args.feedback or args.baseline or args.fail_on_review:
                 raise ValueError("Select --plan, --draft or --after for review options")

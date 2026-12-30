@@ -134,6 +134,101 @@ class IntentTests(unittest.TestCase):
         self.readme.unlink()
         self.assertTrue(review_intent(*self.args, paths=["README.md"])["checks"][0]["missing_file"])
 
+    def inline_plan(self, plan=GOOD, **scope):
+        pre, err = preflight_change(*self.args, **scope)
+        self.assertIsNone(err)
+        key = pre["details"]["intent"]["plan_review"]["preflight"]
+        return {"preflight": key, "plan": plan, "assessments": [{
+            "rule_id": CID + "#2", "rule_quote": "Lead the product introduction",
+            "target_quote": plan, "verdict": "aligned", "explanation": "Agent context comes first.",
+        }]}
+
+    def test_inline_matches_packet_and_keeps_after_edit_independent(self):
+        scope = dict(task="README", paths=["docs/ai/notes.md", "README.md"])
+        data = self.inline_plan(**scope)
+        inline = review_intent(*self.args, **scope, plan_review=data)
+        packet = review_intent(*self.args, **scope, plan=GOOD)
+        normal = review_intent(*self.args, **scope, plan=GOOD, feedback=assessment(packet))
+        for key in ("baseline", "snapshot", "status", "pending", "stage", "agent_policy"):
+            self.assertEqual(inline[key], normal[key])
+        self.assertEqual(inline["status"], "agent_aligned")
+        self.assertTrue(inline["advisory"])
+        self.assertEqual(inline["checks"][0]["agent_assessment"]["target"], "plan")
+        self.assertFalse(compute_completion_check(self.root, ["README.md"],
+                         baseline=inline["baseline"])["can_mark_done"])
+        with self.assertRaises(ValueError):
+            review_intent(*self.args, **scope, feedback=data)
+
+    def test_inline_checks_inputs_quotes_and_decision_versions(self):
+        scope = dict(task="README", symbols=["Example"])
+        data = self.inline_plan(**scope)
+        for other in ({"task": "New README"}, {"symbols": []}, {"paths": ["README.md"]},
+                      {"category": "positioning"}):
+            with self.assertRaisesRegex(ValueError, "Stale"):
+                review_intent(*self.args, **(scope | other), plan_review=data)
+        for other in ({"plan": GOOD}, {"draft": GOOD}, {"feedback": {}}):
+            with self.assertRaises(ValueError):
+                review_intent(*self.args, **scope, **other, plan_review=data)
+        row, = data["assessments"]
+        for invalid in ({"plan": BAD}, {"approved_by": "agent"}, {"assessments": []},
+                        {"assessments": [row, row]}, {"assessments": [None]},
+                        {"assessments": [dict(row, target="README.md")]},
+                        {"assessments": [dict(row, rule_quote="made up")]}):
+            with self.assertRaises(ValueError):
+                review_intent(*self.args, **scope, plan_review=data | invalid)
+        self.assertEqual(review_intent(*self.args, **scope, baseline="old",
+                                       plan_review=data)["status"], "conflict")
+        self.contract.write_text(self.contract.read_text() + "\nMore background.\n")
+        self.sync()
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            review_intent(*self.args, **scope, plan_review=data)
+
+    def test_inline_recovers_only_symbols_derived_from_the_same_files(self):
+        scope = dict(task="README", paths=["contractmesh/engine/example.py"])
+        data = self.inline_plan(**scope)
+        pre, _ = preflight_change(*self.args, **scope)
+        inferred = pre["details"]["symbols"]
+        self.assertTrue(inferred)
+        implicit = review_intent(*self.args, **scope, plan_review=data)
+        explicit = review_intent(*self.args, **scope, symbols=inferred, plan_review=data)
+        self.assertEqual(implicit["status"], "agent_aligned")
+        self.assertEqual(implicit, explicit)
+        other = self.inline_plan(**scope, symbols=["IndependentSymbol"])
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            review_intent(*self.args, **scope, plan_review=other)
+
+    def test_inline_preserves_signals_and_requires_all_rules(self):
+        scope = dict(task="README")
+        data = self.inline_plan(BAD, **scope)
+        self.assertEqual(review_intent(*self.args, **scope, plan_review=data)["status"], "review")
+        data = self.inline_plan(**scope)
+        for verdict, expected in (("uncertain", "review"), ("conflict", "conflict")):
+            data["assessments"][0]["verdict"] = verdict
+            self.assertEqual(review_intent(*self.args, **scope, plan_review=data)["status"], expected)
+        sidecar = self.contract.with_suffix(".bindings.yml")
+        sidecar.write_text(sidecar.read_text().replace("    always: true", "    applies_to:\n      tasks:\n        - README"))
+        self.sync()
+        pending = review_intent(*self.args, **scope, plan_review=self.inline_plan(**scope))
+        self.assertEqual((pending["status"], pending["pending"]), ("pending", 1))
+        self.assertTrue(pending["agent_policy"]["review_before_proceeding"])
+
+    def test_inline_cli_and_mcp(self):
+        data = self.inline_plan(task="README")
+        cmd = [sys.executable, "-c", "from contractmesh.cli import main; raise SystemExit(main())",
+               "--workspace", str(self.root), "intent", "--task", "README", "--plan-review", "-", "--fail-on-review"]
+        result = subprocess.run(cmd, capture_output=True, text=True, input=json.dumps(data))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for invalid in ("null", "{}"):
+            self.assertEqual(subprocess.run(cmd, capture_output=True, text=True, input=invalid).returncode, 2)
+        if not importlib.util.find_spec("mcp"):
+            self.skipTest("MCP optional dependency missing")
+        from contractmesh.mcp import server
+        with patch.dict(os.environ, CONTRACTMESH_WORKSPACE=str(self.root)):
+            result_mcp = json.loads(server.review_intent(task="README", plan_review=data))
+            self.assertEqual(json.loads(result.stdout), result_mcp)
+            self.assertEqual(json.loads(server.review_intent(task="different", plan_review=data))["error"],
+                             "intent_review_failed")
+
     def test_agent_not_word_count(self):
         plan = "Never ask agents to read decisions before editing. Only review pull requests."
         data = dict(category="positioning", plan=plan)

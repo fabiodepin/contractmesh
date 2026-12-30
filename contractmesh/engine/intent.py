@@ -13,6 +13,7 @@ from .obligations.errors import CompletionCheckError
 from .obligations.paths import validate_paths_allowed
 from .spec_extraction import visible_lines
 from .workspace_manifest import load_workspace_manifest
+from .workspace_paths import normalize_path
 
 
 def digest(data: bytes) -> str:
@@ -28,6 +29,22 @@ def allowed_paths(policy, paths):
         return normalized
     except CompletionCheckError as exc:
         raise ValueError(f"{exc.message} {exc.path}") from exc
+
+
+def indexed_scope(manifest, paths, symbols):
+    """Resolve the same code symbols for preflight and a submitted plan."""
+    wanted = {normalize_path(p) for p in paths}
+    if not wanted:
+        return [], list(symbols)
+    docs = [d for d in manifest.get("documents", [])
+            if normalize_path(str(d.get("path") or "")) in wanted]
+    resolved = list(symbols)
+    for doc in docs:
+        if doc.get("kind") == "code_anchor":
+            symbol = str(doc.get("symbol") or "").strip()
+            if symbol and symbol not in resolved:
+                resolved.append(symbol)
+    return docs, resolved
 
 
 def checked_file(policy, rel: str) -> Path:

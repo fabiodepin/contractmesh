@@ -476,11 +476,13 @@ def preflight_change(
 ) -> str:
     """Recover governing decisions and assess risk before planning or editing.
 
-    Start with task or category, then add paths, symbols or contract IDs. No Git
-    diff is needed. For an open-ended rule question, use impact_analysis.
+    Check index_status once per unchanged workspace. Start with task or category,
+    then batch new targets in one follow-up. For an open-ended rule question, use impact_analysis.
 
     Provide at least one of: task, category, symbol, symbols, paths, contract_ids.
     Read details.intent.rules and linked decisions. Treat suggestions as advisory.
+    Check behavior_review for proposed departures from documented behavior.
+    Use details.intent.plan_review to submit a cited plan in one review_intent call.
     Examples:
       preflight_change(symbol="ExampleService.greet")
       preflight_change(paths=["src/example.py"])
@@ -516,7 +518,7 @@ def preflight_change(
     )
     if message:
         return json.dumps({"error": "invalid_query", "message": message}, ensure_ascii=False)
-    return json.dumps(result, ensure_ascii=False, indent=2)
+    return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
 
 @mcp.tool()
@@ -529,11 +531,17 @@ def review_intent(
     plan: Annotated[str | None, Field(description="Proposed plan. Omit to inspect actual edited files.")] = None,
     baseline: Annotated[str | None, Field(description="Decision baseline returned with the original plan.")] = None,
     feedback: Annotated[dict | None, Field(description="Packet snapshot and cited agent assessments.")] = None,
+    plan_review: Annotated[dict | None, Field(description=(
+        "One-call plan review: {preflight, plan, assessments:[{rule_id, rule_quote, target_quote, "
+        "verdict, explanation}]}. Copy the latest details.intent.plan_review.preflight. "
+        "Use literal quotes. Omit separate plan, draft and feedback."
+    ))] = None,
 ) -> str:
     """Compare a plan or changed files to configured intent sections, locally.
 
-    Request a packet first. Compare the cited rule and target, then repeat the call
-    with feedback containing snapshot and assessments as specified in instructions.
+    For a plan, prefer plan_review with the latest preflight scope and cited
+    assessments in one call. Otherwise request a packet and repeat with feedback
+    containing snapshot and assessments as specified in instructions.
     After editing, omit plan and pass the plan baseline plus actual paths.
     Agent judgments are advisory and never record human approval.
     """
@@ -542,10 +550,11 @@ def review_intent(
     try:
         root = _workspace()
         result = review(root, *load_index(root), paths=paths or [], task=task, category=category,
-                        plan=plan, draft=draft, symbols=symbols or [], baseline=baseline, feedback=feedback)
+                        plan=plan, draft=draft, symbols=symbols or [], baseline=baseline, feedback=feedback,
+                        plan_review=plan_review)
     except (OSError, ValueError) as exc:
         return json.dumps({"error": "intent_review_failed", "message": str(exc)})
-    return json.dumps(result, ensure_ascii=False, indent=2)
+    return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
 
 @mcp.tool()
@@ -792,6 +801,7 @@ def symbol_diagnostics(
 def index_status(deep: bool = False) -> str:
     """Check index health before searching with fetch_hits.
 
+    Reuse a healthy result throughout planning until the workspace or index changes.
     Check recommend_rebuild, generated_at_age_hours, gaps_by_prefix,
     openapi_spec_count (0 with openapi on → collect/discover specs), missing_chunks_count.
     embedding_status is "disabled" when index.embeddings is off.
@@ -801,7 +811,7 @@ def index_status(deep: bool = False) -> str:
     Includes index_policy (mode/include/exclude/stats from last build when available).
     """
     return json.dumps(
-        compute_index_status(_workspace(), deep=deep), ensure_ascii=False, indent=2
+        compute_index_status(_workspace(), deep=deep), ensure_ascii=False, separators=(",", ":")
     )
 
 
