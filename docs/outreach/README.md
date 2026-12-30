@@ -1,16 +1,36 @@
-# ContractMesh 0.4.0 directory submissions
+# ContractMesh project and MCP directory descriptions
 
-## Free submissions
+Use these drafts for the local CLI and stdio MCP server. Verify the release
+and each listing before updating public copy. Keep publication separate from
+the review of these drafts.
 
-1. [MCPServers.org](https://mcpservers.org/submit) accepts submissions for [wong2](https://github.com/wong2/awesome-mcp-servers). Search for an existing listing first. Choose Free, use a maintainer contact email, leave remote support unchecked and omit the registry name until published.
-2. [Glama](https://glama.ai/mcp/servers/fabiodepin/contractmesh) already lists the project. Check the tool list against the release before requesting updates.
-3. [punkpeye](https://github.com/punkpeye/awesome-mcp-servers/blob/main/CONTRIBUTING.md) requires a public backlink. Confirm the Glama link is visible in the [published README](https://github.com/fabiodepin/contractmesh#mcp-setup) before opening the PR below.
+## GitHub About
+
+Help coding agents check your team's rules before they edit code. Find relevant contracts, architecture decisions and regression tests with a local CLI and MCP server.
+
+## Official MCP Registry
+
+Help coding agents check contracts, architecture decisions and tests before editing code.
+
+Keep the description within 100 characters. Check the [existing server](https://registry.modelcontextprotocol.io/v0.1/servers?search=contractmesh)
+under `io.github.fabiodepin/contractmesh`. Preserve the matching `mcp-name`
+marker in the PyPI description. Use the published package version for the
+server, the PyPI package and the `contractmesh[mcp]` runtime argument.
+
+## Glama
+
+ContractMesh helps coding agents consult contracts and ADRs before editing code, flag conflicts in the plan and find regression tests.
+
+Use the [existing listing](https://glama.ai/mcp/servers/fabiodepin/contractmesh).
+The repository's `glama.json` identifies maintainers. Check the tools in the
+published release before describing them in the catalog.
 
 ## Directory fields
 
 - Name — ContractMesh
 - Repository — https://github.com/fabiodepin/contractmesh
-- Package — https://pypi.org/project/contractmesh/0.4.0/
+- Package — https://pypi.org/project/contractmesh/
+- Registry name — `io.github.fabiodepin/contractmesh`
 - Category — Developer Tools
 - Tags — code-intelligence, testing, architecture, local-first, python
 - Transport — stdio
@@ -18,15 +38,15 @@
 
 **Short description**
 
-Help coding agents check specs and pull requests against behavioral contracts and tests.
+Help coding agents find project rules and regression tests before editing code.
 
 **Full description**
 
-Which business rule could this change break, and which test covers it? ContractMesh is a local MCP server that connects code, behavioral contracts, architecture decisions, known gaps and regression tests.
+ContractMesh helps coding agents check your team's decisions before editing code. It links source files to Markdown contracts, architecture decision records, known gaps and tests in a local index.
 
-Starting with an undocumented codebase? ContractMesh groups code, tests and local Git history so your coding agent can draft rules with line citations. Your team reviews the drafts. Proposals, generated text and inferred links stay distinct from confirmed rules.
+Suppose a request calls for 1,000 products and the API contract limits each page to 500. The agent can cite that rule and propose fetching two pages before anyone changes the API. If a decision is missing, the agent can draft a rule from code, tests and local Git history for your team to review.
 
-Check Spec Kit, Kiro and OpenSpec proposals before implementation. Before a pull request merges, review affected contracts and suggested regression tests. The index stays local. Your MCP client's data settings govern what it sends to a model.
+Use the local CLI or MCP server to check Spec Kit, Kiro and OpenSpec proposals. After editing, check obligations on the changed files and run the suggested tests. At PR review, compare the change with the target branch's rules. The MCP client controls what it sends to its model provider.
 
 **Setup**
 
@@ -48,9 +68,12 @@ Review included paths before running `contractmesh sync`. Replace the workspace 
 }
 ```
 
-## Pull request for punkpeye
+## Awesome MCP Servers
 
-Apply [the patch](punkpeye.patch) on a new branch in a current fork of awesome-mcp-servers. Check for duplicates and review the single new line under Developer Tools, sorted by repository owner. If the surrounding entries changed, insert the added line manually without the leading plus sign.
+Check [PR #24622](https://github.com/punkpeye/awesome-mcp-servers/pull/24622)
+before making changes. The [patch](punkpeye.patch) updates the existing
+entry on the PR branch. Recheck the surrounding lines if the branch changes.
+Keep the Glama badge and the backlink in the project README.
 
 **Title**
 
@@ -58,18 +81,16 @@ Add fabiodepin/contractmesh to Developer Tools
 
 **Body**
 
-Adds [ContractMesh](https://github.com/fabiodepin/contractmesh), a Python MCP server that runs locally over stdio. It helps coding agents trace behavioral rules to code and tests, review proposed specs and identify regression tests for a pull request.
+[ContractMesh](https://github.com/fabiodepin/contractmesh) helps coding agents find contracts, architecture decisions and regression tests before editing code. The Python server runs locally over stdio. Agents can cite the decision that constrains a plan and check the changed files afterward.
 
 The [demo](https://github.com/fabiodepin/contractmesh#try-the-demo) includes a sample workspace. The [MCP setup section](https://github.com/fabiodepin/contractmesh#mcp-setup) links back to the [Glama listing](https://glama.ai/mcp/servers/fabiodepin/contractmesh).
 
 ## Other channels
 
-- [Official MCP Registry](https://modelcontextprotocol.io/registry/package-types) replaces the community list in [modelcontextprotocol/servers](https://github.com/modelcontextprotocol/servers). The PyPI 0.4.0 description lacks the ownership marker. After the next release, verify that PyPI contains `mcp-name: io.github.fabiodepin/contractmesh`. Use that exact name in server.json. Test a clean launch with the MCP extra and a user-supplied workspace before publishing.
-- [PulseMCP](https://www.pulsemcp.com/submit) has paused submissions and plans to import Registry entries when it resumes.
-- [Smithery](https://smithery.ai/) needs a confirmed publishing path for local stdio. Do not supply a repository URL as a remote MCP endpoint.
-- [MCP.so](https://mcp.so/Submit?type=server) advertises paid publication. Skip for a free campaign.
+- Check [MCPServers.org](https://mcpservers.org/) and [wong2](https://github.com/wong2/awesome-mcp-servers) for an existing entry before preparing an update. Use the directory fields above where supported.
+- For [PulseMCP](https://www.pulsemcp.com/), [Smithery](https://smithery.ai/) and [MCP.so](https://mcp.so/), verify the current listing, support for local stdio and submission terms first. Use the repository URL only as a source link.
 
-## Launch post
+## Archived launch copy for 0.4.0
 
 51 messages sent to 10 destinations. Which limit did the test exercise?
 

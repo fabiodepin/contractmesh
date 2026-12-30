@@ -8,28 +8,32 @@
 ![Local-first](https://img.shields.io/badge/local--first-yes-green.svg)
 ![MCP compatible](https://img.shields.io/badge/MCP-compatible-purple.svg)
 
-**Find the rules a code change could break and the tests to run before you merge.**
+**Help coding agents find your team's decisions before they edit code.**
 
-ContractMesh links code to Markdown contracts, architecture decisions,
-known gaps and tests. Use the local CLI or let your coding agent query
-the index through the Model Context Protocol (MCP).
+You ask your agent to **show the first 1,000 products**. Before it proposes
+a larger API response, it finds a contract that caps each page at **500 rows**.
+Now it can ask a better question.
 
-A team caps catalog pages at **500 rows**. A pull request raises the limit
-to **1,000** and updates the contract in the same commit. ContractMesh
-flags the change against the original rule so the reviewer can decide
-whether to accept the new limit.
+> The API allows 500 rows per page. I can fetch two pages and keep the
+> existing limit. Do you want to change the API contract instead?
 
-[Run the 500-row example](docs/pr-demo.md) with Git and uv. Compare two
-local branches in a temporary repository, with no AI agent required.
+ContractMesh connects code to Markdown contracts, architecture decision
+records (ADRs), known gaps and regression tests. Your agent can query the
+local index through the Model Context Protocol (MCP), cite the rule and
+explain how it affects the plan. You can also use the CLI directly.
 
-[Ask your coding agent](#ask-your-coding-agent) · [Try the greeting demo](#try-the-demo) · [Use in your project](#use-in-your-project) · [MCP setup](#mcp-setup) · [PR checks](#check-contracts-on-a-pull-request) · [Benchmarks](#benchmarks)
+After editing, check the changed files and run the relevant tests. At
+review time, you can also [check a PR against the target branch](docs/pr-demo.md)
+even if the PR changes the rule itself.
+
+[Ask your coding agent](#ask-your-coding-agent) · [Try the demo](#try-the-demo) · [Use in your project](#use-in-your-project) · [MCP setup](#mcp-setup) · [Benchmarks](#benchmarks)
 
 ## Install
 
 ### Ask your coding agent
 
-Open your project in your IDE and paste this prompt. You can start with
-just code and tests. Your agent can use the CLI before you configure MCP.
+Open your project in your IDE and paste this prompt. Your agent can use
+the CLI before you configure MCP.
 
 ```text
 Set up ContractMesh 0.5.1 or later. If missing, use pipx install "contractmesh[mcp]".
@@ -37,9 +41,12 @@ Upgrade an older pipx install with pipx upgrade contractmesh.
 Run contractmesh self check. Preserve existing files.
 Only run contractmesh init --here if contractmesh.yml is missing.
 Show me which paths you'll index. Exclude secrets and generated files.
-After I approve, run contractmesh sync, then contractmesh bootstrap --agent --top 5.
+After I approve, run contractmesh sync and contractmesh check.
+If we have contracts or ADRs, read the ones relevant to my next change.
+Explain how they constrain the plan and which tests to run before editing.
+If we have no contracts, run contractmesh bootstrap --agent --top 5.
 Read one group's code and tests. Propose one rule with file and line citations.
-Show what the tests cover and what remains uncertain. Ask before saving.
+Flag uncertainties. Wait for my review before saving a draft or editing code.
 ```
 
 ### Install manually
@@ -55,8 +62,9 @@ contractmesh self check
 
 ## Try the demo
 
-**Can we greet a visitor with an empty name?** Try this in a directory
-where `example-test` doesn't exist. You only need the CLI.
+**Should a blank name return "Hello, guest"?** Find the existing behavior
+before changing it. Start in a directory where `example-test` doesn't exist.
+You only need the CLI for this step.
 
 ```bash
 contractmesh init example-test --with-examples
@@ -76,6 +84,27 @@ The [draft contract](contractmesh/templates/basic/docs/contracts/example-contrac
 says the service returns a greeting. It leaves empty names unspecified.
 The [test](contractmesh/templates/basic/tests/test_example.py#L13) expects
 `ValueError`. Returning `"Hello, guest"` would break that test.
+
+### First prompt
+
+With [MCP configured](#mcp-setup) for `example-test`, ask your agent to
+investigate the same request.
+
+> I'd like to greet visitors with a blank name as "guest". Before editing,
+> call `preflight_change` and `related_tests` with `symbol="ExampleService.greet"`.
+> Read the contract, gap and test. Which behavior is documented? Which is
+> only tested? Cite the files and tell me what we need to decide first.
+
+![The agent finds the contract, an open gap and the test that expects ValueError for an empty name.](docs/assets/preflight.gif)
+
+The open gap raises the risk rating. The test tells you what the code
+currently does. Your team decides whether to keep rejecting blank names
+or change the behavior and its test together.
+
+If you don't know the symbol yet, try
+`fetch_hits(query="example greeting", kind=["contract"])`. In this demo,
+searching for `greeting` alone can miss the contract. Try a project term
+or a symbol before concluding that a rule is missing.
 
 <details>
 <summary>Reproduce the failure in the demo</summary>
@@ -98,20 +127,6 @@ Run the same command again. `test_greet_returns_message` still passes.
 Restore the original line before continuing.
 
 </details>
-
-### First prompt
-
-With [MCP configured](#mcp-setup) for `example-test`, ask your agent to
-investigate the same change before editing anything.
-
-> Call `preflight_change` and `related_tests` with `symbol="ExampleService.greet"`.
-> Read the linked contract, gap and test. What would break if an empty name
-> returned "Hello, guest"? Cite the files.
-
-![The agent finds the contract, an open gap and the test that expects ValueError for an empty name.](docs/assets/preflight.gif)
-
-The demo's open gap explains the high risk rating. The test supplies
-the specific expectation. The animation shows a separate Python test run.
 
 ## Use in your project
 
@@ -202,20 +217,25 @@ path before asking about your own code.
 
 ### Connect your agent
 
-For your first change, replace `PATH` with a file relative to the project root.
+Start a task with the outcome you want. Ask your agent to look for
+constraints while you can still change the plan.
 
-> Run `preflight_change(paths=["PATH"])`. Which documented rules apply?
-> Cite the source of each rule, separate inferred links and suggest a
-> regression test. Wait before editing.
+> Before you plan the change, use ContractMesh to find relevant contracts,
+> ADRs and known gaps. Cite the decisions that affect your approach.
+> Once you identify the files or symbols, run `preflight_change` and
+> suggest regression tests. If the request conflicts with a decision,
+> explain the options and wait for me before editing.
 
 | When | What to ask the agent |
 |---|---|
-| Before editing | Check `index_status` and run `preflight_change` with the symbol or paths. Read the linked decisions and gaps. |
+| Before planning | Check `index_status`. Search with `fetch_hits` using terms from the request. Read the relevant sections and check their status. |
+| Before editing | Run `preflight_change` with a symbol or paths. Explain how the linked decisions affect the plan and flag unresolved conflicts. |
 | Across modules | Run `impact_analysis`. Separate direct contract links from inferred dependencies and local usages. |
 | While testing | Use `related_tests` or `suggest_tests_for_diff` to select cases, then run them with the project's test runner. |
 | Before finishing | Sync again. Review `documentation_impact` and run `completion_check` with just the paths changed for this task. |
 
-Check how many obligations applied. In the greeting demo, `completion_check`
+The agent has to use the tools and act on the evidence. Check how many
+obligations applied. In the greeting demo, `completion_check`
 for `src/example.py` returns `passed` with **zero applicable obligations**.
 The blank-name test still catches the behavior change.
 
