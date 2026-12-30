@@ -40,7 +40,7 @@ def load_workspace_state(
                 continue
             if rel.startswith(".git/"):
                 continue
-            if not policy.allows(rel, count=False):
+            if abs_path.is_symlink() or not abs_path.is_file() or not policy.allows(rel, count=False):
                 continue
             files[rel] = abs_path.read_text(encoding="utf-8", errors="replace")
 

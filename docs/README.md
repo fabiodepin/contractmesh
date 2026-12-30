@@ -4,6 +4,8 @@ Use this index to find the right ContractMesh documentation for your task.
 
 ## Using ContractMesh
 
+- [Intent review](intent.md) — recover decisions before planning and review the actual result.
+
 - [Bootstrap with AI](bootstrap-with-ai.md) — initialize knowledge drafts for an existing project.
 - [MCP client setup](mcp-clients.md) — connect Cursor and other MCP clients.
 - [Workspace manifest reference](manifest-reference.md) — configure repositories, docs, indexing, and preflight.

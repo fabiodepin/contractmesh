@@ -597,6 +597,8 @@ def preflight_change(
     contract_ids: str | list[str] | None = None,
     repo: str | list[str] | None = None,
     limit: int = 8,
+    task: str = "",
+    category: str = "",
 ) -> tuple[dict[str, Any], str | None]:
     """Preflight card before editing code, docs, or contracts.
 
@@ -613,8 +615,8 @@ def preflight_change(
     path_inputs = [_normalize_path(p) for p in _as_str_list(paths)]
     contract_id_inputs = _as_str_list(contract_ids)
 
-    if not symbol_inputs and not path_inputs and not contract_id_inputs:
-        return {}, "provide at least one of: symbol, symbols, paths, contract_ids"
+    if not any((symbol_inputs, path_inputs, contract_id_inputs, task.strip(), category.strip())):
+        return {}, "provide at least one of: symbol, symbols, paths, contract_ids, task, category"
 
     path_err = _validate_paths_for_preflight(workspace, path_inputs)
     if path_err:
@@ -650,6 +652,32 @@ def preflight_change(
         class_symbol, method = parse_symbol_target(symbol_inputs[0])
 
     preflight_cfg = _preflight_config(workspace)
+    intent = None
+    if "intent_contracts" in preflight_cfg or task or category:
+        from .intent import intent_context
+        from .workspace_search import search_documents
+
+        try:
+            intent = intent_context(workspace, manifest, local_by_id, task=task, category=category,
+                                    paths=path_inputs, symbols=symbol_inputs)
+        except (ValueError, OSError) as exc:
+            return {}, str(exc)
+        # Always-on background and textual suggestions must not inflate risk
+        # or imply that an unrelated file is covered by a contract.
+        scoped = {r["contract_id"] for r in intent["rules"] if r["required_review"]}
+        linked, _ = _contracts_for_external_ids(manifest, sorted(scoped))
+        path_contracts.extend(linked)
+        path_adrs.extend(_doc_ref(d) for d in manifest["documents"] if d.get("kind") == "adr"
+                         and d.get("status") == "accepted" and d.get("trust_level") == "accepted"
+                         and scoped.intersection(d.get("related_contracts") or []))
+        if task.strip():
+            hits, _ = search_documents(workspace, manifest, local_by_id, query=task, repo=repo,
+                                       kind=["contract", "adr"], limit=min(max(limit, 1), 8))
+            policy = load_index_policy(workspace)
+            intent["suggestions"] = [{"id": h.external_id, "title": h.title, "path": h.path,
+                                      "trust_level": h.trust_level} for h in hits
+                                     if not h.stale and h.external_id not in scoped
+                                     and policy.allows(h.path, count=False)]
 
     impact: dict[str, Any] = {
         "contracts": [],
@@ -805,6 +833,10 @@ def preflight_change(
         config=preflight_cfg,
     )
     why = _why_summary(contracts=contracts, adrs=adrs, gap_ids=gap_ids, class_symbol=why_symbol)
+    if intent and any(rule["required_review"] for rule in intent["rules"]):
+        why = "requested work matches a configured decision scope"
+    elif task and not contracts and not class_symbol:
+        why = "task only, no confirmed scope match"
     review = _review_labels(contracts, gap_ids)
     run = _test_labels(test_items)
     if drift_items:
@@ -860,6 +892,13 @@ def preflight_change(
             agent_policy["documentation_enforcement"] = doc_impact.get("enforcement")
 
     docs_lines = documentation_impact_card_lines(doc_impact)
+    if intent:
+        for rule in intent["rules"]:
+            label = "Review intent" if rule["required_review"] else "Background"
+            docs_lines.append(f"{label}: {rule['id']} ({rule['path']}:{rule['line']}) "
+                              + rule["rule"].splitlines()[0])
+        if any(rule["required_review"] for rule in intent["rules"]):
+            agent_policy["review_plan_before_editing"] = True
     proposals = [_doc_ref(d) for d in path_docs if d.get("kind") == "change_spec"]
     if proposals:
         docs_lines.append("Proposed change: file scope only. Referenced behavior has not been validated.")
@@ -914,6 +953,8 @@ def preflight_change(
             "explicit_contract_ids": contract_id_inputs,
         },
     }
+    if intent:
+        details["intent"] = intent
     if proposals:
         details["change_specs"] = proposals
     if doc_impact.get("state") != STATE_NONE:

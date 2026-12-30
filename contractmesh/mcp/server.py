@@ -85,6 +85,7 @@ _TOOL_TITLES = {
     "validate_change_spec": "Check a proposed specification",
     "suggest_spec_promotions": "Review decisions after a merge",
     "preflight_change": "Assess risk before editing",
+    "review_intent": "Compare a plan or actual edits to governing decisions",
     "related_tests": "Find tests for a behavior",
     "bootstrap_review": "Find evidence for a new contract",
     "bootstrap_draft": "Preview a contract draft",
@@ -470,13 +471,16 @@ def preflight_change(
     repo: RepoFilter = None,
     limit: int = 8,
     rebuild_if_missing: Rebuild = False,
+    task: Annotated[str, Field(description="Natural-language request, even before files are known.")] = "",
+    category: Annotated[str, Field(description="Optional configured change category.")] = "",
 ) -> str:
-    """Assess risk for specific edit targets before modifying any files.
+    """Recover governing decisions and assess risk before planning or editing.
 
-    Use when you already know the paths, symbols or contract IDs. No Git
+    Start with task or category, then add paths, symbols or contract IDs. No Git
     diff is needed. For an open-ended rule question, use impact_analysis.
 
-    Provide at least one of: symbol, symbols, paths, contract_ids.
+    Provide at least one of: task, category, symbol, symbols, paths, contract_ids.
+    Read details.intent.rules and linked decisions. Treat suggestions as advisory.
     Examples:
       preflight_change(symbol="ExampleService.greet")
       preflight_change(paths=["src/example.py"])
@@ -506,11 +510,41 @@ def preflight_change(
         symbols=symbols,
         paths=paths,
         contract_ids=contract_ids,
+        task=task, category=category,
         repo=repo,
         limit=limit,
     )
     if message:
         return json.dumps({"error": "invalid_query", "message": message}, ensure_ascii=False)
+    return json.dumps(result, ensure_ascii=False, indent=2)
+
+
+@mcp.tool()
+def review_intent(
+    task: Annotated[str, Field(description="Original task, repeated at both stages.")] = "",
+    category: Annotated[str, Field(description="Category declared by an intent binding.")] = "",
+    paths: Annotated[list[str] | None, Field(description="Workspace paths, required after editing.")] = None,
+    symbols: Annotated[list[str] | None, Field(description="Target symbols to resolve explicit bindings.")] = None,
+    draft: Annotated[str | None, Field(description="Standalone deliverable text instead of a plan or files.")] = None,
+    plan: Annotated[str | None, Field(description="Proposed plan. Omit to inspect actual edited files.")] = None,
+    baseline: Annotated[str | None, Field(description="Decision baseline returned with the original plan.")] = None,
+    feedback: Annotated[dict | None, Field(description="Packet snapshot and cited agent assessments.")] = None,
+) -> str:
+    """Compare a plan or changed files to configured intent sections, locally.
+
+    Request a packet first. Compare the cited rule and target, then repeat the call
+    with feedback containing snapshot and assessments as specified in instructions.
+    After editing, omit plan and pass the plan baseline plus actual paths.
+    Agent judgments are advisory and never record human approval.
+    """
+    from contractmesh.engine.intent_review import review_intent as review
+
+    try:
+        root = _workspace()
+        result = review(root, *load_index(root), paths=paths or [], task=task, category=category,
+                        plan=plan, draft=draft, symbols=symbols or [], baseline=baseline, feedback=feedback)
+    except (OSError, ValueError) as exc:
+        return json.dumps({"error": "intent_review_failed", "message": str(exc)})
     return json.dumps(result, ensure_ascii=False, indent=2)
 
 
@@ -954,7 +988,9 @@ def documentation_impact(
 
 
 @mcp.tool()
-def completion_check(paths_changed: list[str] | None = None) -> str:
+def completion_check(paths_changed: list[str] | None = None, task: str = "", category: str = "",
+                     baseline: str | None = None, feedback: dict | None = None,
+                     symbols: list[str] | None = None) -> str:
     """Verify contract obligations for an explicit set of files after implementation.
 
     Pass workspace-relative paths, e.g. completion_check(paths_changed=["src/example.py"]).
@@ -962,10 +998,12 @@ def completion_check(paths_changed: list[str] | None = None) -> str:
     The server derives agent_policy and returns the completion status and applicable
     obligations as JSON, or an error object for invalid input. It neither discovers
     the Git diff nor accepts a self-reported checklist. For a planned edit, use
-    preflight_change instead.
+    preflight_change instead. With intent bindings, repeat the task, category and
+    plan baseline. Supply feedback from the after-edit review_intent packet only.
     """
     paths = paths_changed if paths_changed is not None else []
-    result = compute_completion_check(_workspace(), paths)
+    result = compute_completion_check(_workspace(), paths, task=task, category=category,
+                                      baseline=baseline, feedback=feedback, symbols=symbols or [])
     return json.dumps(result, ensure_ascii=False, indent=2)
 
 

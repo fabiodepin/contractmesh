@@ -155,7 +155,7 @@ def normalize_manifest(data: dict[str, Any], source: str) -> dict[str, Any]:
     index = dict(DEFAULT_INDEX)
     raw_index = data.get("index") or {}
     for key, value in raw_index.items():
-        if key == "spec_driven" and isinstance(value, list):
+        if key in ("python_roots", "spec_driven") and isinstance(value, list):
             index[key] = [str(v).strip().strip("\"'") for v in value]
             continue
         if key == "adapters":
@@ -190,6 +190,9 @@ def normalize_manifest(data: dict[str, Any], source: str) -> dict[str, Any]:
     preflight = dict(DEFAULT_PREFLIGHT)
     raw_preflight = data.get("preflight") or {}
     for key, value in raw_preflight.items():
+        if key == "intent_contracts" and isinstance(value, list):
+            preflight[key] = [str(v).strip().strip("\"'") for v in value]
+            continue
         if key == "soft_block_require" and isinstance(value, list):
             preflight["soft_block_require"] = [str(v).upper() for v in value]
             continue
@@ -255,6 +258,13 @@ def validate_manifest(workspace: Path, manifest: dict[str, Any]) -> list[str]:
     from .index_policy import validate_index_security
     from .symbol_rules import validate_symbol_rules
 
+    roots = manifest["index"].get("python_roots", [])
+    if not isinstance(roots, list) or any(not re.fullmatch(r"[\w.-]+(?:/[\w.-]+)*", root)
+                                          or set(root.split("/")) & {".", "..", ".git"} for root in roots):
+        errors.append("index.python_roots must list relative package directories")
+    ids = (manifest.get("preflight") or {}).get("intent_contracts", [])
+    if not isinstance(ids, list) or not all(ids) or len(ids) != len(set(ids)):
+        errors.append("preflight.intent_contracts must list unique contract IDs")
     errors.extend(validate_anchor_reserve(manifest))
     errors.extend(validate_spec_driven(manifest))
     errors.extend(validate_symbol_rules(

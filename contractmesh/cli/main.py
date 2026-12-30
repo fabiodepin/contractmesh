@@ -871,6 +871,13 @@ def cmd_check(args: argparse.Namespace) -> int:
     workspace = resolve_workspace_arg(args)
     errors = _validate_workspace_docs(workspace)
     if not errors:
+        if load_workspace_manifest(workspace)["preflight"].get("intent_contracts"):
+            from contractmesh.engine.intent import intent_context
+
+            try:
+                intent_context(workspace, *load_index(workspace))
+            except (ValueError, OSError) as exc:
+                errors.append(str(exc))
         st = index_status(workspace, deep=True)
         if st["missing_chunks_count"] or st["chunk_path_collisions"] or st["invalid_chunk_files_count"]:
             errors.append(f"Chunk integrity: {st['missing_chunks_count']} missing, "
@@ -1242,7 +1249,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     from contractmesh.cli.automation import register
 
+    from contractmesh.cli.intent import register_intent
+
     register(sub)
+    register_intent(sub)
     p_init = sub.add_parser(
         "init",
         help="scaffold contractmesh.yml in a project (non-invasive by default)",

@@ -17,7 +17,8 @@ from .workspace_state import load_workspace_state
 
 def compute_completion_check(
     workspace: Path,
-    paths_changed: list[str],
+    paths_changed: list[str], *, task: str = "", category: str = "",
+    baseline: str | None = None, feedback: dict | None = None, symbols: list[str] | None = None,
 ) -> dict[str, Any]:
     """Run completion_check with IndexPolicy boundary and return a JSON-ready dict.
 
@@ -61,4 +62,22 @@ def compute_completion_check(
         workspace=state,
         policy=policy,
     )
-    return result.as_dict()
+    payload = result.as_dict()
+    from contractmesh.engine.workspace_manifest import load_workspace_manifest
+    from contractmesh.engine.workspace_search import load_index
+    from contractmesh.engine.intent_review import review_intent
+
+    try:
+        configured = load_workspace_manifest(root)["preflight"].get("intent_contracts")
+        if (paths and configured) or baseline is not None or feedback is not None:
+            review = review_intent(root, *load_index(root), task=task, category=category,
+                                   paths=paths, symbols=symbols or [], baseline=baseline, feedback=feedback)
+            payload["intent_review"] = review
+            if review["agent_policy"]["review_before_proceeding"]:
+                if payload["status"] == "passed":
+                    payload["status"] = "warning"
+                payload["requires_ack"] = payload["agent_policy"]["requires_ack"] = True
+                payload["can_mark_done"] = payload["agent_policy"]["can_mark_done"] = False
+    except (OSError, ValueError) as exc:
+        return CompletionCheckError(code="intent_review_failed", message=str(exc)).as_dict()
+    return payload

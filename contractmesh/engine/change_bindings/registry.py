@@ -10,7 +10,7 @@ from typing import Any, Iterable
 
 from .models import BindingContract, BindingSection, SectionAppliesTo
 
-_LIST_KEYS = frozenset({"paths", "symbols"})
+_LIST_KEYS = frozenset({"paths", "symbols", "categories", "tasks", "lead_terms"})
 
 
 @dataclass(frozen=True)
@@ -157,6 +157,8 @@ def parse_bindings_yaml(text: str) -> dict[str, Any]:
             key = _strip_quotes(content[:-1].strip())
             if not isinstance(parent, dict):
                 raise ValueError(f"line {line_no}: mapping key outside of a mapping")
+            if key in parent:
+                raise ValueError(f"line {line_no}: duplicate binding key")
             if key in _LIST_KEYS:
                 parent[key] = []
                 stack.append((indent, parent[key]))
@@ -172,6 +174,8 @@ def parse_bindings_yaml(text: str) -> dict[str, Any]:
         key = _strip_quotes(key.strip())
         if not isinstance(parent, dict):
             raise ValueError(f"line {line_no}: key outside of mapping")
+        if key in parent:
+            raise ValueError(f"line {line_no}: duplicate binding key")
         parent[key] = _scalar(value.strip())
 
     return root

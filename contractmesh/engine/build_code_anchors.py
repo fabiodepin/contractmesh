@@ -798,6 +798,31 @@ def collect_go_tests(
     return sorted(found)
 
 
+def extra_python_files(workspace: Path, repo_path: str, roots: list[str],
+                       policy: IndexPolicy) -> tuple[list[Path], list[Path]]:
+    """Opt-in repository-relative package roots, subject to the regular policy."""
+    base = (workspace / repo_path).resolve()
+    sources, tests = [], []
+    if not isinstance(roots, list):
+        raise ValueError("index.python_roots must list relative package directories")
+    for name in roots:
+        root = base / name
+        if (Path(name).is_absolute() or root == base or not base.is_relative_to(workspace.resolve())
+                or ".git" in Path(name).parts or root.resolve() != root or not policy.may_enter(root)):
+            continue
+        for directory, dirs, files in os.walk(root):
+            here = Path(directory)
+            policy.prune_walk_dirs(here, dirs)
+            for filename in files:
+                path = here / filename
+                if not filename.endswith(".py") or path.is_symlink() or not path.is_file():
+                    continue
+                is_test = (filename.startswith("test_") or filename.endswith("_test.py")
+                           or {"test", "tests"}.intersection(path.relative_to(base).parts[:-1]))
+                (tests if is_test else sources).append(path)
+    return sorted(sources), sorted(tests)
+
+
 def collect_python_sources(workspace: Path, repo_path: str) -> list[Path]:
     base = workspace / repo_path
     found: set[Path] = set()
@@ -1051,6 +1076,7 @@ def collect_code_anchors(
     *,
     weight: int = 58,
     policy: IndexPolicy | None = None,
+    python_roots: list[str] | None = None,
     cap_per_repo: int | None = None,
     cap_by_repo: dict[str, int] | object | None = None,
     deferred: DeferredAnchors | None = None,
@@ -1119,7 +1145,9 @@ def collect_code_anchors(
                 )
             )
 
-        for abs_path in visible(collect_python_sources(workspace, repo_path)):
+        packages, extra_tests = extra_python_files(workspace, repo_path, python_roots or [], policy)
+        python_sources = set(collect_python_sources(workspace, repo_path) + packages) - set(extra_tests)
+        for abs_path in visible(sorted(python_sources)):
             rel = abs_path.relative_to(workspace).as_posix()
             repo_entries.extend(
                 index_python_file(
@@ -1131,9 +1159,9 @@ def collect_code_anchors(
             collect_java_tests(workspace, repo_path, policy)
             + collect_ts_tests(workspace, repo_path)
             + collect_go_tests(workspace, repo_path, policy)
-            + collect_python_tests(workspace, repo_path)
+            + collect_python_tests(workspace, repo_path) + extra_tests
         )
-        for abs_path in visible(test_paths):
+        for abs_path in visible(list(dict.fromkeys(test_paths))):
             rel = abs_path.relative_to(workspace).as_posix()
             repo_entries.extend(
                 index_test_file(

@@ -1,0 +1,27 @@
+id: CM-CONTRACT-001
+trust_level: confirmed
+sections:
+  "1":
+    title: Engineering decisions before implementation
+    always: true
+  "2":
+    title: Product positioning
+    applies_to:
+      paths:
+        - /README.md
+      categories:
+        - positioning
+        - product-overview
+      tasks:
+        - README
+        - posicionamento
+        - apresentação do produto
+        - apresentar o ContractMesh
+        - divulgação do ContractMesh
+        - product positioning
+        - product pitch
+        - product overview
+        - introduce ContractMesh
+    lead_terms:
+      - agent|agents|agente|agentes
+      - before editing|before they edit|before you edit|before coding|before writing|before they write|before implementation|before you code|before code changes|before changing|antes de editar|antes de programar|antes da edição|antes de implementar|antes de escrever|antes de alterar|antes da implementação

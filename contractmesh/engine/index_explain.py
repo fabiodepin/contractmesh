@@ -14,6 +14,7 @@ from .build_code_anchors import (
     collect_java_sources,
     collect_java_tests,
     collect_python_sources,
+    extra_python_files,
     collect_python_tests,
     collect_ts_sources,
     collect_ts_tests,
@@ -223,11 +224,13 @@ def _collector_exclusion(workspace: Path, policy: IndexPolicy, rel: str) -> str 
             "src/global/components/**"
         )
     elif suffix == ".py":
-        collected = collect_python_sources(workspace, repo_path)
+        roots = load_workspace_manifest(workspace)["index"].get("python_roots", [])
+        sources, tests = extra_python_files(workspace, repo_path, roots, policy)
+        collected = collect_python_sources(workspace, repo_path) + sources + tests
         collected += collect_python_tests(workspace, repo_path)
         why = (
             "python_outside_collector_layouts — Python anchors come from "
-            "src/**/*.py, top-level *.py, and tests/** (excluding non-test layouts)"
+            "src/**/*.py, top-level *.py, tests/** and configured index.python_roots"
         )
     elif suffix in {".java", ".kt"}:
         collected = collect_java_sources(workspace, repo_path, policy)

@@ -602,9 +602,6 @@ def collect_repo_docs(
             seen.add(rel)
             found.append((agents, rel))
 
-    ai_dir = base / "docs" / "ai"
-    _walk_markdown_tree(workspace, ai_dir, policy, found, seen)
-
     # Workspace-root repo (path: .) is already covered by collect_workspace_docs.
     # Re-walking manifest docs roots here would duplicate contracts/ADRs/gaps.
     if spec.rel_path in (".", ""):
@@ -612,6 +609,9 @@ def collect_repo_docs(
 
     ws_manifest = manifest if manifest is not None else load_workspace_manifest(workspace)
     roots = manifest_doc_roots(ws_manifest)
+    ai_dir = base / "docs" / "ai"
+    _walk_markdown_tree(workspace, ai_dir, policy, found, seen)
+
     # Nested repo docs: use manifest roots plus common layouts so a workspace-level
     # rewrite like docs/adr does not hide per-service docs/adrs trees.
     contract_roots = list(
@@ -887,6 +887,7 @@ def main() -> int:
         roles,
         weight=WEIGHT_BY_KIND["code_anchor"],
         policy=policy,
+        python_roots=index_flags.get("python_roots", []),
         cap_per_repo=index_flags.get("code_anchor_cap_per_repo"),
         cap_by_repo=index_flags.get("code_anchor_cap_by_repo"),
         deferred=deferred,

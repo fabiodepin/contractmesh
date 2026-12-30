@@ -1,0 +1,41 @@
+name: contractmesh
+mode: basic
+workspace_mapping_version: v3
+repos:
+  - path: .
+    name: contractmesh
+docs:
+  contracts:
+    - docs/contracts
+  adrs:
+    - docs/adrs
+  gaps:
+    - docs/known-gaps.md
+lint:
+  require_ids: true
+  require_owner: true
+  require_valid_crosslinks: true
+index:
+  mode: allowlist
+  python_roots:
+    - contractmesh
+    - scripts/lib
+  include:
+    - README.md
+    - AGENTS.md
+    - CONTRIBUTING.md
+    - ROADMAP.md
+    - pyproject.toml
+    - contractmesh.yml
+    - .contractmeshignore
+    - docs/**
+    - contractmesh/**/*.py
+    - scripts/**/*.py
+    - prompts/**
+  exclude:
+    - docs/assets/**
+    - contractmesh/templates/**
+    - .workspace/**
+preflight:
+  intent_contracts:
+    - CM-CONTRACT-001

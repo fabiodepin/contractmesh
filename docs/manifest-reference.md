@@ -1,8 +1,8 @@
 # Workspace manifest reference
 
-`contractmesh.yml` is the workspace manifest. It lives at the root of each
-**external** project workspace (created by `contractmesh init --here`), not inside
-the ContractMesh tool repository.
+`contractmesh.yml` lives at the root of each project workspace. Use
+`contractmesh init --here` to create it. The ContractMesh source checkout
+has its own manifest for the [intent review workflow](intent.md).
 
 Status labels in this document:
 
@@ -307,6 +307,14 @@ contractmesh index --explain src/example.py
 
 MCP: `explain_index_path`, and `index_status` includes `index_policy`.
 
+## Additional Python packages
+
+For layouts outside `src` and `tests`, set `index.python_roots` to a list
+of repository-relative directories such as `contractmesh` and `scripts/lib`.
+Paths still have to pass the index policy. Public classes become source
+anchors. Files under test directories and names matching `test_*.py` or
+`*_test.py` are treated as tests.
+
 ## `preflight` (optional)
 
 ```yaml
@@ -318,7 +326,9 @@ preflight:
     - HIGH
 ```
 
-Controls `preflight_change` risk scoring and soft-block policy. See
+To include fundamental contracts, add a list of IDs under
+`preflight.intent_contracts`. This requires [section bindings](intent.md)
+alongside the contract. Risk scoring and soft-block settings remain optional. See
 `contractmesh.yml` in the tool repo tests or templates for defaults.
 
 ## `symbol_bindings`

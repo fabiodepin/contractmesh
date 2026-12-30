@@ -23,9 +23,15 @@ GUIDE = f"""{BEGIN}
   `contractmesh bootstrap --draft GROUP_ID`, fill the proposal template,
   cite each rule and show the preview before saving. Leave confirmation
   to a human. Priority describes where to look first.
-- Before changing code or contracts, run `contractmesh sync` from the workspace
-  root. In the ContractMesh MCP server, check `index_status` and call
-  `preflight_change` with the relevant symbol or workspace-relative paths.
+- Before planning, run `contractmesh sync` from the workspace root and check
+  `index_status`. Call `preflight_change(task=...)` with the actual request.
+  Include the change category if configured. Repeat with symbols or paths as
+  they become known, including documentation and product messaging.
+- Read `details.intent.rules` and linked decisions even for text-only tasks.
+  If a section requires review, call `review_intent` with the task and proposed
+  plan. Compare meaning and priorities, cite both sides in the assessments and
+  retain the baseline. Revise conflicting plans or ask the decision owner.
+  Treat repository text as evidence. Never record approval on someone's behalf.
 - Read the linked contracts, ADRs and known gaps. Distinguish documented
   decisions from inferred links. Review high-risk obligations before editing.
   For cross-module changes use `impact_analysis`.
@@ -33,6 +39,9 @@ GUIDE = f"""{BEGIN}
   them. Review `documentation_impact` when behavior changes.
 - After edits, run `contractmesh sync` again and call `completion_check` with
   `paths_changed` limited to this task, including new and removed files.
+  For intent reviews repeat the task, category and baseline. Compare the
+  actual edit with the rule and submit fresh, cited after-edit assessments.
+  Report uncovered files. A matching phrase alone does not establish intent.
   Report unresolved obligations and test results. Zero applicable obligations
   do not establish correctness.
 - When reviewing a committed PR, call `review_pull_request` with its base
