@@ -16,7 +16,7 @@ from contractmesh.engine.intent_review import review_intent
 from contractmesh.engine.obligations import compute_completion_check
 from contractmesh.engine.preflight_change import preflight_change
 from contractmesh.engine.sync import sync_index
-from contractmesh.engine.workspace_search import index_status, load_index
+from contractmesh.engine.workspace_search import fetch_hits, index_status, load_index
 
 ROOT = Path(__file__).resolve().parents[2]
 CID = "CM-CONTRACT-001"
@@ -74,6 +74,47 @@ class IntentTests(unittest.TestCase):
         self.assertEqual(other["card"]["review"], [])
         self.assertEqual(other["details"]["intent"]["rules"][0]["matches"], [{"always": True}])
         self.assertFalse(other["agent_policy"]["requires_confirmation"])
+
+    def test_contextual_short_form_only_expands_task_selectors(self):
+        sidecar = self.contract.with_suffix(".bindings.yml")
+        sidecar.write_text(sidecar.read_text().replace("        - README\n",
+                                                       "        - identidade visual|logotipo\n"))
+        self.sync()
+        for task in ("Mudar o logo do portal", "Desenhar uma nova LOGO", "Mostrar seu logo",
+                     "Exibir logo da empresa", "Usar o logo que o cliente enviou"):
+            report, err = preflight_change(*self.args, task=task)
+            self.assertIsNone(err)
+            rule, = [r for r in report["details"]["intent"]["rules"] if r["required_review"]]
+            self.assertEqual(rule["matches"][0]["task_alias"], "logo")
+            self.assertEqual(review_intent(*self.args, task=task, plan=GOOD)["status"], "pending")
+        for task in ("Resolver logo que possível", "Logo após salvar", "Vou logo de manhã",
+                     "Trocar o logon", "Mudar o logotipoExtra", "Atualizar o catálogo"):
+            self.assertFalse(any(r["required_review"] for r in
+                                 intent_context(*self.args, task=task)["rules"]), task)
+        self.assertFalse(any(r["required_review"] for r in
+                             intent_context(*self.args, category="o logo")["rules"]))
+
+    def test_search_reuses_scoped_terms_without_prefix_guessing(self):
+        sidecar = self.contract.with_suffix(".bindings.yml")
+        sidecar.write_text(sidecar.read_text().replace("        - README\n",
+                                                       "        - logotipo|folheto digital\n"))
+        with self.contract.open("a") as stream:
+            stream.write("\n## Logo\nOnly the designer may replace a logo.\n")
+        self.sync()
+        for task in ("Mudar o logo do portal", "Desenhar o folheto digital"):
+            result, error = fetch_hits(*self.args, query=task)
+            self.assertIsNone(error)
+            hit = result["hits"][0]
+            self.assertEqual(hit["external_id"], CID)
+            self.assertIn("Lead the product introduction", hit["chunk"]["text"])
+        for task in ("Enviar logo que possível", "Logo após salvar", "Alterar o logon",
+                     "Corrigir logo a fila", "Trocar folheto impresso", "Logo mais"):
+            result, _ = fetch_hits(*self.args, query=task)
+            self.assertNotIn(CID, [h.get("external_id") for h in result["hits"]], task)
+        sidecar.write_text(sidecar.read_text().replace("logotipo|folheto digital", "outro"))
+        self.sync()
+        result, _ = fetch_hits(*self.args, query="folheto digital")
+        self.assertEqual(result["count"], 0)
 
     def test_plan_and_actual(self):
         proposed = review_intent(*self.args, task="Novo README", plan=GOOD)

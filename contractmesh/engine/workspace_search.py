@@ -24,6 +24,8 @@ from .build_contract_crosslinks import (
 )
 from .change_specs import summary as proposal_summary
 from .chunk_ids import chunk_id_for, parse_chunk_id
+from .intent import task_matches, temporal_logo
+from .markdown_search import best_line, body_match, body_terms
 from .trust_metadata import trust_rank
 from .symbol_review import review_summary
 
@@ -38,6 +40,9 @@ FETCH_HITS_DEFAULT_MAX_TOTAL_CHARS = 12000
 INDEX_REBUILD_AGE_HOURS = 48
 SYMBOL_EXACT_BOOST = 80
 SYMBOL_PARTIAL_BOOST = 50
+TASK_PHRASE_BOOST = 30
+TABLE_LABEL_BOOST = 24
+BODY_TERM_BOOST = 6
 TRUNCATION_MAX_TOTAL_CHARS = "max_total_chars"
 TRUNCATION_MAX_CHARS_PER_CHUNK = "max_chars_per_chunk"
 TRUNCATION_LIMIT = "limit"
@@ -106,6 +111,11 @@ QUERY_STOPWORDS = frozenset(
         "behavior",
         "behaviour",
     }
+)
+PROSE_STOPWORDS = QUERY_STOPWORDS.union(
+    "a as o os um uma uns umas e ou de da do dos das no nos na nas em ao aos por para pra "
+    "com sem que quando qual se como isso esse essa este esta já não mais quero vamos "
+    "the this please would could can should use".split()
 )
 
 
@@ -419,60 +429,34 @@ def best_chunks_for_doc(
     if not rows:
         return [], None, None
 
-    scored: list[tuple[int, dict]] = []
-    for row in rows:
-        text = row.get("text", "")
-        low = text.lower()
-        s = sum(1 for t in tokens if t in low) if tokens else 0
-        if not tokens:
-            s = 0
-        scored.append((s, row))
+    top, _ = _rank_chunks(rows, tokens, set())
+    return [r["chunk_id"] for r in top[:top_n]], top[0].get("heading"), top[0].get("title")
 
-    scored.sort(key=lambda x: (-x[0], x[1].get("chunk_id", "")))
-    top = [r for _, r in scored[:top_n]]
-    chunk_ids = [r["chunk_id"] for r in top if r.get("chunk_id")]
-    best_row = scored[0][1] if scored else {}
-    return (
-        chunk_ids,
-        best_row.get("heading"),
-        best_row.get("title"),
-    )
+
+def _rank_chunks(rows: list[dict], tokens: list[str], terms: set[str],
+                 sections: tuple[str, ...] = ()) -> tuple[list[dict], str]:
+    scored = []
+    for row in rows:
+        text = row["text"]
+        score, line = best_line(text, terms) if terms else (0, "")
+        heading = row.get("heading") or ""
+        bound = any(re.match(re.escape(key) + r"(?:[.]?\s|$)", heading) for key in sections)
+        low = text.lower()
+        scored.append(((bound, score, sum(t in low for t in tokens)), row, line))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    if not scored:
+        return [], ""
+    excerpt = scored[0][2] or scored[0][1]["text"]
+    snippet, _ = truncate_text(excerpt.replace("\n", " ").strip(), 200)
+    return [row for _, row, _ in scored], snippet
 
 
 def read_snippet_from_chunks(
     workspace: Path, local_by_id: dict[str, dict], doc_id: str, tokens: list[str]
 ) -> tuple[str, bool]:
-    chunk_ids, _, _ = best_chunks_for_doc(workspace, local_by_id, doc_id, tokens, top_n=1)
-    if not chunk_ids:
-        loc = local_by_id.get(doc_id)
-        if not loc or not loc.get("chunk_path"):
-            return "", True
-        abs_chunk = workspace / loc["chunk_path"]
-        if not abs_chunk.is_file():
-            return "", True
-        return "", True
-
     rows = _iter_chunk_rows(workspace, local_by_id, doc_id)
-    best_text = ""
-    best_score = -1
-    for row in rows:
-        if row.get("chunk_id") != chunk_ids[0]:
-            continue
-        text = row.get("text", "")
-        low = text.lower()
-        s = sum(1 for t in tokens if t in low) if tokens else 0
-        if s >= best_score:
-            best_score = s
-            best_text = text
-    if not best_text and rows:
-        best_text = rows[0].get("text", "")
-
-    if best_text:
-        snippet = best_text.replace("\n", " ").strip()
-        if len(snippet) > 200:
-            snippet = snippet[:197] + "..."
-        return snippet, False
-    return "", True
+    _, snippet = _rank_chunks(rows, tokens, set())
+    return snippet, not snippet
 
 
 def read_snippet_from_file(path: Path, tokens: list[str], max_lines: int = 8) -> str:
@@ -498,6 +482,8 @@ def read_snippet_from_file(path: Path, tokens: list[str], max_lines: int = 8) ->
 def truncate_text(text: str, max_chars: int) -> tuple[str, bool]:
     if max_chars <= 0 or len(text) <= max_chars:
         return text, False
+    if max_chars <= 3:
+        return text[:max_chars], True
     return text[: max_chars - 3] + "...", True
 
 
@@ -582,10 +568,23 @@ def search_documents(
     limit: int = 10,
     check_stale: bool = True,
 ) -> tuple[list[SearchHit], str | None]:
-    """Search: symbol exact > symbol partial > gap exact > keyword > filters."""
-    tokens = tokenize_query(query)
+    """Rank metadata, configured phrases and indexed Markdown within query scope."""
+    tokens = re.findall(r"\w[\w-]*", unicodedata.normalize("NFC", query.lower()))
     gap_exact = resolve_gap_exact(query, gap)
     symbol_exact = resolve_symbol_exact(query, symbol)
+    prose = not (gap_exact or symbol or (symbol_exact and any(
+        doc.get("symbol") == symbol_exact for doc in manifest.get("documents", [])
+    )))
+    terms = set()
+    if prose:
+        useful = [t for t in tokens if len(t) > 1 and t not in PROSE_STOPWORDS]
+        if "logo" in useful and temporal_logo(query):
+            useful = [t for t in useful if t != "logo"]
+            if not useful:
+                return [], None
+        terms = body_terms(" ".join(useful))
+        if len(tokens) > 1 and useful:
+            tokens = list(dict.fromkeys(useful))
     repo_filters, kind_filters = normalize_repo_kind_filters(repo, kind)
 
     listing = not tokens and not gap_exact and not symbol_exact
@@ -599,12 +598,25 @@ def search_documents(
     ]
     token_weights = _token_idf_weights(candidates, tokens) if tokens else {}
 
-    results: list[tuple[int, dict]] = []
+    results = []
     for doc in candidates:
         sc = 1 if listing else score_document(doc, tokens, gap_exact, symbol_exact, token_weights)
+        local = local_by_id.get(doc["id"], {})
+        matched, sections = set(), ()
+        if prose and local.get("body_terms") is not None:
+            matched, labels = body_match(local, terms)
+            sections = tuple(key for key, phrases in local.get("task_phrases", {}).items()
+                             if any(task_matches(query, phrases)))
+            # A configured phrase or table label beats an incidental prose hit.
+            # Cap body weight so repeated words cannot dominate the ranking.
+            if sections:
+                sc += TASK_PHRASE_BOOST
+            if labels:
+                sc += TABLE_LABEL_BOOST
+            sc += BODY_TERM_BOOST * min(4, len(matched))
         if sc <= 0:
             continue
-        results.append((sc, doc))
+        results.append((sc, doc, matched, sections))
 
     results.sort(key=lambda x: (-x[0], x[1].get("path", "")))
     results = results[:limit]
@@ -612,20 +624,20 @@ def search_documents(
     by_id = {d["id"]: d for d in manifest.get("documents", [])}
 
     hits: list[SearchHit] = []
-    for sc, doc in results:
+    for sc, doc, matched, sections in results:
         doc_id = doc["id"]
         abs_path = source_path_for_doc(workspace, local_by_id, doc)
         stale = is_doc_stale(workspace, local_by_id, doc) if check_stale else False
 
-        snippet, chunks_missing = read_snippet_from_chunks(
-            workspace, local_by_id, doc_id, tokens
+        rows, snippet = _rank_chunks(
+            _iter_chunk_rows(workspace, local_by_id, doc_id), tokens, matched, sections
         )
-        if chunks_missing and not snippet:
+        chunks_missing = not snippet
+        if chunks_missing:
             snippet = read_snippet_from_file(abs_path, tokens)
-
-        top_chunk_ids, chunk_heading, chunk_title = best_chunks_for_doc(
-            workspace, local_by_id, doc_id, tokens, top_n=3
-        )
+        top_chunk_ids = [row["chunk_id"] for row in rows[:3]]
+        chunk_heading = rows[0].get("heading") if rows else None
+        chunk_title = rows[0].get("title") if rows else None
 
         related_anchor_count = 0
         related_anchors: list[dict[str, Any]] = []
@@ -721,6 +733,8 @@ def _load_chunk_payload(
     manifest: dict,
     chunk_id: str,
     max_chars: int,
+    *,
+    focus: str = "",
 ) -> tuple[dict[str, Any] | None, int, bool, str | None]:
     """Return chunk dict, chars charged, truncated, per-chunk truncation_reason."""
     if max_chars <= 0:
@@ -730,13 +744,22 @@ def _load_chunk_payload(
         local_by_id,
         chunk_id,
         manifest=manifest,
-        max_chars=max_chars,
+        max_chars=0,
     )
     if not row:
         return None, 0, False, None
     text = row.get("text", "")
+    # A single long table can exceed the budget. Keep the matched row in
+    # view without changing chunk IDs or the contents served by get_chunk.
+    offset = 0
+    if focus and len(text) > max_chars:
+        needle = focus.removesuffix("...")
+        position = text.find(needle)
+        if position > 0 and position + len(needle) > max_chars - 3:
+            offset = position
+    text, clipped = truncate_text(text[offset:], max_chars)
     charged = len(text)
-    truncated = bool(row.get("truncated"))
+    truncated = clipped or offset > 0
     reason = TRUNCATION_MAX_CHARS_PER_CHUNK if truncated else None
     chunk_out = {
         "chunk_id": row.get("chunk_id", chunk_id),
@@ -745,6 +768,8 @@ def _load_chunk_payload(
     }
     if truncated and reason:
         chunk_out["truncation_reason"] = reason
+    if offset:
+        chunk_out["offset"] = offset
     return chunk_out, charged, truncated, reason
 
 
@@ -830,7 +855,7 @@ def fetch_hits(
             chunk_id = hit.top_chunk_ids[0]
             cap = min(max_chars_per_chunk, budget_left())
             chunk_payload, charged, t_chunk, t_reason = _load_chunk_payload(
-                workspace, local_by_id, manifest, chunk_id, cap
+                workspace, local_by_id, manifest, chunk_id, cap, focus=hit.snippet
             )
             if chunk_payload:
                 hit_out["chunk"] = chunk_payload

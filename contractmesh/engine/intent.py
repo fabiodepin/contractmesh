@@ -56,6 +56,37 @@ def matches(text: str, phrase: str) -> bool:
     return f" {words(phrase)} " in f" {words(text)} "
 
 
+# Restrict short forms to noun phrases. "Logo que possível" describes
+# timing, so neither a bare prefix nor a global synonym is appropriate.
+_LOGO_NOUN = re.compile(
+    r"\b(?:o|a|um|uma|seu|sua|novo|nova|nosso|nossa) logo\b"
+    r"(?! (?:que possivel|apos|depois|antes|mais|cedo|em seguida|de manha)\b)"
+    r"|\blogo(?= (?:da|do) (?:empresa|cliente|marca|portal|site|produto)\b)"
+)
+_LOGO_ADVERB = re.compile(
+    r"\blogo (?:que|apos|depois|antes|mais|cedo|em seguida|de manha|a tarde|a noite)\b"
+    r"|\b\w+(?:ar|er|ir|mos) logo (?:o|a|os|as|um|uma)\b"
+    r"|\b(?:faca|faz|envie|envia|resolva|resolve|corrija|corrige)\b.* logo$"
+)
+
+
+def temporal_logo(text: str) -> bool:
+    normalized = words(text)
+    return bool(_LOGO_ADVERB.search(normalized) and not _LOGO_NOUN.search(normalized))
+
+
+def task_matches(task: str, phrases: list[str]):
+    """Use the same vocabulary for discovery and review, never for lead terms."""
+    normalized = f" {words(task)} "
+    expanded = _LOGO_NOUN.sub(lambda match: match[0].removesuffix("logo") + "logotipo", normalized)
+    for phrase in phrases:
+        alternatives = [f" {words(alt)} " for alt in phrase.split("|")]
+        if any(alt in normalized for alt in alternatives):
+            yield {"task_phrase": phrase}
+        elif expanded != normalized and any(alt in expanded for alt in alternatives):
+            yield {"task_phrase": phrase, "task_alias": "logo", "matched_term": "logotipo"}
+
+
 def _phrases(data, field):
     values = data.get(field, [])
     if not isinstance(values, list) or any(
@@ -115,6 +146,28 @@ def load_decision(policy, manifest, local, cid):
     return doc, data.decode(), reg, raw["sections"], version, adrs
 
 
+def index_task_phrases(policy, docs, local_docs, ids):
+    """Cache section vocabulary for search only. Review always reloads the binding."""
+    if not ids:
+        return
+    local = {doc["id"]: doc for doc in local_docs}
+    for cid in ids:
+        try:
+            doc, text, _, sections, _, _ = load_decision(policy, {"documents": docs}, local, cid)
+            phrases = {}
+            for key, spec in sections.items():
+                applies = spec.get("applies_to", {})
+                if isinstance(applies, dict) and applies.get("tasks"):
+                    _section(text, key)
+                    phrases[key] = _phrases(applies, "tasks")
+            if phrases:
+                local[doc["id"]]["task_phrases"] = phrases
+        except (ValueError, OSError):
+            # A bad sidecar must still be diagnosed by check/preflight. Do not
+            # make it a prerequisite for ordinary document indexing.
+            continue
+
+
 def intent_context(workspace, manifest, local, *, task="", category="", paths=(), symbols=()):
     from .decisions import decision_history
 
@@ -151,8 +204,7 @@ def intent_context(workspace, manifest, local, *, task="", category="", paths=()
                     or section.applies_to.symbols):
                 raise ValueError(f"Missing intent scope for {cid}#{key}")
             reasons = [b.evidence for b in bindings if b.section == key]
-            reasons.extend({"task_phrase": phrase} for phrase in tasks
-                           if any(matches(task, alt) for alt in phrase.split("|")))
+            reasons.extend(task_matches(task, tasks))
             reasons.extend({"category": name} for name in categories if any(words(alt) == words(category) for alt in name.split("|")))
             if not reasons and not spec.get("always"):
                 continue

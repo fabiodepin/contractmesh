@@ -672,11 +672,13 @@ def preflight_change(
                          and scoped.intersection(d.get("related_contracts") or []))
         if task.strip():
             hits, _ = search_documents(workspace, manifest, local_by_id, query=task, repo=repo,
-                                       kind=["contract", "adr"], limit=min(max(limit, 1), 8))
+                                       kind=["contract", "adr", "doc", "workspace_doc"],
+                                       limit=min(max(limit, 1), 8))
             policy = load_index_policy(workspace)
             intent["suggestions"] = [{"id": h.external_id, "title": h.title, "path": h.path,
-                                      "trust_level": h.trust_level} for h in hits
-                                     if not h.stale and h.external_id not in scoped
+                                      "kind": h.kind, "trust_level": h.trust_level,
+                                      "snippet": h.snippet, "chunk_id": h.top_chunk_ids[0]} for h in hits
+                                     if not h.stale and h.top_chunk_ids and h.external_id not in scoped
                                      and policy.allows(h.path, count=False)]
 
     impact: dict[str, Any] = {

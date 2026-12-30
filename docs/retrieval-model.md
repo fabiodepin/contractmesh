@@ -27,6 +27,26 @@ question
 MCP is only the exposure protocol. The product is the knowledge layer that the
 MCP tools expose.
 
+## Searching text and tables
+
+Run `contractmesh sync` to refresh an older index. The local index keeps
+distinct words from visible Markdown prose and tables, plus task phrases
+from configured, confirmed contracts. These search terms stay out of the
+shared manifest. Fenced examples, HTML comments and front matter do not
+contribute body terms. Explicit symbol and gap lookups keep their own
+matching rules. Change proposals still require `kind="change_spec"`.
+
+Body matches use whole words, ignoring case and accents. A table's first
+column gets extra weight because it often names the item defined in that
+row. A configured task phrase also favors the matching contract section.
+Use `search_docs` to inspect the snippet and `fetch_hits` to read the
+corresponding chunk. When a match falls beyond the character budget,
+`fetch_hits` can return a truncated excerpt starting at a nonzero character
+`offset` in that chunk. Use `get_chunk` with the same ID for more context.
+
+These matches help locate evidence. Only the configured decision workflow
+can require a review. See [task vocabulary and suggestions](intent.md#find-a-decision-in-the-users-words).
+
 ## Chunk integrity
 
 Each document, code anchor and test anchor has a JSONL file under

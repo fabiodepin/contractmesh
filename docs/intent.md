@@ -105,6 +105,25 @@ Use [the product bindings](contracts/product.bindings.yml) as an example.
   over 1 MB are rejected. Inspect larger files separately. The plan and
   standalone draft limit is 20,000 characters each.
 
+## Find a decision in the user's words
+
+Use the terms your team actually uses in `applies_to.tasks`. For example, a
+section titled "Visual identity" can declare `visual identity|logotipo`.
+Run `contractmesh sync` after changing the bindings. Both search and the
+intent check can then find that section from a request in Portuguese.
+
+The short form in `trocar o logo` can match `logotipo`. The match records
+`task_alias` and `matched_term` so you can inspect the expansion. A time
+expression such as `logo que possível` does not trigger that expansion.
+This shortcut applies to task matching only. Categories, required opening
+terms and file scopes keep their original meaning.
+
+Check `details.intent.suggestions` as well as `rules`. A suggestion includes
+the source path, kind, snippet and chunk ID. For example, if two reports
+define the same metric differently in Markdown tables, the agent can
+explain both definitions and ask which report the new feature should follow.
+A search result alone creates no review obligation.
+
 ## Keep a record of a human decision
 
 An owner identifies a team. A commit identifies its author. Record the

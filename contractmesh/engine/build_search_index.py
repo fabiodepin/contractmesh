@@ -26,6 +26,8 @@ from .symbol_diagnostics import classify
 from .symbol_review import review_summary
 from .symbol_rules import validate_symbol_rules
 from .index_policy import IndexPolicy, load_index_policy
+from .intent import index_task_phrases
+from .markdown_search import index_body
 from .workspace_manifest import load_workspace_manifest, validate_anchor_reserve
 from .trust_metadata import apply_trust_fields, partial_notice_line
 from .build_structural_graph import collect_structural_edges
@@ -468,7 +470,9 @@ def index_markdown_file(
 
     apply_trust_fields(manifest_doc)
 
-    return _write_markdown(workspace, abs_path, chunks_root, manifest_doc, text)
+    doc, local, count = _write_markdown(workspace, abs_path, chunks_root, manifest_doc, text)
+    local.update(index_body(text))
+    return doc, local, count
 
 
 def _index_proposal(workspace: Path, path: str, repo: str, info: dict, chunks_root: Path):
@@ -868,6 +872,8 @@ def main() -> int:
             manifest_docs.append(m)
             local_docs.append(l)
             total_chunks += n
+
+    index_task_phrases(policy, manifest_docs, local_docs, ws_manifest["preflight"].get("intent_contracts"))
 
     for m, l, n in collect_openapi_specs(workspace, roles, repo_specs, policy=policy):
         manifest_docs.append(m)
