@@ -22,6 +22,10 @@ the CLI for Git evidence, a cited draft, spec validation and promotion review.
 An example PR keeps a limit at 40 and passes. Raising it to 80 in both the
 spec and code must flag two conflicts and exit with status 1 in strict mode.
 
+Both the wheel and upgrade tests compare CLI and MCP results for a task
+and a cited plan review. They check that completion still requires a fresh
+assessment of the edited file and that previewing a decision leaves no record.
+
 Only a published GitHub Release can send the tested artifacts to PyPI.
 The publishing job waits for all checks and never rebuilds the packages.
 

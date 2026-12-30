@@ -12,7 +12,8 @@ the original tool names.
 | Question | Tool | Input |
 |---|---|---|
 | Who owns this rule and where is it implemented? | `impact_analysis` | Behavior, gap ID or symbol |
-| Is this edit risky? | `preflight_change` | Planned symbols, files or contract IDs |
+| What has the team already decided? | `preflight_change` | Task, optional category and any known symbols, files or contract IDs |
+| Does the plan respect those decisions? | `review_intent` | Same scope and a plan or cited plan review |
 | What is committed and what is still local? | `branch_context` | Current branch and optional base |
 | Which rules and tests does this PR touch? | `pr_impact` | Base and head Git refs |
 | Which documents need review for this change? | `documentation_impact` | Worktree or committed diff |
@@ -45,7 +46,7 @@ tests, follow the [demo](../README.md#try-the-demo).
 ## Generate settings
 
 The PyPI package includes `contractmesh mcp config` from version 0.4.0.
-For an older installation, [upgrade ContractMesh](../README.md#upgrade-to-051)
+For an older installation, [upgrade ContractMesh](../README.md#upgrade-to-060)
 or use the [manual configuration](#manual-configuration).
 
 Run the command for your client inside the initialized workspace. It prints
@@ -139,26 +140,28 @@ to call `index_status` and compare the document count with
 | `symbol_diagnostics` | [Review pending or explained symbol references](retrieval-model.md#reviewing-symbol-references) by reason, origin or classification source. |
 | `fetch_hits` | Retrieve grounded docs, chunks and related anchors. |
 | `impact_analysis` | Build a Change Impact Graph with contracts, ADRs, owners, anchors, tests and gaps before changing behavior. |
-| `preflight_change` | Preflight card before editing (`symbol` / `symbols` / `paths` / `contract_ids`). |
+| `explain_index_path` | Check whether the index policy includes a workspace-relative path. |
+| `preflight_change` | Start with `task` and optional `category`. Add `symbol`, `symbols`, `paths` or `contract_ids` when known. |
+| `review_intent` | [Review a plan, draft or changed files](intent.md). Use `plan_review` to submit a plan and assessments together. |
 | `validate_change_spec` | [Review a proposal](spec-driven.md#review-a-feature) with preflight evidence and potential conflicts with documented limits (`path`). |
 | `suggest_spec_promotions` | [Review post-merge suggestions](spec-driven.md#after-a-merge) from local Git history (`path`, optional `merge` and `base`). |
-| `completion_check` | Verify changed paths against contract obligations before marking done (`paths_changed[]`). |
+| `completion_check` | Verify changed paths against contract obligations (`paths_changed[]`). For intent reviews, repeat the task and scope, pass the baseline and submit fresh feedback. |
 | `related_tests` | Find tests related to a behavior query or symbol. |
 | `orient_workspace` | Summarize services, routes, layers, and top contracts; structural evidence is inferred. |
 | `bootstrap_review` | [Start with ranked evidence](bootstrap-with-ai.md#review-order) using `repo`, `focus` and `limit` (1–20). Opt into [local Git history](bootstrap-with-ai.md#local-git-history) with `history_limit=200`. |
 | `bootstrap_draft` | [Prepare or preview a contract](bootstrap-with-ai.md#draft-one-contract) using `group_id` and optional `repo`, `history_limit` and `proposal`. Both calls are read-only. |
-| `bootstrap_verify` (development) | [Review a draft independently](bootstrap-with-ai.md#independent-review) with the same group and proposal. Pass `review` to compare findings. |
+| `bootstrap_verify` | [Review a draft independently](bootstrap-with-ai.md#independent-review) with the same group and proposal. Pass `review` to compare findings. |
 | `list_drift` | List optional drift findings when `index.drift` is enabled. |
 | `evolution_trace` | Trace optional evolution links when `index.git_mining` is enabled. |
 | `pr_impact` | Map git diff/PR to contracts, ADRs, anchors, tests, gaps and documentation impact. |
-| `review_pull_request` (development) | [Review committed changes](pr-reviews.md), classify evidence applicability and validate cited findings locally. |
-| `learn_from_pr_reviews` (development) | Suggest recurring rules from local review data. No API access or policy changes. |
+| `review_pull_request` | [Review committed changes](pr-reviews.md), classify evidence applicability and validate cited findings locally. |
+| `learn_from_pr_reviews` | Suggest recurring rules from local review data. No API access or policy changes. |
 | `branch_context` | Branch + local changes + related contracts. |
 | `suggest_tests_for_diff` | Tests and commands for changed files. |
 | `documentation_impact` | Evidence-based docs review (`none` / `possible` / `confirmed`). |
 | `docs_drift_check` | Deprecated alias of `documentation_impact`. |
 | `list_gaps` | Browse known gaps by id, prefix or repo. |
-| `search_docs` | Explore metadata-only hits. |
+| `search_docs` | Explore document metadata and snippets. |
 | `get_chunk` / `get_doc_chunks` | Deepen retrieval when results are truncated. |
 
 ## Security Notes

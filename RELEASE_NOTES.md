@@ -1,5 +1,36 @@
 # ContractMesh Release Notes
 
+## v0.6.0
+
+### Check team decisions before editing
+
+- Describe the request with `contractmesh intent --task` or
+  `preflight_change(task=...)` before you know which files to change.
+  [Bind confirmed contract sections](docs/intent.md#configure-another-workspace)
+  to tasks, categories, paths or symbols with `preflight.intent_contracts`.
+  Review the applicable rules and linked architecture decisions with your agent.
+- Search can surface evidence inside Markdown tables. If a request appears
+  to change partially documented behavior, `behavior_review` can point to
+  the relevant passage. This hint leaves risk and obligations unchanged.
+- Use [`review_intent`](docs/intent.md#review-a-plan-in-one-call) to compare
+  a plan with the selected rules. Submit the plan and cited assessments
+  together with `plan_review` or the CLI's `--plan-review`. Clients can also
+  request a review packet first and supply feedback separately.
+- After editing, pass the baseline to `completion_check` and review the
+  actual files with fresh evidence. The agent assesses alignment. A reviewer
+  still decides whether to change a rule.
+- [`contractmesh decision`](docs/intent.md#keep-a-record-of-a-human-decision)
+  previews a declaration of an existing human decision. It accepts links
+  and local GitHub, Bitbucket or Jira exports. Only `--write` appends a
+  record. ContractMesh does not verify the approver's identity.
+
+### Upgrade
+
+Run `pipx upgrade contractmesh`, then `contractmesh sync --force` and
+`contractmesh check` in each workspace. Restart the MCP server. Existing
+configurations remain valid. To refresh the optional agent instructions,
+run `contractmesh agents init` and review the diff.
+
 ## v0.5.1
 
 ### Python limits in pull requests and draft contracts

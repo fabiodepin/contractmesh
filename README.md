@@ -36,7 +36,7 @@ Open your project in your IDE and paste this prompt. Your agent can use
 the CLI before you configure MCP.
 
 ```text
-Set up ContractMesh 0.5.1 or later. If missing, use pipx install "contractmesh[mcp]".
+Set up ContractMesh 0.6.0 or later. If missing, use pipx install "contractmesh[mcp]".
 Upgrade an older pipx install with pipx upgrade contractmesh.
 Run contractmesh self check. Preserve existing files.
 Only run contractmesh init --here if contractmesh.yml is missing.
@@ -58,7 +58,7 @@ pipx install "contractmesh[mcp]"
 contractmesh self check
 ```
 
-[Upgrading from 0.5.0 or 0.4.0?](#upgrade-to-051) Keep your existing configuration.
+[Upgrading from 0.5.x or earlier?](#upgrade-to-060) Keep your existing configuration.
 
 ## Try the demo
 
@@ -101,10 +101,14 @@ The open gap raises the risk rating. The test tells you what the code
 currently does. Your team decides whether to keep rejecting blank names
 or change the behavior and its test together.
 
-If you don't know the symbol yet, try
-`fetch_hits(query="example greeting", kind=["contract"])`. In this demo,
-searching for `greeting` alone can miss the contract. Try a project term
-or a symbol before concluding that a rule is missing.
+If you don't know the symbol yet, start with the request itself.
+
+```bash
+contractmesh intent --task "Use a guest greeting for a blank name"
+```
+
+Read the suggested passages in `details.intent.suggestions`. The sample
+contract is a draft. A search hit alone cannot settle the question.
 
 <details>
 <summary>Reproduce the failure in the demo</summary>
@@ -228,11 +232,11 @@ constraints while you can still change the plan.
 
 | When | What to ask the agent |
 |---|---|
-| Before planning | Check `index_status`. Search with `fetch_hits` using terms from the request. Read the relevant sections and check their status. |
-| Before editing | Run `preflight_change` with a symbol or paths. Explain how the linked decisions affect the plan and flag unresolved conflicts. |
+| Before planning | Check `index_status` and run `preflight_change(task=...)`. Read the rules and suggestions in `details.intent`. |
+| Before editing | Add known paths or symbols. If a rule requires review, [compare the plan with the decision](docs/intent.md) using `review_intent`. Save the baseline. |
 | Across modules | Run `impact_analysis`. Separate direct contract links from inferred dependencies and local usages. |
 | While testing | Use `related_tests` or `suggest_tests_for_diff` to select cases, then run them with the project's test runner. |
-| Before finishing | Sync again. Review `documentation_impact` and run `completion_check` with just the paths changed for this task. |
+| Before finishing | Sync again. Review `documentation_impact` and run `completion_check` with just the paths changed for this task. For intent reviews, repeat the task and supply the baseline. |
 
 The agent has to use the tools and act on the evidence. Check how many
 obligations applied. In the greeting demo, `completion_check`
@@ -395,6 +399,8 @@ for options. Run `contractmesh doctor` to troubleshoot an installation.
 | Command | What it does |
 |---|---|
 | `contractmesh sync` | [Refresh the index](docs/automation.md) after local edits. |
+| `contractmesh intent --task "Improve the README"` | [Find decisions before planning](docs/intent.md), even without file names. |
+| `contractmesh decision --help` | See how to [preview a human decision record](docs/intent.md#keep-a-record-of-a-human-decision). |
 | `contractmesh bootstrap --draft GROUP_ID` | Get a [draft template with sources](docs/bootstrap-with-ai.md#draft-one-contract). |
 | `contractmesh spec validate PATH` | Review a [Spec Kit, Kiro or OpenSpec proposal](docs/spec-driven.md). |
 | `contractmesh pr check --base REF` | Check [committed changes](docs/pull-requests.md) against the destination branch. |
@@ -411,16 +417,20 @@ review and verification tools.
 - [Contributing and local development](CONTRIBUTING.md) and [release validation](docs/release-checklist.md)
 - [Roadmap](ROADMAP.md) and [release notes](RELEASE_NOTES.md)
 
-### Upgrade to 0.5.1
+### Upgrade to 0.6.0
 
 Run `pipx upgrade contractmesh` once. Keep your existing configuration.
 From each workspace root, run the following commands and then restart
-your MCP server. Rebuilding picks up Python tests next to source files.
+your MCP server. Rebuilding refreshes the searchable Markdown evidence.
 
 ```bash
 contractmesh sync --force
 contractmesh check
 ```
+
+To refresh a managed `AGENTS.md` block, run `contractmesh agents init` and
+review the diff. [Binding rules to tasks](docs/intent.md#configure-another-workspace)
+is optional.
 
 ## License
 

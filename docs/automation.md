@@ -73,7 +73,8 @@ command creates the file or appends a block delimited by
 updates only that block. Keep custom rules outside the markers. Remove
 the block to opt out. Duplicate or incomplete markers stop the update.
 
-Agents that read this file get instructions for preflight, test selection,
-documentation review and completion checks. [Configure the MCP client](mcp-clients.md)
+Agents that read this file get instructions for [finding decisions from
+a task and reviewing a plan](intent.md), selecting tests, reviewing
+documentation and checking the actual edits. [Configure the MCP client](mcp-clients.md)
 separately for the same workspace. These instructions guide the agent.
 They do not install a client, execute tests or enforce a merge policy.

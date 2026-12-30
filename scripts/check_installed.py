@@ -303,6 +303,52 @@ async def check_changes(client):
     print("Installed package passed spec, PR and post-merge checks")
 
 
+async def check_intent(client):
+    # Run after the upgrade invariants and other checks on the original workspace.
+    config = (WORKSPACE / "contractmesh.yml").read_text(encoding="utf-8")
+    write("contractmesh.yml", config + "\npreflight:\n  intent_contracts:\n    - APP-CONTRACT-001\n")
+    path = "docs/contracts/example-contract.md"
+    contract = (WORKSPACE / path).read_text(encoding="utf-8")
+    rule = "Keep the return date on loan receipts."
+    write(path, contract.replace("status: draft", "status: confirmed") + f"\n## 1. Receipts\n\n{rule}\n")
+    write("docs/contracts/example-contract.bindings.yml", """id: APP-CONTRACT-001
+trust_level: confirmed
+sections:
+  "1":
+    applies_to:
+      tasks:
+        - loan receipt
+""")
+    cli("sync")
+    cli("check")
+    task = "Restyle a loan receipt"
+    preflight = await call(client, "preflight_change", task=task)
+    intent = preflight["details"]["intent"]
+    assert intent == json.loads(cli("intent", "--task", task))["details"]["intent"]
+    plan = "Move the return date to the top of the receipt."
+    review = {
+        "preflight": intent["plan_review"]["preflight"], "plan": plan,
+        "assessments": [{
+            "rule_id": "APP-CONTRACT-001#1", "rule_quote": rule, "target_quote": plan,
+            "verdict": "aligned", "explanation": "The date remains on the receipt.",
+        }],
+    }
+    packet = await call(client, "review_intent", task=task, plan_review=review)
+    assert packet == json.loads(cli("intent", "--task", task, "--plan-review", "-",
+                                    "--fail-on-review", stdin=json.dumps(review)))
+    assert packet["status"] == "agent_aligned"
+    write("README.md", "Loan receipts show the return date at the top.\n")
+    cli("sync")
+    result = await call(client, "completion_check", paths_changed=["README.md"],
+                        task=task, baseline=packet["baseline"])
+    assert result["intent_review"]["status"] == "pending" and not result["can_mark_done"]
+    preview = json.loads(cli("decision", "--contract", "APP-CONTRACT-001", "--approver", "example",
+                             "--date", "2026-01-02", "--reason", "Test preview",
+                             "--reference", "https://example.org/browse/DEMO-12"))
+    assert not preview["written"] and not (WORKSPACE / preview["path"]).exists()
+    print("Installed package passed task, plan review, completion and decision preview checks")
+
+
 async def check_discovery(params, default_tools):
     legacy = "docs_drift_check"
     assert legacy in default_tools and "documentation_impact" in default_tools
@@ -332,6 +378,7 @@ async def smoke():
         tools = await check_basic(client)
         if sys.argv[1] == "wheel":
             await check_changes(client)
+        await check_intent(client)
     await check_discovery(params, tools)
 
 

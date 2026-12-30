@@ -5,12 +5,13 @@ against those rules and decide which behavior to preserve. The
 [release notes](RELEASE_NOTES.md) record what changed in each version.
 Plans below can change as teams use the tools.
 
-## Available in 0.5.1
+## Available in 0.6.0
 
 | When | What you can do |
 | --- | --- |
 | Setting up | [Install from PyPI](README.md#install), review the index policy and generate [MCP settings](docs/mcp-clients.md#generate-settings) for your IDE. |
 | Starting without contracts | [Review ranked evidence](docs/bootstrap-with-ai.md#review-order) with your agent and preview cited drafts. |
+| Before planning | [Find decisions from a task](docs/intent.md) and compare the plan with confirmed rules before editing. |
 | Planning | [Check a proposal](docs/spec-driven.md#review-a-feature) against existing contracts, ADRs, gaps and tests. |
 | Editing | Use `preflight_change` to find risks and `completion_check` to verify applicable obligations. |
 | Reviewing a pull request | Run [contract checks](docs/pull-requests.md) against the destination branch in GitHub Actions or Bitbucket Pipelines. |

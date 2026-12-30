@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["contractmesh==0.5.0"]
+# dependencies = ["contractmesh==0.6.0"]
 # ///
 """Run with Git and `uv run --no-project pr_demo.py`. All commits are temporary."""
 

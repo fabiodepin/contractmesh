@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install ContractMesh
-        run: python -I -m pip install --no-deps "contractmesh==0.5.1"
+        run: python -I -m pip install --no-deps "contractmesh==0.6.0"
       - name: Review contracts
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}

@@ -5,9 +5,14 @@ pull request review look like the whole product. The [contract](contracts/produc
 and [ADR](adrs/001-agent-context.md) explain the primary goal. An agent should
 find the decisions it needs **before** it writes code.
 
-These commands require the source checkout with an editable install. From the
-repository root, use its CLI and configure your MCP client to run the same
-executable with `--workspace <absolute-root> mcp`.
+With [ContractMesh 0.6.0 or later](../README.md#install), run
+`contractmesh sync` and `contractmesh intent --task "Improve the README"`
+in your initialized workspace. [Configure your project](#configure-another-workspace)
+to select rules for review. Point your MCP client at the same installation
+with `--workspace <absolute-root> mcp`.
+
+To reproduce the positioning example below, run these commands from the
+root of the ContractMesh repository with its editable install.
 
 ```sh
 .venv/bin/contractmesh sync
