@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -431,33 +432,35 @@ def best_chunks_for_doc(
     if not rows:
         return [], None, None
 
-    top, _ = _rank_chunks(rows, tokens, set())
+    top, _, _ = _rank_chunks(rows, tokens, set())
     return [r["chunk_id"] for r in top[:top_n]], top[0].get("heading"), top[0].get("title")
 
 
 def _rank_chunks(rows: list[dict], tokens: list[str], terms: set[str],
-                 sections: tuple[str, ...] = ()) -> tuple[list[dict], str]:
+                 sections: tuple[str, ...] = (), *, basename: str = "",
+                 query_size: int = 0) -> tuple[list[dict], str, int]:
     scored = []
     for row in rows:
         text = row["text"]
-        score, line = best_line(text, terms) if terms else (0, "")
+        nearby, score, line = (best_line(text, terms, basename=basename, query_size=query_size)
+                               if terms else (0, 0, ""))
         heading = row.get("heading") or ""
         bound = any(re.match(re.escape(key) + r"(?:[.]?\s|$)", heading) for key in sections)
         low = text.lower()
-        scored.append(((bound, score, sum(t in low for t in tokens)), row, line))
+        scored.append(((bound, nearby, score, sum(t in low for t in tokens)), row, line))
     scored.sort(key=lambda x: x[0], reverse=True)
     if not scored:
-        return [], ""
+        return [], "", 0
     excerpt = scored[0][2] or scored[0][1]["text"]
     snippet, _ = truncate_text(excerpt.replace("\n", " ").strip(), 200)
-    return [row for _, row, _ in scored], snippet
+    return [row for _, row, _ in scored], snippet, scored[0][0][1]
 
 
 def read_snippet_from_chunks(
     workspace: Path, local_by_id: dict[str, dict], doc_id: str, tokens: list[str]
 ) -> tuple[str, bool]:
     rows = _iter_chunk_rows(workspace, local_by_id, doc_id)
-    _, snippet = _rank_chunks(rows, tokens, set())
+    _, snippet, _ = _rank_chunks(rows, tokens, set())
     return snippet, not snippet
 
 
@@ -557,7 +560,19 @@ def _run_build(workspace: Path, *, quiet: bool = False) -> None:
     )
 
 
-def _linked_declaration(workspace, doc, by_id, local_by_id, terms, matched):
+def _current_source(workspace: Path, doc: dict, local: dict) -> bool:
+    """Cited evidence must still exist at its indexed workspace path."""
+    root = workspace.resolve()
+    path = root / doc["path"]
+    try:
+        return bool(local.get("content_hash") and path.is_relative_to(root)
+                    and path.resolve() == path and path.is_file()
+                    and sha256_file(path) == local["content_hash"])
+    except (OSError, RuntimeError):
+        return False
+
+
+def _linked_declaration(workspace, doc, by_id, local_by_id, terms, matched, allowed=None):
     """Use a single current annotation as a hint, never as contract text."""
     if doc.get("kind") != "contract" or len(terms) < 2:
         return None
@@ -578,9 +593,9 @@ def _linked_declaration(workspace, doc, by_id, local_by_id, terms, matched):
                     and symbol not in preferred_symbols_from_doc(doc)
                     and not (overlap & matched & body_terms(" ".join(_camel_case_parts(symbol))))):
                 continue
-            path = workspace / anchor["path"]
-            if (path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(workspace)
-                    and sha256_file(path) == local.get("content_hash")):
+            if allowed is not None and not allowed(anchor):
+                continue
+            if _current_source(workspace, anchor, local):
                 return symbol
     return None
 
@@ -597,8 +612,14 @@ def search_documents(
     kind: str | list[str] | None = None,
     limit: int = 10,
     check_stale: bool = True,
+    suggestion_filter: Callable[[dict], bool] | None = None,
 ) -> tuple[list[SearchHit], str | None]:
-    """Rank metadata, configured phrases and indexed Markdown within query scope."""
+    """Rank documents within query scope.
+
+    For preflight suggestions, apply the scope filter before reading evidence,
+    and count only fresh, citable hits toward the limit. Ordinary searches
+    still expose stale hits and missing chunks for diagnostics.
+    """
     tokens = re.findall(r"\w[\w-]*", unicodedata.normalize("NFC", query.lower()))
     gap_exact = resolve_gap_exact(query, gap)
     symbol_exact = resolve_symbol_exact(query, symbol)
@@ -630,6 +651,7 @@ def search_documents(
     by_id = {d["id"]: d for d in manifest.get("documents", [])}
 
     results = []
+    passages = {}
     for doc in candidates:
         sc = 1 if listing else score_document(doc, tokens, gap_exact, symbol_exact, token_weights)
         local = local_by_id.get(doc["id"], {})
@@ -645,7 +667,19 @@ def search_documents(
             if labels:
                 sc += TABLE_LABEL_BOOST
             sc += BODY_TERM_BOOST * min(4, len(matched))
-            declaration = _linked_declaration(workspace, doc, by_id, local_by_id, terms, matched)
+            # The existing term sets narrow the work to multi-term matches.
+            # Reuse the winning passage so a different excerpt cannot be cited.
+            if len(matched) >= 2:
+                if suggestion_filter is not None and not suggestion_filter(doc):
+                    continue
+                rows, snippet, nearby = _rank_chunks(
+                    _iter_chunk_rows(workspace, local_by_id, doc["id"]), tokens, matched, sections,
+                    basename=Path(doc["path"]).name, query_size=len(terms),
+                )
+                sc += BODY_TERM_BOOST * nearby
+                passages[doc["id"]] = rows[:3], snippet
+            declaration = _linked_declaration(workspace, doc, by_id, local_by_id, terms, matched,
+                                             allowed=suggestion_filter)
             if declaration:
                 sc += DECLARATION_BOOST
                 if not matched:
@@ -655,20 +689,35 @@ def search_documents(
         results.append((sc, doc, matched, sections))
 
     results.sort(key=lambda x: (-x[0], x[1].get("path", "")))
-    results = results[:limit]
 
     hits: list[SearchHit] = []
     for sc, doc, matched, sections in results:
+        if len(hits) >= limit:
+            break
         doc_id = doc["id"]
-        abs_path = source_path_for_doc(workspace, local_by_id, doc)
-        stale = is_doc_stale(workspace, local_by_id, doc) if check_stale else False
+        if suggestion_filter is not None:
+            # Multi-term passages were checked before reading their chunks.
+            # Defer the other policy checks until the hit can fill a slot.
+            if doc_id not in passages and not suggestion_filter(doc):
+                continue
+            if not _current_source(workspace, doc, local_by_id.get(doc_id, {})):
+                continue
+            stale = False
+        else:
+            stale = check_stale and is_doc_stale(workspace, local_by_id, doc)
 
-        rows, snippet = _rank_chunks(
-            _iter_chunk_rows(workspace, local_by_id, doc_id), tokens, matched, sections
-        )
+        if doc_id in passages:
+            rows, snippet = passages[doc_id]
+        else:
+            rows, snippet, _ = _rank_chunks(
+                _iter_chunk_rows(workspace, local_by_id, doc_id), tokens, matched, sections,
+                basename=Path(doc["path"]).name, query_size=len(terms),
+            )
         chunks_missing = not snippet
         if chunks_missing:
-            snippet = read_snippet_from_file(abs_path, tokens)
+            if suggestion_filter is not None:
+                continue
+            snippet = read_snippet_from_file(source_path_for_doc(workspace, local_by_id, doc), tokens)
         top_chunk_ids = [row["chunk_id"] for row in rows[:3]]
         chunk_heading = rows[0].get("heading") if rows else None
         chunk_title = rows[0].get("title") if rows else None

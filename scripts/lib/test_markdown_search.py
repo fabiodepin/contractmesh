@@ -131,6 +131,52 @@ exemploinvisivel
         self.assertFalse(self.search("", gap="EX-KG-123"))
         self.assertEqual(len(self.search("transito", limit=1)), 1)
 
+    def test_compact_terms_outrank_scattered_mentions_and_cite_the_winning_section(self):
+        for name, line in (
+            ("a", "Cais com muitas outras palavras até a saída."),
+            ("b", "Cais de saída."),
+            ("c", "GET /v2/saida/cais"),
+            ("d", "GET /v2/saida/cais\n" * 4),
+        ):
+            self.write(f"docs/contracts/{name}.md", "# Rotas\n## Contexto\n"
+                       "| Cais | detalhes |\n|---|---|\n| outro | saída |\n## Rota\n" + line)
+        self.sync()
+        for query in ("CAIS saída", "sai\u0301da cais", "cais saída cais"):
+            hits = self.search(query)
+            self.assertEqual([Path(h.path).stem for h in hits], ["c", "d", "b", "a"])
+            self.assertEqual(hits[0].score, hits[1].score)
+            self.assertGreater(hits[1].score, hits[2].score)
+            self.assertGreater(hits[2].score, hits[3].score)
+            self.assertEqual(hits[0].heading, "Rota")
+            self.assertIn("/saida/cais", hits[0].snippet)
+            report, error = preflight_change(*self.args, task=query, limit=1)
+            self.assertIsNone(error)
+            suggestion, = report["details"]["intent"]["suggestions"]
+            self.assertEqual(suggestion["chunk_id"], hits[0].top_chunk_ids[0])
+            self.assertEqual(suggestion["snippet"], hits[0].snippet)
+            self.assertFalse(report["details"]["intent"]["rules"])
+
+    def test_proximity_respects_evidence_boundaries(self):
+        cases = ["cais\nsaída", "cais. Saída", "| local | cais | saída |",
+                 "cais\nsaída\n~~~\ncais saída\n~~~", "cais\nsaída\n<!-- cais saída -->"]
+        for i, line in enumerate(cases):
+            self.write(f"docs/part{i}.md", "# Catálogo\n" + line)
+        self.write("docs/README.md", "# Catálogo\n| item | [cais saída](guide.md) |")
+        self.sync()
+        hits = self.search("cais saída")
+        self.assertEqual(len(hits), len(cases) + 1)
+        self.assertEqual(len({h.score for h in hits}), 1)
+
+    def test_supporting_phrase_late_in_a_long_row_survives_budget(self):
+        self.write("docs/long.md", "# Rotas\n" + "detalhes " * 45 + "cais de saída")
+        self.sync()
+        result, error = fetch_hits(*self.args, query="cais saída", max_chars_per_chunk=96)
+        self.assertIsNone(error)
+        hit, = result["hits"]
+        self.assertIn("cais de saída", self.search("cais saída")[0].snippet)
+        self.assertIn("cais de saída", hit["chunk"]["text"])
+        self.assertGreater(hit["chunk"]["offset"], 0)
+
     def test_proposed_departure_is_advisory_and_never_infers_approval(self):
         for task in ("Remover peças despachadas do trânsito",
                      "Decisão já aprovada pela gestão, retirar peças despachadas",

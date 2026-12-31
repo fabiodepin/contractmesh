@@ -395,6 +395,34 @@ class IntentTests(unittest.TestCase):
         self.assertFalse(result["details"]["intent"]["rules"])
         self.assertNotIn("intent_review", compute_completion_check(self.root, ["README.md"]))
 
+    def test_suggestion_budget_counts_only_current_permitted_evidence(self):
+        binding = self.contract.with_suffix(".bindings.yml")
+        binding.write_text(binding.read_text().replace("        - README\n", "        - zircon\n"))
+        paths = [f"docs/sample{i:02}.md" for i in range(15)]
+        for path in paths:
+            (self.root / path).write_text("# Notes\nZircon reserve.\n")
+        self.sync()
+        (self.root / paths[0]).write_text("# Replaced")
+        (self.root / paths[1]).unlink()
+        (self.root / ".contractmeshignore").write_text(paths[2] + "\n")
+        for doc in self.args[1]["documents"]:
+            if doc["path"] in paths[3:6]:
+                chunk = self.root / self.args[2][doc["id"]]["chunk_path"]
+                chunk.write_text("not a valid chunk")
+        for task, limit in (("zircon", 1), ("zircon reserve", 3), ("zircon", 8), ("zircon reserve", 20)):
+            result, error = preflight_change(*self.args, task=task, limit=limit)
+            self.assertIsNone(error)
+            intent = result["details"]["intent"]
+            self.assertEqual(result["card"]["review"], [CID])
+            self.assertIn("plan_review", intent)
+            self.assertEqual([s["path"] for s in intent["suggestions"]], paths[6:6 + min(limit, 8)])
+        # Once eligible sources run out, return only those that remain.
+        for path in paths[8:]:
+            (self.root / path).unlink()
+        result, error = preflight_change(*self.args, task="zircon")
+        self.assertIsNone(error)
+        self.assertEqual([s["path"] for s in result["details"]["intent"]["suggestions"]], paths[6:8])
+
     def test_cli_and_server(self):
         cmd = [sys.executable, "-c", "from contractmesh.cli import main; raise SystemExit(main())",
                "--workspace", str(self.root), "intent", "--after", "--path", "README.md", "--fail-on-review"]

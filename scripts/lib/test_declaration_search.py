@@ -74,6 +74,11 @@ public final class HarborController {}
         self.assertNotIn("plan_review", intent)
         self.assertFalse(intent["rules"])
         self.assertFalse(report["card"]["review"])
+        # A policy update between syncs must also hide declaration-only evidence.
+        (self.root / ".contractmeshignore").write_text(CONTROLLER + "\n")
+        report, err = preflight_change(*self.args, task="Revisar entrada marítima")
+        self.assertIsNone(err)
+        self.assertFalse(report["details"]["intent"]["suggestions"])
 
     def test_do_not_borrow_from_comments_strings_methods_or_other_types(self):
         self.write(CONTROLLER, IMPORT + '''

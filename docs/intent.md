@@ -141,6 +141,16 @@ For example, "harbor permits" can recover a contract that references
 `HarborController` even if only the annotation uses that phrase. These terms
 stay in the local index. Check the contract itself for the decision and its status.
 
+For short requests, search gives more weight to distinct terms found within
+four words on one line or in one table cell. A request for "harbor permits"
+can match a route like `/permits/harbor`. The strongest passage supplies
+the excerpt. Repeating a phrase does not multiply its weight.
+
+Preflight lists up to eight suggestions in addition to the applicable rules.
+It skips contracts already required for review, paths outside the index policy,
+stale or deleted sources and unavailable chunks. If fewer sources qualify,
+it returns only the evidence it can cite.
+
 ## Compare a request with partial documentation
 
 Suppose a museum guide says that a loan receipt includes the expected
