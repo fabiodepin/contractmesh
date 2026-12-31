@@ -1,5 +1,29 @@
 # ContractMesh Release Notes
 
+## v0.6.1
+
+### Find the right contract before editing
+
+- Search favors nearby terms and table definitions over navigation links.
+  Preflight fills up to eight suggestions with current, accessible evidence
+  after setting aside contracts already required for review.
+- A linked Java type's OpenAPI name or title can help locate a contract.
+  For two-word labels, search also recognizes reversed words or an inserted
+  `com` or `with` when the contract supports the match. These suggestions
+  preserve the contract's trust level.
+- [Configure compound names](docs/intent.md#keep-compound-names-together)
+  with `preflight.intent_compounds` to avoid triggering a review on part
+  of a product name. A separate mention or an explicit category, path
+  or symbol can still trigger the review. Repeat pending plan reviews
+  after changing the list.
+
+### Upgrade
+
+Existing configurations remain valid. For pipx, run `pipx upgrade contractmesh`.
+Check that hooks and MCP clients use the updated installation. Run
+`contractmesh sync --force` and `contractmesh check` in each workspace,
+then restart the MCP server. Older clients ignore the compound name setting.
+
 ## v0.6.0
 
 ### Check team decisions before editing

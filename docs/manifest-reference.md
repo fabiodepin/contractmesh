@@ -331,6 +331,26 @@ To include fundamental contracts, add a list of IDs under
 alongside the contract. Risk scoring and soft-block settings remain optional. See
 `contractmesh.yml` in the tool repo tests or templates for defaults.
 
+### Compound names in task selectors
+
+Use `preflight.intent_compounds` when one product name contains another.
+Add the list to your existing `preflight` section. The default is empty.
+
+```yaml
+preflight:
+  intent_contracts:
+    - DEMO-001
+  intent_compounds:
+    - Atlas Cloud
+```
+
+Each name must contain at least two words and be unique after normalization.
+Case and accents are ignored. Spaces, hyphens and underscores separate words.
+The names apply across the workspace. A task selector cannot start or end
+inside a name. Explicit categories, paths and symbols remain independent.
+Repeat any pending plan review after changing the list. See
+[examples of matching requests](intent.md#keep-compound-names-together).
+
 ## `symbol_bindings`
 
 Run `contractmesh doctor --symbols` to inspect unresolved candidates. When

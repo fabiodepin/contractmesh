@@ -36,7 +36,7 @@ Open your project in your IDE and paste this prompt. Your agent can use
 the CLI before you configure MCP.
 
 ```text
-Set up ContractMesh 0.6.0 or later. If missing, use pipx install "contractmesh[mcp]".
+Set up ContractMesh 0.6.1 or later. If missing, use pipx install "contractmesh[mcp]".
 Upgrade an older pipx install with pipx upgrade contractmesh.
 Run contractmesh self check. Preserve existing files.
 Only run contractmesh init --here if contractmesh.yml is missing.
@@ -58,7 +58,7 @@ pipx install "contractmesh[mcp]"
 contractmesh self check
 ```
 
-[Upgrading from 0.5.x or earlier?](#upgrade-to-060) Keep your existing configuration.
+[Upgrading from an earlier release?](#upgrade-to-061) Keep your existing configuration.
 
 ## Try the demo
 
@@ -229,6 +229,12 @@ constraints while you can still change the plan.
 > Once you identify the files or symbols, run `preflight_change` and
 > suggest regression tests. If the request conflicts with a decision,
 > explain the options and wait for me before editing.
+
+Suppose your agent is asked to fix **login Atlas Cloud**. Your team has
+a rule for **login Atlas**, a different product. Declare `Atlas Cloud`
+as a [compound name](docs/intent.md#keep-compound-names-together) to avoid
+triggering that review by mistake. If the change also touches the file
+bound to the Atlas rule, the agent still gets the review request.
 
 | When | What to ask the agent |
 |---|---|
@@ -417,11 +423,15 @@ review and verification tools.
 - [Contributing and local development](CONTRIBUTING.md) and [release validation](docs/release-checklist.md)
 - [Roadmap](ROADMAP.md) and [release notes](RELEASE_NOTES.md)
 
-### Upgrade to 0.6.0
+### Upgrade to 0.6.1
 
-Run `pipx upgrade contractmesh` once. Keep your existing configuration.
-From each workspace root, run the following commands and then restart
-your MCP server. Rebuilding refreshes the searchable Markdown evidence.
+For a pipx installation, run `pipx upgrade contractmesh`. Keep your
+existing configuration. Make sure the CLI, Git hooks and MCP client
+use the upgraded installation. An older hook can rebuild the index
+without the new search evidence.
+
+From each workspace root, refresh the index and check it, then restart
+your MCP server.
 
 ```bash
 contractmesh sync --force

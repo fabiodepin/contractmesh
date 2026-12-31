@@ -25,7 +25,7 @@ run this in the download directory.
 uv run --no-project pr_demo.py
 ```
 
-The script pins ContractMesh 0.6.0. On the first run, uv may download
+The script pins ContractMesh 0.6.1. On the first run, uv may download
 Python and the package. The demo creates a temporary Git repository with
 no remotes, makes three commits and removes it on exit. It needs no
 account, API key, AI model or access to your project's files.
@@ -35,7 +35,7 @@ account, API key, AI model or access to your project's files.
 
 From the root of the ContractMesh checkout, run
 `uv run --no-project docs/examples/pr_demo.py`. If you already have Python
-3.10+ and the ContractMesh 0.6.0 CLI on your PATH, you can also run
+3.10+ and the ContractMesh 0.6.1 CLI on your PATH, you can also run
 `python3 docs/examples/pr_demo.py` without uv.
 
 </details>

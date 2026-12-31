@@ -408,7 +408,7 @@ policy. They pin the CLI to the same release from PyPI and require no
 ContractMesh repository variables.
 
 ```bash
-python -I -m pip install --no-deps "contractmesh==0.6.0"
+python -I -m pip install --no-deps "contractmesh==0.6.1"
 ```
 
 - **GitHub Actions.** Copy [the workflow](examples/github-contractmesh.yml)
