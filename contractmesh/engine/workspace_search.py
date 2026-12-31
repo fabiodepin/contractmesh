@@ -31,6 +31,7 @@ from .intent import task_matches, temporal_logo
 from .markdown_search import MAX_PROXIMITY, best_line, body_match, body_terms
 from .trust_metadata import trust_rank
 from .symbol_review import review_summary
+from .workspace_manifest import intent_compounds, load_workspace_manifest
 
 GAP_ID_RE = re.compile(r"\b[A-Z]{2,5}(?:-[A-Z0-9]+){1,5}-[0-9]{2,}\b")
 PASCAL_TOKEN_RE = re.compile(r"^[A-Z][a-zA-Z0-9]+$")
@@ -546,7 +547,7 @@ def run_build(workspace: Path) -> None:
 
 
 def _run_build(workspace: Path, *, quiet: bool = False) -> None:
-    from .workspace_manifest import load_workspace_manifest, repo_specs
+    from .workspace_manifest import repo_specs
 
     manifest = load_workspace_manifest(workspace)
     repos_csv = ",".join(repo_specs(manifest))
@@ -686,14 +687,23 @@ def search_documents(
 
     results = []
     passages = {}
+    compounds = None
     for doc in candidates:
         sc = 1 if listing else score_document(doc, tokens, gap_exact, symbol_exact, token_weights)
         local = local_by_id.get(doc["id"], {})
         matched, sections = set(), ()
         if prose and local.get("body_terms") is not None:
             matched, labels = body_match(local, terms)
-            sections = tuple(key for key, phrases in local.get("task_phrases", {}).items()
-                             if any(task_matches(query, phrases)))
+            selectors = local.get("task_phrases")
+            if selectors:
+                # Read the same scope as review, even before the next sync.
+                if compounds is None:
+                    try:
+                        compounds = intent_compounds(load_workspace_manifest(workspace))
+                    except (OSError, ValueError) as exc:
+                        return [], str(exc)
+                sections = tuple(key for key, phrases in selectors.items()
+                                 if any(task_matches(query, phrases, compounds=compounds)))
             # A configured phrase or table label beats an incidental prose hit.
             # Cap body weight so repeated words cannot dominate the ranking.
             if sections:

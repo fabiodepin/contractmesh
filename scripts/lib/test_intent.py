@@ -94,6 +94,80 @@ class IntentTests(unittest.TestCase):
         self.assertFalse(any(r["required_review"] for r in
                              intent_context(*self.args, category="o logo")["rules"]))
 
+    def configure_compounds(self):
+        sidecar = self.contract.with_suffix(".bindings.yml")
+        sidecar.write_text(sidecar.read_text().replace(
+            "      tasks:\n", "      symbols:\n        - AtlasController\n"
+            "      tasks:\n        - entrada Atlas|entrada com Atlas\n"
+            "        - Atlas login|Cloud login\n        - logotipo\n"))
+        with (self.root / "contractmesh.yml").open("a") as stream:
+            stream.write('  intent_compounds:\n    - "Atlas Cloud"\n    - Logo Azul\n')
+        self.sync()
+
+    def test_compounds_bound_each_occurrence_without_disabling_other_selectors(self):
+        self.configure_compounds()
+        for task in ("entrada Atlas Cloud", "entrada com ATLAS   CLOÚD", "entrada Atlas-Cloud",
+                     "entrada Atlas_Cloud", "Atlas Cloud login", "entrada Atlas Cloud e entrada Atlas Cloud",
+                     "Trocar o logo azul"):
+            report, err = preflight_change(*self.args, task=task)
+            self.assertIsNone(err)
+            self.assertFalse(report["card"]["review"], task)
+            self.assertNotIn("plan_review", report["details"]["intent"])
+            self.assertEqual(review_intent(*self.args, task=task, plan=GOOD)["status"], "not_assessed")
+        task = "entrada Atlas Cloud"
+        for scope in (dict(paths=["README.md"]), dict(category="positioning"), dict(symbols=["AtlasController"])):
+            report, err = preflight_change(*self.args, task=task, **scope)
+            self.assertIsNone(err)
+            rule, = [r for r in report["details"]["intent"]["rules"] if r["required_review"]]
+            self.assertFalse(any("task_phrase" in m for m in rule["matches"]))
+        for task in ("entrada Atlas", "entrada Atlas Cloud e entrada Atlas", "entrada Atlas e entrada Atlas Cloud",
+                     "entrada Atlas Cloud e Atlas login", "entrada Atlas Cloud e product pitch",
+                     "entrada Atlas Cloudy", "entrada Atlas. Cloud login", "entrada Atlas, Cloud",
+                     "entrada Atlas\nCloud", "Trocar o logo azul e o logo do site"):
+            self.assertTrue(any(r["required_review"] for r in intent_context(*self.args, task=task)["rules"]), task)
+
+    def test_compounds_apply_to_search_and_allow_the_whole_name(self):
+        self.configure_compounds()
+        task = "entrada Atlas Cloud"
+        hits, err = fetch_hits(*self.args, query=task)
+        self.assertIsNone(err)
+        self.assertNotIn(CID, [h.get("external_id") for h in hits["hits"]])
+        sidecar = self.contract.with_suffix(".bindings.yml")
+        sidecar.write_text(sidecar.read_text().replace("        - logotipo\n", "        - Atlas Cloud\n"))
+        self.sync()
+        hits, _ = fetch_hits(*self.args, query=task)
+        self.assertEqual(hits["hits"][0]["external_id"], CID)
+        packet = review_intent(*self.args, task=task, plan=GOOD)
+        self.assertEqual(packet["status"], "pending")
+        self.assertEqual(packet["rules"][-1]["matches"], [{"task_phrase": "Atlas Cloud"}])
+
+    def test_compound_changes_invalidate_plans_and_invalid_settings_are_rejected(self):
+        self.configure_compounds()
+        manifest = self.root / "contractmesh.yml"
+        initial = manifest.read_text()
+        task = "entrada Atlas Cloud"
+        manifest.write_text(initial.split("  intent_compounds:")[0])
+        packet = review_intent(*self.args, task=task, plan=GOOD)
+        self.assertEqual(packet["status"], "pending")
+        data = self.inline_plan(task=task)
+        unchanged = self.inline_plan(task="README")
+        manifest.write_text(initial)
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            review_intent(*self.args, task=task, plan_review=data)
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            review_intent(*self.args, task="README", plan_review=unchanged)
+        after = review_intent(*self.args, task=task, paths=["docs/ai/notes.md"], baseline=packet["baseline"])
+        self.assertEqual(after["versions"], packet["versions"])
+        self.assertTrue(after["baseline_changed"])
+        self.assertEqual(after["status"], "conflict")
+        for setting in (" Atlas Cloud", "\n    - Atlas", "\n    - A|B C",
+                        "\n    - Atlas Cloud\n    - ÁTLAS cloud"):
+            manifest.write_text(initial.split("  intent_compounds:")[0] + "  intent_compounds:" + setting + "\n")
+            with self.assertRaisesRegex(ValueError, "intent_compounds"):
+                intent_context(*self.args, task=task)
+            with self.assertRaisesRegex(ValueError, "intent_compounds"):
+                sync_index(self.root, quiet=True)
+
     def test_search_reuses_scoped_terms_without_prefix_guessing(self):
         sidecar = self.contract.with_suffix(".bindings.yml")
         sidecar.write_text(sidecar.read_text().replace("        - README\n",

@@ -126,6 +126,33 @@ expression such as `logo que possível` does not trigger that expansion.
 This shortcut applies to task matching only. Categories, required opening
 terms and file scopes keep their original meaning.
 
+### Keep compound names together
+
+Suppose `login Atlas` requires a review, but `Atlas Cloud` names a separate
+product. Add the compound name to the existing `preflight` section of
+`contractmesh.yml` and keep your current contract IDs.
+
+```yaml
+preflight:
+  intent_contracts:
+    - DEMO-001
+  intent_compounds:
+    - Atlas Cloud
+```
+
+Search and review both use these names. A task phrase cannot start or end
+inside a configured name. For example, `login Atlas Cloud` no longer triggers
+`login Atlas`. A selector for `Atlas Cloud` itself still matches. So does
+`login Atlas` in `compare login Atlas Cloud and login Atlas`.
+
+Each entry needs at least two words. Case and accents are ignored. Spaces,
+hyphens and underscores join words. A comma, period or line break separates
+them. This applies to all task selectors in the workspace. An explicit path,
+symbol or category still triggers its own review. Ordinary keyword suggestions
+remain available. Changing the list invalidates earlier review baselines.
+
+### Read the suggested evidence
+
 Check `details.intent.suggestions` as well as `rules`. A suggestion includes
 the source path, kind, snippet and chunk ID. For example, if two reports
 define the same metric differently in Markdown tables, the agent can

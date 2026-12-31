@@ -12,12 +12,20 @@ def _snapshot(obj):
     return digest(json.dumps(obj, sort_keys=True, ensure_ascii=False).encode())
 
 
+def _review_versions(context):
+    # A scope change can remove the last required rule. Track it separately
+    # from the contract and ADR versions used for decision history.
+    if "scope_digest" in context:
+        return [context["versions"], context["scope_digest"]]
+    return context["versions"]
+
+
 def plan_review_key(context, task, category, paths, symbols):
     """Bind an inline plan to the decisions actually shown in preflight."""
     from .obligations.paths import normalize_paths_changed
 
     return _snapshot(["plan", task, category, normalize_paths_changed(paths), sorted(set(symbols)),
-                      context["versions"], context["rules"], context["decisions"]])
+                      _review_versions(context), context["rules"], context["decisions"]])
 
 
 def _passage(text, lead):
@@ -112,7 +120,7 @@ def review_intent(workspace, manifest, local, *, task="", category="", paths=(),
                 plan_review["preflight"] != plan_review_key(context, task, category, paths, symbols)):
             raise ValueError("Stale or mismatched plan scope. Repeat preflight with the same inputs.")
     # Compare the entire configured rule set, even when paths become known only after planning.
-    current = _snapshot(context["versions"])
+    current = _snapshot(_review_versions(context))
     checks = []
     stage = "plan" if plan is not None else "draft" if draft is not None else "after"
     targets = {}

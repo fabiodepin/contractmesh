@@ -3,16 +3,16 @@ from __future__ import annotations
 
 import hashlib
 import re
-import unicodedata
 from pathlib import Path
 
 from .change_bindings import BindingRegistry, ChangeBindingsError, resolve_change_bindings
 from .change_bindings.registry import parse_bindings_yaml
 from .index_policy import load_index_policy
+from .markdown_search import fold_text
 from .obligations.errors import CompletionCheckError
 from .obligations.paths import validate_paths_allowed
 from .spec_extraction import visible_lines
-from .workspace_manifest import load_workspace_manifest
+from .workspace_manifest import intent_compounds, load_workspace_manifest
 from .workspace_paths import normalize_path
 
 
@@ -65,8 +65,7 @@ def read_bytes(path: Path) -> bytes:
 
 
 def words(text: str) -> str:
-    folded = unicodedata.normalize("NFKD", text.casefold())
-    return " ".join(re.findall(r"[^\W_]+", "".join(c for c in folded if not unicodedata.combining(c))))
+    return " ".join(re.findall(r"[^\W_]+", fold_text(text)))
 
 
 def matches(text: str, phrase: str) -> bool:
@@ -92,15 +91,48 @@ def temporal_logo(text: str) -> bool:
     return bool(_LOGO_ADVERB.search(normalized) and not _LOGO_NOUN.search(normalized))
 
 
-def task_matches(task: str, phrases: list[str]):
+def _compound_boundaries(task: str, compounds: tuple[tuple[str, ...], ...]) -> set[int]:
+    """Word offsets inside a configured name cannot start or end a selector."""
+    blocked: set[int] = set()
+    if not compounds:
+        return blocked
+    offset = 0
+    # A comma, sentence break or newline between two names keeps them separate.
+    for run in re.split(r"[^\w \t-]+", fold_text(task)):
+        tokens = tuple(re.findall(r"[^\W_]+", run))
+        for name in compounds:
+            size = len(name)
+            for start in range(len(tokens) - size + 1):
+                if tokens[start:start + size] == name:
+                    blocked.update(range(offset + start + 1, offset + start + size))
+        offset += len(tokens)
+    return blocked
+
+
+def _task_contains(text: str, phrase: str, blocked: set[int]) -> bool:
+    if phrase not in text:
+        return False
+    if not blocked:
+        return True
+    # An independent occurrence elsewhere in the request still counts.
+    tokens, target = text.split(), phrase.split()
+    size = len(target)
+    return any(start not in blocked and start + size not in blocked
+               and tokens[start:start + size] == target
+               for start in range(len(tokens) - size + 1))
+
+
+def task_matches(task: str, phrases: list[str], *, compounds: tuple[tuple[str, ...], ...] = ()):
     """Use the same vocabulary for discovery and review, never for lead terms."""
     normalized = f" {words(task)} "
+    blocked = _compound_boundaries(task, compounds)
+    # The alias replaces one word, so its word boundaries stay unchanged.
     expanded = _LOGO_NOUN.sub(lambda match: match[0].removesuffix("logo") + "logotipo", normalized)
     for phrase in phrases:
         alternatives = [f" {words(alt)} " for alt in phrase.split("|")]
-        if any(alt in normalized for alt in alternatives):
+        if any(_task_contains(normalized, alt, blocked) for alt in alternatives):
             yield {"task_phrase": phrase}
-        elif expanded != normalized and any(alt in expanded for alt in alternatives):
+        elif expanded != normalized and any(_task_contains(expanded, alt, blocked) for alt in alternatives):
             yield {"task_phrase": phrase, "task_alias": "logo", "matched_term": "logotipo"}
 
 
@@ -192,6 +224,7 @@ def intent_context(workspace, manifest, local, *, task="", category="", paths=()
     if len(task) > 20000 or len(category) > 200:
         raise ValueError("Expected a task up to 20000 and a category up to 200 characters")
     ids = config["preflight"].get("intent_contracts", [])
+    compounds = intent_compounds(config)
     if not isinstance(ids, list) or not all(ids) or len(ids) != len(set(ids)):
         raise ValueError("preflight.intent_contracts must list unique contract IDs")
     policy = load_index_policy(workspace, config)
@@ -221,7 +254,7 @@ def intent_context(workspace, manifest, local, *, task="", category="", paths=()
                     or section.applies_to.symbols):
                 raise ValueError(f"Missing intent scope for {cid}#{key}")
             reasons = [b.evidence for b in bindings if b.section == key]
-            reasons.extend(task_matches(task, tasks))
+            reasons.extend(task_matches(task, tasks, compounds=compounds))
             reasons.extend({"category": name} for name in categories if any(words(alt) == words(category) for alt in name.split("|")))
             if not reasons and not spec.get("always"):
                 continue
@@ -236,4 +269,7 @@ def intent_context(workspace, manifest, local, *, task="", category="", paths=()
                               "adrs": [{"id": a.get("external_id"), "path": a["path"],
                                         "digest": local[a["id"]]["content_hash"]} for a in adrs],
                               "history": history}
-    return {"rules": rules, "decisions": decisions, "versions": versions}
+    context = {"rules": rules, "decisions": decisions, "versions": versions}
+    if compounds:
+        context["scope_digest"] = digest("\n".join(" ".join(name) for name in compounds).encode())
+    return context

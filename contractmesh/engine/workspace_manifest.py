@@ -190,7 +190,7 @@ def normalize_manifest(data: dict[str, Any], source: str) -> dict[str, Any]:
     preflight = dict(DEFAULT_PREFLIGHT)
     raw_preflight = data.get("preflight") or {}
     for key, value in raw_preflight.items():
-        if key == "intent_contracts" and isinstance(value, list):
+        if key in ("intent_contracts", "intent_compounds") and isinstance(value, list):
             preflight[key] = [str(v).strip().strip("\"'") for v in value]
             continue
         if key == "soft_block_require" and isinstance(value, list):
@@ -232,6 +232,26 @@ def validate_anchor_reserve(manifest: dict[str, Any]) -> list[str]:
     return []
 
 
+def intent_compounds(manifest: dict[str, Any]) -> tuple[tuple[str, ...], ...]:
+    """Normalize configured names consistently for lookup and review snapshots."""
+    from .markdown_search import fold_text
+
+    names = (manifest.get("preflight") or {}).get("intent_compounds", [])
+    error = "preflight.intent_compounds must list unique names of two or more words"
+    if not isinstance(names, list):
+        raise ValueError(error)
+    seen = set()
+    for name in names:
+        text = fold_text(name.strip()) if isinstance(name, str) else ""
+        if not re.fullmatch(r"[^\W_]+(?:[ \t_-]+[^\W_]+)+", text):
+            raise ValueError(error)
+        tokens = tuple(re.findall(r"[^\W_]+", text))
+        if tokens in seen:
+            raise ValueError(error)
+        seen.add(tokens)
+    return tuple(sorted(seen))
+
+
 def validate_manifest(workspace: Path, manifest: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     seen: set[str] = set()
@@ -265,6 +285,10 @@ def validate_manifest(workspace: Path, manifest: dict[str, Any]) -> list[str]:
     ids = (manifest.get("preflight") or {}).get("intent_contracts", [])
     if not isinstance(ids, list) or not all(ids) or len(ids) != len(set(ids)):
         errors.append("preflight.intent_contracts must list unique contract IDs")
+    try:
+        intent_compounds(manifest)
+    except ValueError as exc:
+        errors.append(str(exc))
     errors.extend(validate_anchor_reserve(manifest))
     errors.extend(validate_spec_driven(manifest))
     errors.extend(validate_symbol_rules(
