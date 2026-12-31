@@ -20,6 +20,7 @@ from .build_contract_crosslinks import (
     CROSSLINK_SOURCE_KINDS,
     anchor_type_priority,
     build_related_anchors_for_hit,
+    preferred_symbols_from_doc,
     rank_code_anchor_ids,
 )
 from .change_specs import summary as proposal_summary
@@ -42,6 +43,7 @@ SYMBOL_EXACT_BOOST = 80
 SYMBOL_PARTIAL_BOOST = 50
 TASK_PHRASE_BOOST = 30
 TABLE_LABEL_BOOST = 24
+DECLARATION_BOOST = 18
 BODY_TERM_BOOST = 6
 TRUNCATION_MAX_TOTAL_CHARS = "max_total_chars"
 TRUNCATION_MAX_CHARS_PER_CHUNK = "max_chars_per_chunk"
@@ -555,6 +557,34 @@ def _run_build(workspace: Path, *, quiet: bool = False) -> None:
     )
 
 
+def _linked_declaration(workspace, doc, by_id, local_by_id, terms, matched):
+    """Use a single current annotation as a hint, never as contract text."""
+    if doc.get("kind") != "contract" or len(terms) < 2:
+        return None
+    for aid in doc.get("code_anchors", []):
+        local = local_by_id.get(aid, {})
+        fields = local.get("declaration_terms")
+        anchor = by_id.get(aid)
+        if not fields or not anchor or anchor.get("kind") != "code_anchor":
+            continue
+        symbol = anchor["symbol"]
+        for field in fields:
+            overlap = terms.intersection(field.split())
+            if len(overlap) < 2:
+                continue
+            # A shared controller may be mentioned incidentally. For inferred
+            # links, corroborate the subject in both the contract and symbol.
+            if (len(anchor.get("related_doc_ids", [])) > 1
+                    and symbol not in preferred_symbols_from_doc(doc)
+                    and not (overlap & matched & body_terms(" ".join(_camel_case_parts(symbol))))):
+                continue
+            path = workspace / anchor["path"]
+            if (path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(workspace)
+                    and sha256_file(path) == local.get("content_hash")):
+                return symbol
+    return None
+
+
 def search_documents(
     workspace: Path,
     manifest: dict,
@@ -597,6 +627,7 @@ def search_documents(
         if doc_passes_filters(doc, repo_filters, kind_filters)
     ]
     token_weights = _token_idf_weights(candidates, tokens) if tokens else {}
+    by_id = {d["id"]: d for d in manifest.get("documents", [])}
 
     results = []
     for doc in candidates:
@@ -614,14 +645,17 @@ def search_documents(
             if labels:
                 sc += TABLE_LABEL_BOOST
             sc += BODY_TERM_BOOST * min(4, len(matched))
+            declaration = _linked_declaration(workspace, doc, by_id, local_by_id, terms, matched)
+            if declaration:
+                sc += DECLARATION_BOOST
+                if not matched:
+                    matched = body_terms(declaration)
         if sc <= 0:
             continue
         results.append((sc, doc, matched, sections))
 
     results.sort(key=lambda x: (-x[0], x[1].get("path", "")))
     results = results[:limit]
-
-    by_id = {d["id"]: d for d in manifest.get("documents", [])}
 
     hits: list[SearchHit] = []
     for sc, doc, matched, sections in results:

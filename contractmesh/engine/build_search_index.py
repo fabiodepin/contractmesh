@@ -28,6 +28,7 @@ from .symbol_rules import validate_symbol_rules
 from .index_policy import IndexPolicy, load_index_policy
 from .intent import index_task_phrases
 from .markdown_search import index_body
+from .declaration_search import index_declaration_terms
 from .workspace_manifest import load_workspace_manifest, validate_anchor_reserve
 from .trust_metadata import apply_trust_fields, partial_notice_line
 from .build_structural_graph import collect_structural_edges
@@ -471,7 +472,7 @@ def index_markdown_file(
     apply_trust_fields(manifest_doc)
 
     doc, local, count = _write_markdown(workspace, abs_path, chunks_root, manifest_doc, text)
-    local.update(index_body(text))
+    local.update(index_body(text, basename=basename))
     return doc, local, count
 
 
@@ -925,6 +926,7 @@ def main() -> int:
     crosslink_stats = apply_contract_crosslinks(
         workspace, manifest_docs, references=references, pending=pending, repo_paths=policy.repo_paths,
     )
+    index_declaration_terms(workspace, manifest_docs, local_docs)
     categories, sources, unused, local_usages = classify(workspace, manifest_docs, imports, rules)
     external_scopes = Counter(
         issue["evidence_selection"]["scope"]

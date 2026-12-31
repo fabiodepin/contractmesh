@@ -132,6 +132,15 @@ define the same metric differently in Markdown tables, the agent can
 explain both definitions and ask which report the new feature should follow.
 A search result alone creates no review obligation.
 
+Run `contractmesh sync` to refresh two additional ranking signals.
+Rows linking to other Markdown files in `README.md`, `index.md` or `SUMMARY.md`
+remain searchable but lose the extra weight given to table definitions.
+A contract can also surface when two request terms occur in the same literal
+name, title or description on a linked Java type's OpenAPI `@Tag` or `@Schema`.
+For example, "harbor permits" can recover a contract that references
+`HarborController` even if only the annotation uses that phrase. These terms
+stay in the local index. Check the contract itself for the decision and its status.
+
 ## Compare a request with partial documentation
 
 Suppose a museum guide says that a loan receipt includes the expected

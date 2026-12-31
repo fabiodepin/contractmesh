@@ -100,6 +100,27 @@ exemploinvisivel
         self.sync()
         self.assertFalse(self.search("trânsito", kind="doc"))
 
+    def test_navigation_rows_stay_searchable_without_outvoting_definitions(self):
+        directory = """# Catálogo
+| Assunto | Referência |
+|---|---|
+| [Trânsito](loans.md#resumo) | Manual |
+| **Restauro** | [Procedimento](./work.md) |
+| Seguro | As peças precisam de laudo |
+"""
+        for name in ("docs/contracts/README.md", "docs/Index.md"):
+            self.write(name, directory)
+        self.write("docs/pricing.md", "# Tarifas\nSeguro e restauro.\n")
+        self.sync()
+        transit = self.search("trânsito")
+        self.assertIn("docs/contracts/loans.md", {h.path for h in transit[:2]})
+        self.assertGreater(transit[1].score, transit[2].score)
+        self.assertEqual({h.path for h in transit[2:]}, {"docs/contracts/README.md", "docs/Index.md"})
+        for name in ("docs/contracts/README.md", "docs/Index.md"):
+            labels = {q: next(h.score for h in self.search(q) if h.path == name)
+                      for q in ("restauro", "seguro")}
+            self.assertGreater(labels["seguro"], labels["restauro"])
+
     def test_scope_word_boundaries_and_hidden_examples(self):
         self.assertEqual([h.path for h in self.search("devolucao")], ["docs/guide.md"])
         for q in ("exemploinvisivel", "materialinvisivel", "confidencialxyz", "transit"):

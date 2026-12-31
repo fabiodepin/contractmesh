@@ -22,11 +22,19 @@ def _lines(text: str):
         yield line, body_terms(line), body_terms(label) if sep else set()
 
 
-def index_body(text: str) -> dict[str, str]:
+_DOC_LINK = re.compile(r"\]\(\s*<?[^)\s]+\.md(?:[?#][^)\s]*)?>?\s*\)", re.I)
+
+
+def index_body(text: str, *, basename: str = "") -> dict[str, str]:
     """Keep unique words in the local index, not in exported metadata."""
     words, labels = set(), set()
-    for _, terms, first_cell in _lines(text):
+    directory = basename.casefold() in {"readme.md", "index.md", "summary.md"}
+    for line, terms, first_cell in _lines(text):
         words.update(terms)
+        # A directory row points to a definition elsewhere. Preserve ordinary
+        # prose matches and real definitions even in a mixed-purpose README.
+        if directory and first_cell and _DOC_LINK.search(line):
+            continue
         labels.update(first_cell)
     return {"body_terms": " ".join(sorted(words)), "table_labels": " ".join(sorted(labels))}
 
