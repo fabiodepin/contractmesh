@@ -44,6 +44,8 @@ PY
     printf '\nsrc/ignored.py\n' >> .contractmeshignore
     printf 'class IgnoredService: pass\n' > src/ignored.py
     printf '\nProject-specific decision.\n' >> docs/contracts/example-contract.md
+    # Seed the old index so a later fixture edit cannot mask a missed rebuild.
+    (cd .. && python -I "$root/scripts/check_installed.py" prepare)
     contractmesh sync
     test -s .contractmesh/index/search-index.local.json
     mkdir -p ../before-upgrade/.contractmesh
