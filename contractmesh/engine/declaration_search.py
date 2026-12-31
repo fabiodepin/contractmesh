@@ -22,6 +22,24 @@ def label_key(text: str) -> str:
     return hashlib.sha256(normalized.encode()).hexdigest()
 
 
+def variant_label_key(query: str, terms: set[str]) -> str | None:
+    """Allow one transformation of a two-word label, using the full request."""
+    if len(terms) != 2:
+        return None
+    words = fold_text(query).split()
+    if len(words) == 2:
+        first, last = words[1], words[0]
+    elif len(words) == 3 and words[1] in {"com", "with"}:
+        first, last = words[0], words[2]
+    else:
+        return None
+    # Requiring whole words keeps punctuation, identifiers and qualifiers
+    # from disappearing during tokenization or stopword removal.
+    if {first, last} != terms:
+        return None
+    return label_key(f"{first} {last}")
+
+
 def _annotations(code: str, end: int):
     """Walk only the contiguous annotation list immediately before a type."""
     while end:

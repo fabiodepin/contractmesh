@@ -143,9 +143,18 @@ stay in the local index. Check the contract itself for the decision and its stat
 
 An entire OpenAPI name or title matching the request gets the same weight
 as an adjacent phrase, counted once. Case, accents and spacing may vary.
-Word order, punctuation and extra words matter. A description alone can
-support a keyword match. When several documents reference a declaration,
-an inferred link from another repository gets no exact-name bonus.
+A description alone can support a keyword match. When several documents
+reference a declaration, an inferred link from another repository gets
+no label bonus.
+
+For a two-word label such as `Acesso marítimo`, search also recognizes
+`marítimo acesso` and `acesso com marítimo`. The request may reverse the
+words or insert `com` or `with` between them. It must contain just that
+variant, and the contract body must match at least one of the two terms.
+This keeps qualifiers, negations and punctuation significant. An exact
+label wins an otherwise equal comparison. When passages tie, search
+prefers the one citing the linked type. These hints only rank suggestions
+and leave review requirements unchanged.
 
 For short requests, search gives more weight to distinct terms found within
 four words on one line or in one table cell. A request for "harbor permits"

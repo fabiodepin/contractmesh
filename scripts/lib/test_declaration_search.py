@@ -131,6 +131,78 @@ public class HarborController {}
         self.assertLess(score("Entrada marítima"), exact)
         self.assertEqual(score("Entrada marítima"), score("marítima entrada"))
 
+    def test_short_variants_rank_below_exact_labels_and_above_keyword_matches(self):
+        self.write(CONTROLLER, IMPORT + '@Tag(name = "Acesso marítimo")\nclass HarborController {}')
+        self.write(CONTRACT, "# Routes\n**Status: Partial**\nAcesso via `HarborController`.\n")
+        self.write("docs/contracts/catalog.md", "# Catalog\nAcesso ao setor marítimo.\n")
+        self.sync()
+
+        def score(query):
+            return self.contracts(query)[CONTRACT].score
+
+        exact = score("Acesso marítimo")
+        keywords = score("acesso sem marítimo")
+        for query in ("MARITIMO acesso", " acesso   com   mari\u0301timo ", "acesso with marítimo"):
+            self.assertLess(score(query), exact, query)
+            self.assertGreater(score(query), keywords, query)
+            report, err = preflight_change(*self.args, task=query)
+            self.assertIsNone(err)
+            intent = report["details"]["intent"]
+            self.assertEqual(intent["suggestions"][0]["path"], CONTRACT)
+            self.assertEqual(intent["suggestions"][0]["trust_level"], "partial")
+            self.assertFalse(intent["rules"])
+        for query in ("acesso ou marítimo", "acesso without marítimo", "acesso de marítimo",
+                      "acesso não marítimo", "marítimo com acesso", "acesso com marítimo extra",
+                      "marítimo acesso acesso", "marítimo/acesso", "marítimo_acesso",
+                      "marítimo, acesso", "marítimo acesso 2", "remover acesso com marítimo"):
+            self.assertEqual(score(query), keywords, query)
+
+    def test_variants_need_contract_evidence_and_a_complete_current_name(self):
+        self.write(CONTROLLER, IMPORT + '@Tag(name = "Harbor access")\nclass HarborController {}')
+        self.sync()
+
+        def scores():
+            return [self.contracts(q)[CONTRACT].score for q in ("access harbor", "harbor without access")]
+
+        # A symbol mention alone has no independent body term.
+        reverse, keywords = scores()
+        self.assertEqual(reverse, keywords)
+        self.write(CONTRACT, "# Routes\nHarbor entry uses `HarborController`.\n")
+        for field in ('description = "Harbor access"', 'name = "Harbor access rules"',
+                      'name = "Harbor-access"', 'name = "Harbor harbor access"'):
+            self.write(CONTROLLER, IMPORT + f'@Tag({field})\nclass HarborController {{}}')
+            self.sync()
+            reverse, keywords = scores()
+            self.assertEqual(reverse, keywords, field)
+        self.write(CONTROLLER, IMPORT + '@Tag(name = "Harbor access")\nclass HarborController {}')
+        self.sync()
+        reverse, keywords = scores()
+        self.assertGreater(reverse, keywords)
+        blocked = self.contracts("access harbor", suggestion_filter=lambda d: d["path"] != CONTROLLER)
+        self.write(CONTROLLER, "class HarborController {}")
+        self.assertEqual(self.contracts("access harbor")[CONTRACT].score, blocked[CONTRACT].score)
+        self.assertLess(blocked[CONTRACT].score, keywords)
+
+    def test_label_breaks_excerpt_ties_without_overriding_a_closer_passage(self):
+        self.write(CONTROLLER, IMPORT + '@Tag(name = "Harbor access")\nclass HarborController {}')
+        body = """# Rules
+## Overview
+Harbor maps.
+Harbor routes.
+## Operations
+Access via `HarborControllerLegacy`.
+Access via `HarborController`.
+"""
+        self.write(CONTRACT, body)
+        self.sync()
+        for q in ("access harbor", "harbor with access", "harbor access"):
+            hit = self.contracts(q)[CONTRACT]
+            self.assertEqual(hit.heading, "Operations")
+            self.assertEqual(hit.snippet, "Access via `HarborController`.")
+        self.write(CONTRACT, body + "## Policy\nHarbor access requires a permit.\n")
+        self.sync()
+        self.assertEqual(self.contracts("access harbor")[CONTRACT].heading, "Policy")
+
     def test_exact_match_beats_earlier_partial_anchor_without_stacking(self):
         self.write(CONTRACT, """---
 related_anchors:
@@ -182,6 +254,7 @@ related_anchors:
         reversed_terms = self.contracts("access harbor")
         self.assertGreater(direct["api/" + CONTRACT].score, reversed_terms["api/" + CONTRACT].score)
         self.assertEqual(direct[CONTRACT].score, reversed_terms[CONTRACT].score)
+        self.assertGreater(reversed_terms["api/" + CONTRACT].score, reversed_terms[CONTRACT].score)
         self.write(CONTRACT, "---\nrelated_anchors:\n  - HarborController\n---\n" + body)
         self.sync()
         self.assertGreater(self.contracts("harbor access")[CONTRACT].score, direct[CONTRACT].score)

@@ -103,7 +103,8 @@ def _proximity(line: str, matches: set[str], query_size: int) -> tuple[int, str]
 
 
 def best_line(
-    text: str, terms: set[str], *, basename: str = "", query_size: int = 0
+    text: str, terms: set[str], *, basename: str = "", query_size: int = 0,
+    declaration: re.Pattern[str] | None = None,
 ) -> tuple[int, int, str]:
     """Resolve ties on proximity with word coverage and table definitions."""
     best = (0, 0)
@@ -116,7 +117,11 @@ def best_line(
             nearby = 0
             if len(matches) >= 2 and not navigation:
                 nearby, line = _proximity(line, matches, query_size or len(terms))
-            score = (nearby, len(matches) + (0 if navigation else 3 * len(terms & labels)))
+            strength = len(matches) + (0 if navigation else 3 * len(terms & labels))
+            if declaration:
+                # Use the low bit only to break excerpt ties within this document.
+                strength = 2 * strength + int(declaration.search(line) is not None)
+            score = (nearby, strength)
             if score > best:
                 best, excerpt = score, line
     return best[0], best[1], excerpt

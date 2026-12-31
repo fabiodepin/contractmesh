@@ -26,7 +26,7 @@ from .build_contract_crosslinks import (
 )
 from .change_specs import summary as proposal_summary
 from .chunk_ids import chunk_id_for, parse_chunk_id
-from .declaration_search import label_key
+from .declaration_search import label_key, variant_label_key
 from .intent import task_matches, temporal_logo
 from .markdown_search import MAX_PROXIMITY, best_line, body_match, body_terms
 from .trust_metadata import trust_rank
@@ -47,6 +47,7 @@ TASK_PHRASE_BOOST = 30
 TABLE_LABEL_BOOST = 24
 DECLARATION_BOOST = 18
 BODY_TERM_BOOST = 6
+PHRASE_BOOST = BODY_TERM_BOOST * MAX_PROXIMITY
 TRUNCATION_MAX_TOTAL_CHARS = "max_total_chars"
 TRUNCATION_MAX_CHARS_PER_CHUNK = "max_chars_per_chunk"
 TRUNCATION_LIMIT = "limit"
@@ -439,11 +440,13 @@ def best_chunks_for_doc(
 
 def _rank_chunks(rows: list[dict], tokens: list[str], terms: set[str],
                  sections: tuple[str, ...] = (), *, basename: str = "",
-                 query_size: int = 0) -> tuple[list[dict], str, int]:
+                 query_size: int = 0, declaration: str | None = None) -> tuple[list[dict], str, int]:
     scored = []
+    mention = re.compile(rf"(?<![\w$]){re.escape(declaration)}(?![\w$])") if declaration else None
     for row in rows:
         text = row["text"]
-        nearby, score, line = (best_line(text, terms, basename=basename, query_size=query_size)
+        nearby, score, line = (best_line(text, terms, basename=basename, query_size=query_size,
+                                         declaration=mention)
                                if terms else (0, 0, ""))
         heading = row.get("heading") or ""
         bound = any(re.match(re.escape(key) + r"(?:[.]?\s|$)", heading) for key in sections)
@@ -573,11 +576,12 @@ def _current_source(workspace: Path, doc: dict, local: dict) -> bool:
         return False
 
 
-def _linked_declaration(workspace, doc, by_id, local_by_id, terms, matched, query_key, allowed=None):
+def _linked_declaration(workspace, doc, by_id, local_by_id, terms, matched, query_key, variant_key,
+                        allowed=None):
     """Pick the strongest current declaration. Never sum over fields or anchors."""
     if doc.get("kind") != "contract" or len(terms) < 2:
-        return None, 0, False
-    best_symbol, best_score = None, 0
+        return None, 0, 0
+    best_symbol, best_score, best_phrase = None, 0, 0
     for aid in doc.get("code_anchors", []):
         local = local_by_id.get(aid, {})
         fields = local.get("declaration_terms")
@@ -607,18 +611,25 @@ def _linked_declaration(workspace, doc, by_id, local_by_id, terms, matched, quer
             continue
         # Require a local or explicit link before a shared name can promote
         # a contract over the documents of the declaring repository.
-        exact = (query_key in local.get("declaration_label_keys", ())
-                 and (not shared or doc.get("repo") == anchor.get("repo")))
-        if not exact and score <= best_score:
+        phrase = 0
+        if not shared or doc.get("repo") == anchor.get("repo"):
+            keys = local.get("declaration_label_keys", ())
+            if query_key in keys:
+                phrase = PHRASE_BOOST
+            elif matched and variant_key and variant_key in keys:
+                # Require independent body evidence and break ties in favor
+                # of the original label. Never combine the two bonuses.
+                phrase = PHRASE_BOOST - 1
+        if score + phrase <= best_score + best_phrase:
             continue
         if allowed is not None and not allowed(anchor):
             continue
         if not _current_source(workspace, anchor, local):
             continue
-        if exact:
-            return symbol, score, True
-        best_symbol, best_score = symbol, score
-    return best_symbol, best_score, False
+        if phrase == PHRASE_BOOST:
+            return symbol, score, phrase
+        best_symbol, best_score, best_phrase = symbol, score, phrase
+    return best_symbol, best_score, best_phrase
 
 
 def search_documents(
@@ -658,6 +669,7 @@ def search_documents(
         if len(tokens) > 1 and useful:
             tokens = list(dict.fromkeys(useful))
     query_key = label_key(query) if len(terms) >= 2 else None
+    variant_key = variant_label_key(query, terms)
     repo_filters, kind_filters = normalize_repo_kind_filters(repo, kind)
 
     listing = not tokens and not gap_exact and not symbol_exact
@@ -689,22 +701,23 @@ def search_documents(
             if labels:
                 sc += TABLE_LABEL_BOOST
             sc += BODY_TERM_BOOST * min(4, len(matched))
-            # The existing term sets narrow the work to multi-term matches.
+            declaration, weight, phrase = _linked_declaration(
+                workspace, doc, by_id, local_by_id, terms, matched, query_key, variant_key,
+                allowed=suggestion_filter,
+            )
             # Reuse the winning passage so a different excerpt cannot be cited.
             nearby = 0
-            if len(matched) >= 2:
+            if len(matched) >= 2 or (matched and phrase):
                 if suggestion_filter is not None and not suggestion_filter(doc):
                     continue
                 rows, snippet, nearby = _rank_chunks(
                     _iter_chunk_rows(workspace, local_by_id, doc["id"]), tokens, matched, sections,
                     basename=Path(doc["path"]).name, query_size=len(terms),
+                    declaration=declaration if phrase else None,
                 )
                 passages[doc["id"]] = rows[:3], snippet
-            declaration, weight, exact = _linked_declaration(
-                workspace, doc, by_id, local_by_id, terms, matched, query_key, allowed=suggestion_filter
-            )
             # Count the phrase once, even if repeated verbatim in the document.
-            sc += BODY_TERM_BOOST * (MAX_PROXIMITY if exact else nearby)
+            sc += max(BODY_TERM_BOOST * nearby, phrase)
             if declaration:
                 sc += weight
                 if not matched:
@@ -721,7 +734,7 @@ def search_documents(
             break
         doc_id = doc["id"]
         if suggestion_filter is not None:
-            # Multi-term passages were checked before reading their chunks.
+            # Ranked passages were checked before reading their chunks.
             # Defer the other policy checks until the hit can fill a slot.
             if doc_id not in passages and not suggestion_filter(doc):
                 continue
