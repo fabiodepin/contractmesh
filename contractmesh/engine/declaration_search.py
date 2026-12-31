@@ -1,18 +1,25 @@
 """Local retrieval vocabulary from documented, resolved declarations."""
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
 from .build_code_anchors import JAVA_CLASS_RE
-from .markdown_search import body_terms
+from .markdown_search import body_terms, fold_text
 from .source_mask import mask_source
 
 _OPENAPI = "io.swagger.v3.oas.annotations."
 _ANNOTATIONS = {_OPENAPI + "tags.Tag", _OPENAPI + "media.Schema"}
 _IMPORT = re.compile(r"\bimport\s+([\w.]+(?:\.\*)?)\s*;")
-_FIELD = re.compile(r"(?:^|,)\s*(?:name|title|description)\s*=([^,]*)")
+_FIELD = re.compile(r"(?:^|,)\s*(name|title|description)\s*=([^,]*)")
 _LITERAL = re.compile(r'\s*"((?:[^"\\\n]|\\.){1,512})"\s*')
+
+
+def label_key(text: str) -> str:
+    """Compare whole labels, including word order, without storing raw annotations."""
+    normalized = " ".join(fold_text(text).split())
+    return hashlib.sha256(normalized.encode()).hexdigest()
 
 
 def _annotations(code: str, end: int):
@@ -47,11 +54,12 @@ def _fields(raw: str, code: str, end: int, names: set[str]):
         if "(" in args:
             continue
         for match in _FIELD.finditer(args):
-            value = _LITERAL.fullmatch(raw[start + match.start(1):start + match.end(1)])
+            value = _LITERAL.fullmatch(raw[start + match.start(2):start + match.end(2)])
             if value:
                 terms = body_terms(value[1])
                 if len(terms) >= 2:
-                    yield " ".join(sorted(terms))
+                    label = label_key(value[1]) if match[1] in {"name", "title"} else None
+                    yield " ".join(sorted(terms)), label
 
 
 def index_declaration_terms(workspace: Path, docs: list[dict], local_docs: list[dict]) -> None:
@@ -74,6 +82,9 @@ def index_declaration_terms(workspace: Path, docs: list[dict], local_docs: list[
         for decl in JAVA_CLASS_RE.finditer(code):
             aid = anchors.get((decl[2], code.count("\n", 0, decl.start(2)) + 1))
             if aid:
-                fields = sorted(set(_fields(raw, code, decl.start(), names)))
+                fields = list(_fields(raw, code, decl.start(), names))
                 if fields:
-                    local[aid]["declaration_terms"] = fields
+                    local[aid]["declaration_terms"] = sorted({terms for terms, _ in fields})
+                    labels = {key for _, key in fields if key}
+                    if labels:
+                        local[aid]["declaration_label_keys"] = sorted(labels)

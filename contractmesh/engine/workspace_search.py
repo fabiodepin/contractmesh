@@ -26,8 +26,9 @@ from .build_contract_crosslinks import (
 )
 from .change_specs import summary as proposal_summary
 from .chunk_ids import chunk_id_for, parse_chunk_id
+from .declaration_search import label_key
 from .intent import task_matches, temporal_logo
-from .markdown_search import best_line, body_match, body_terms
+from .markdown_search import MAX_PROXIMITY, best_line, body_match, body_terms
 from .trust_metadata import trust_rank
 from .symbol_review import review_summary
 
@@ -572,10 +573,11 @@ def _current_source(workspace: Path, doc: dict, local: dict) -> bool:
         return False
 
 
-def _linked_declaration(workspace, doc, by_id, local_by_id, terms, matched, allowed=None):
-    """Use a single current annotation as a hint, never as contract text."""
+def _linked_declaration(workspace, doc, by_id, local_by_id, terms, matched, query_key, allowed=None):
+    """Pick the strongest current declaration. Never sum over fields or anchors."""
     if doc.get("kind") != "contract" or len(terms) < 2:
-        return None
+        return None, 0, False
+    best_symbol, best_score = None, 0
     for aid in doc.get("code_anchors", []):
         local = local_by_id.get(aid, {})
         fields = local.get("declaration_terms")
@@ -583,21 +585,40 @@ def _linked_declaration(workspace, doc, by_id, local_by_id, terms, matched, allo
         if not fields or not anchor or anchor.get("kind") != "code_anchor":
             continue
         symbol = anchor["symbol"]
+        shared = (len(anchor.get("related_doc_ids", [])) > 1
+                  and symbol not in preferred_symbols_from_doc(doc))
+        score = 0
         for field in fields:
             overlap = terms.intersection(field.split())
             if len(overlap) < 2:
                 continue
             # A shared controller may be mentioned incidentally. For inferred
             # links, corroborate the subject in both the contract and symbol.
-            if (len(anchor.get("related_doc_ids", [])) > 1
-                    and symbol not in preferred_symbols_from_doc(doc)
-                    and not (overlap & matched & body_terms(" ".join(_camel_case_parts(symbol))))):
-                continue
-            if allowed is not None and not allowed(anchor):
-                continue
-            if _current_source(workspace, anchor, local):
-                return symbol
-    return None
+            weight = DECLARATION_BOOST
+            if shared:
+                if not (overlap & matched & body_terms(" ".join(_camel_case_parts(symbol)))):
+                    continue
+                # Discount unsupported qualifiers when the document only
+                # repeats terms already supplied by the shared declaration.
+                if matched <= overlap:
+                    weight = max(1, weight * len(overlap) // len(terms))
+            score = max(score, weight)
+        if not score:
+            continue
+        # Require a local or explicit link before a shared name can promote
+        # a contract over the documents of the declaring repository.
+        exact = (query_key in local.get("declaration_label_keys", ())
+                 and (not shared or doc.get("repo") == anchor.get("repo")))
+        if not exact and score <= best_score:
+            continue
+        if allowed is not None and not allowed(anchor):
+            continue
+        if not _current_source(workspace, anchor, local):
+            continue
+        if exact:
+            return symbol, score, True
+        best_symbol, best_score = symbol, score
+    return best_symbol, best_score, False
 
 
 def search_documents(
@@ -636,6 +657,7 @@ def search_documents(
         terms = body_terms(" ".join(useful))
         if len(tokens) > 1 and useful:
             tokens = list(dict.fromkeys(useful))
+    query_key = label_key(query) if len(terms) >= 2 else None
     repo_filters, kind_filters = normalize_repo_kind_filters(repo, kind)
 
     listing = not tokens and not gap_exact and not symbol_exact
@@ -669,6 +691,7 @@ def search_documents(
             sc += BODY_TERM_BOOST * min(4, len(matched))
             # The existing term sets narrow the work to multi-term matches.
             # Reuse the winning passage so a different excerpt cannot be cited.
+            nearby = 0
             if len(matched) >= 2:
                 if suggestion_filter is not None and not suggestion_filter(doc):
                     continue
@@ -676,12 +699,14 @@ def search_documents(
                     _iter_chunk_rows(workspace, local_by_id, doc["id"]), tokens, matched, sections,
                     basename=Path(doc["path"]).name, query_size=len(terms),
                 )
-                sc += BODY_TERM_BOOST * nearby
                 passages[doc["id"]] = rows[:3], snippet
-            declaration = _linked_declaration(workspace, doc, by_id, local_by_id, terms, matched,
-                                             allowed=suggestion_filter)
+            declaration, weight, exact = _linked_declaration(
+                workspace, doc, by_id, local_by_id, terms, matched, query_key, allowed=suggestion_filter
+            )
+            # Count the phrase once, even if repeated verbatim in the document.
+            sc += BODY_TERM_BOOST * (MAX_PROXIMITY if exact else nearby)
             if declaration:
-                sc += DECLARATION_BOOST
+                sc += weight
                 if not matched:
                     matched = body_terms(declaration)
         if sc <= 0:

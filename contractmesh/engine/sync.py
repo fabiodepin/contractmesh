@@ -41,8 +41,8 @@ def fingerprint(workspace: Path) -> str:
     if errors:
         raise ValueError("\n".join(errors))
     policy = load_index_policy(workspace, manifest)
-    # Rebuild once for navigation labels and linked declaration vocabulary.
-    digest = hashlib.sha256(b"contractmesh-sync-v23")
+    # Rebuild once to distinguish complete declaration labels from word matches.
+    digest = hashlib.sha256(b"contractmesh-sync-v24")
 
     def record(path: Path) -> None:
         info = path.stat()

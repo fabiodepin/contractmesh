@@ -141,10 +141,17 @@ For example, "harbor permits" can recover a contract that references
 `HarborController` even if only the annotation uses that phrase. These terms
 stay in the local index. Check the contract itself for the decision and its status.
 
+An entire OpenAPI name or title matching the request gets the same weight
+as an adjacent phrase, counted once. Case, accents and spacing may vary.
+Word order, punctuation and extra words matter. A description alone can
+support a keyword match. When several documents reference a declaration,
+an inferred link from another repository gets no exact-name bonus.
+
 For short requests, search gives more weight to distinct terms found within
 four words on one line or in one table cell. A request for "harbor permits"
-can match a route like `/permits/harbor`. The strongest passage supplies
-the excerpt. Repeating a phrase does not multiply its weight.
+can match a route like `/permits/harbor` or the identifier `harbor_permits`.
+Parts of that identifier can match each other, but proximity stops at the
+identifier boundary. Repeating a phrase does not multiply its weight.
 
 Preflight lists up to eight suggestions in addition to the applicable rules.
 It skips contracts already required for review, paths outside the index policy,

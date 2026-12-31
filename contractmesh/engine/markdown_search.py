@@ -8,13 +8,13 @@ from collections import deque
 from .spec_extraction import visible_lines
 
 
-def _fold(text: str) -> str:
+def fold_text(text: str) -> str:
     folded = unicodedata.normalize("NFKD", text.casefold())
     return "".join(c for c in folded if not unicodedata.combining(c))
 
 
 def body_terms(text: str) -> set[str]:
-    return {t for t in re.findall(r"[^\W_]+", _fold(text)) if 3 <= len(t) <= 64 and not t.isdigit()}
+    return {t for t in re.findall(r"[^\W_]+", fold_text(text)) if 3 <= len(t) <= 64 and not t.isdigit()}
 
 
 def _lines(text: str):
@@ -52,18 +52,36 @@ def body_match(local: dict, query: set[str]) -> tuple[set[str], set[str]]:
     return matched, labels
 
 
-_WORD_OR_BREAK = re.compile(r"(?P<boundary>\||[.!?;](?=\s))|(?:[^\W_]|[\u0300-\u036f])+")
+_WORD = re.compile(r"(?:[^\W_]|[\u0300-\u036f])+")
+_WORD_OR_BREAK = re.compile(
+    rf"(?P<boundary>\||[.!?;](?=\s))|(?P<identifier>{_WORD.pattern}(?:_+{_WORD.pattern})+)|{_WORD.pattern}"
+)
+_WINDOW = 4
+MAX_PROXIMITY = 2 * (_WINDOW - 1)
+
+
+def _proximity_tokens(line: str):
+    """Keep identifier parts searchable together, isolated from surrounding prose."""
+    for token in _WORD_OR_BREAK.finditer(line):
+        if token.lastgroup == "identifier":
+            yield None
+            yield from _WORD.finditer(line, token.start(), token.end())
+            yield None
+        elif token.lastgroup == "boundary":
+            yield None
+        else:
+            yield token
 
 
 def _proximity(line: str, matches: set[str], query_size: int) -> tuple[int, str]:
     """Best group of distinct terms in four words, in either order. Never sum repeats."""
-    recent = deque(maxlen=3)
+    recent = deque(maxlen=_WINDOW - 1)
     best, excerpt = 0, line
-    for token in _WORD_OR_BREAK.finditer(line):
-        if token.lastgroup == "boundary":
+    for token in _proximity_tokens(line):
+        if token is None:
             recent.clear()
             continue
-        word = _fold(token[0])
+        word = fold_text(token[0])
         if word in matches:
             seen = {word}
             for distance, (other, start) in enumerate(reversed(recent), 1):
@@ -72,8 +90,9 @@ def _proximity(line: str, matches: set[str], query_size: int) -> tuple[int, str]
                 seen.add(other)
                 gaps = distance + 1 - len(seen)
                 # A complete match scores 2–6. Scale partial groups by coverage.
-                strength = (3 - gaps) * 2 if len(seen) == query_size else max(
-                    1, (3 - gaps) * len(seen) // query_size
+                compactness = _WINDOW - 1 - gaps
+                strength = compactness * 2 if len(seen) == query_size else max(
+                    1, compactness * len(seen) // query_size
                 )
                 if strength > best:
                     best = strength

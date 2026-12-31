@@ -104,6 +104,88 @@ public class HarborController {
         self.sync()
         self.assertFalse(self.contracts("área oculta"))
 
+    def test_exact_labels_preserve_order_but_ignore_accents_case_and_spacing(self):
+        self.write(CONTROLLER, IMPORT + """
+@Tag(name = "Entrada marítima", description = "Controle portuário")
+public class HarborController {}
+""")
+        self.sync()
+
+        def score(query):
+            return self.contracts(query)[CONTRACT].score
+
+        exact = score("Entrada marítima")
+        self.assertEqual(exact, score("  ENTRADA   maritima  "))
+        self.assertEqual(exact, score("Entrada mari\u0301tima"))
+        for query in ("marítima entrada", "entrada_marítima", "entrada marítima extra",
+                      "entrada de marítima", "entrada marítima marítima", "controle portuário"):
+            self.assertLess(score(query), exact, query)
+        self.assertNotIn("declaration_label_keys", json.dumps(self.args[1]))
+        keys, = [d["declaration_label_keys"] for d in self.args[2].values() if "declaration_label_keys" in d]
+        self.assertEqual(len(keys), 1)
+        self.assertRegex(keys[0], r"^[a-f0-9]{64}$")
+        self.assertNotIn("Entrada marítima", json.dumps(self.args[2], ensure_ascii=False))
+        for d in self.args[2].values():
+            d.pop("declaration_label_keys", None)
+        # Older indexes have unordered term sets, never evidence of an exact label.
+        self.assertLess(score("Entrada marítima"), exact)
+        self.assertEqual(score("Entrada marítima"), score("marítima entrada"))
+
+    def test_exact_match_beats_earlier_partial_anchor_without_stacking(self):
+        self.write(CONTRACT, """---
+related_anchors:
+  - HarborController
+  - BoatRecord
+---
+# Routes
+""")
+        self.write(CONTROLLER, IMPORT + '@Tag(name = "Frota pesqueira regional")\nclass HarborController {}')
+        path = "src/domain/BoatRecord.java"
+        self.write(path, '@io.swagger.v3.oas.annotations.media.Schema(title = "Frota pesqueira")\n'
+                         'public record BoatRecord(String id) {}')
+        self.sync()
+        q = "frota pesqueira"
+        score = self.contracts(q)[CONTRACT].score
+        self.assertGreater(score, self.contracts("pesqueira frota")[CONTRACT].score)
+        self.write(CONTROLLER, IMPORT + '@Tag(name = "Frota pesqueira")\nclass HarborController {}')
+        self.sync()
+        self.assertEqual(score, self.contracts(q)[CONTRACT].score)
+        self.write(path, "public record BoatRecord(String id) {}")
+        self.write(CONTROLLER, IMPORT + '@Tag(description = "Frota pesqueira")\nclass HarborController {}')
+        self.assertFalse(self.contracts(q))
+        self.sync()
+        self.assertLess(self.contracts(q)[CONTRACT].score, score)
+
+    def test_exact_label_promotes_only_the_corroborated_contract(self):
+        self.write(CONTROLLER, IMPORT + '@Tag(name = "Harbor access")\npublic class HarborController {}')
+        self.write(CONTRACT, "# Entry\n**Status: Partial**\nHarbor entry uses `HarborController`.\n")
+        self.write("docs/contracts/tickets.md", "# Harbor tickets\nAccess via `harbor_pass`.\n")
+        self.write("docs/contracts/catalog.md", "# Directory\nRelated: `HarborController`.\n")
+        self.sync()
+        hits = self.contracts("harbor access")
+        self.assertEqual(next(iter(hits)), CONTRACT)
+        self.assertNotIn("docs/contracts/catalog.md", hits)
+        self.assertEqual(hits[CONTRACT].trust_level, "partial")
+        self.assertLess(self.contracts("harbor access tickets")[CONTRACT].score,
+                        self.contracts("access harbor")[CONTRACT].score)
+        self.assertEqual(next(iter(self.contracts("harbor access tickets"))), "docs/contracts/tickets.md")
+
+    def test_shared_label_in_another_repo_requires_an_explicit_link(self):
+        self.write("contractmesh.yml", CONFIG.replace("path: .\n    name: demo", "path: api\n    name: api")
+                   .replace("src/**", "api/**"))
+        self.write("api/" + CONTROLLER, IMPORT + '@Tag(name = "Harbor access")\nclass HarborController {}')
+        body = "# Routes\nHarbor entry uses `HarborController`.\n"
+        self.write("api/" + CONTRACT, body)
+        self.write(CONTRACT, body)
+        self.sync()
+        direct = self.contracts("harbor access")
+        reversed_terms = self.contracts("access harbor")
+        self.assertGreater(direct["api/" + CONTRACT].score, reversed_terms["api/" + CONTRACT].score)
+        self.assertEqual(direct[CONTRACT].score, reversed_terms[CONTRACT].score)
+        self.write(CONTRACT, "---\nrelated_anchors:\n  - HarborController\n---\n" + body)
+        self.sync()
+        self.assertGreater(self.contracts("harbor access")[CONTRACT].score, direct[CONTRACT].score)
+
     def test_specific_contract_survives_eight_competing_directories(self):
         self.write(CONTROLLER, IMPORT + '@Tag(name = "Harbor permits")\nclass HarborController {}')
         self.write(CONTRACT, "# Routes\n**Status: Partial**\nHarbor checks use `HarborController`.\n")

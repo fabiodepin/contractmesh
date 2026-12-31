@@ -167,6 +167,26 @@ exemploinvisivel
         self.assertEqual(len(hits), len(cases) + 1)
         self.assertEqual(len({h.score for h in hits}), 1)
 
+    def test_proximity_does_not_cross_identifier_boundaries(self):
+        for name, line in {
+            "left": "Reserva com `maritima_externa`",
+            "right": "`externa_maritima` para reserva",
+            "between": "reserva_nautica maritima_externa",
+            "apart": "Reserva. Marítima",
+            "inside": "RESERVA_MARITIMA",
+            "route": "/maritima/reserva",
+            "phrase": "Reserva marítima",
+        }.items():
+            self.write(f"docs/{name}.md", "# Catálogo\n" + line)
+        self.sync()
+        scores = {Path(h.path).stem: h.score for h in self.search("reserva marítima")}
+        for name in ("left", "right", "between"):
+            self.assertEqual(scores[name], scores["apart"])
+        for name in ("inside", "route", "phrase"):
+            self.assertEqual(scores[name], scores["phrase"])
+            self.assertGreater(scores[name], scores["apart"])
+        self.assertEqual(self.search("maritima_externa")[0].score, self.search("maritima externa")[0].score)
+
     def test_supporting_phrase_late_in_a_long_row_survives_budget(self):
         self.write("docs/long.md", "# Rotas\n" + "detalhes " * 45 + "cais de saída")
         self.sync()
