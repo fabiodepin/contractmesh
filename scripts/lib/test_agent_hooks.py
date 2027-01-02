@@ -59,6 +59,31 @@ class AgentHookTests(unittest.TestCase):
         self.assertEqual(json.loads(self.receipt.read_text())["baseline"], review["baseline"])
         self.assertEqual(self.send(self.edit), {})
 
+    def test_new_path_obligation_is_advisory_and_delivered_once(self):
+        config = self.root / "contractmesh.yml"
+        config.write_text(config.read_text().replace("  include:", "  include:\n    - src/**"))
+        sidecar = self.root / "docs/contracts/UI-001.obligations.yml"
+        sidecar.write_text("""obligations:
+  - id: shell
+    revision: 1
+    applies_when:
+      paths:
+        - src/ui/**
+    check:
+      type: reference
+      requires:
+        - src/Shell.tsx
+    severity: block
+""")
+        self.send(dict(self.prompt, prompt="Add a page"))
+        edit = dict(self.edit, tool_input={"command": self.edit["tool_input"]["command"].replace(
+            "README.md", "src/ui/Page.tsx")})
+        output = self.send(edit)
+        self.assertNotIn("permissionDecision", output)
+        self.assertIn("UI-001.shell", output["additionalContext"])
+        self.assertIn("src/Shell.tsx", output["additionalContext"])
+        self.assertEqual(self.send(edit), {})
+
     def test_path_discovered_late_pauses_once_and_keeps_credentials_private(self):
         initial = self.send(dict(self.prompt, prompt="private-request-token"))
         self.assertNotIn(RULE, initial["additionalContext"])

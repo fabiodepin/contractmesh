@@ -853,12 +853,20 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 
 def _validate_workspace_docs(workspace: Path) -> list[str]:
+    from contractmesh.engine.obligations.errors import CompletionCheckError
+    from contractmesh.engine.obligations.registry_loader import load_obligation_registry
+
     errors: list[str] = []
     try:
         manifest = load_workspace_manifest(workspace)
     except FileNotFoundError as exc:
         return [str(exc)]
     errors.extend(validate_manifest(workspace, manifest))
+    if not errors:
+        try:
+            load_obligation_registry(workspace, manifest)
+        except (CompletionCheckError, ValueError) as exc:
+            errors.append(str(exc))
     layout = workspace_layout(workspace)
     if not layout.manifest_path.is_file():
         errors.append("index missing; run: contractmesh index")

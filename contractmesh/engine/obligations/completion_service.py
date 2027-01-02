@@ -47,12 +47,8 @@ def compute_completion_check(
         return exc.as_dict()
 
     try:
+        registry = load_obligation_registry(root, policy=policy)
         state = load_workspace_state(root, policy=policy)
-    except CompletionCheckError as exc:
-        return exc.as_dict()
-
-    try:
-        registry = load_obligation_registry(root)
     except CompletionCheckError as exc:
         return exc.as_dict()
 

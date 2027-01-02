@@ -10,6 +10,7 @@ from pathlib import Path
 from .index_policy import load_index_policy
 from .intent import _section, checked_file, digest, intent_context, load_decision
 from .intent_review import decision_baseline, review_intent
+from .obligations.applicability import obligation_line
 from .obligations.paths import normalize_paths_changed
 from .preflight_change import preflight_change
 from .workspace_paths import workspace_layout
@@ -37,6 +38,8 @@ def _brief(value, limit):
 
 
 def _references(details):
+    for rule in details.get("obligations", []):
+        yield rule["source"], obligation_line(rule)
     seen = set()
     for field, label in (("contracts", "Related contract"), ("adrs", "Related ADR"),
                          ("known_gaps", "Known gap"), ("test_anchors", "Related test")):
@@ -227,6 +230,9 @@ class HookTurn:
                                 "Check the scope manually before editing.", True)
             packet, error = preflight_change(self.workspace, *load_index(self.workspace), paths=list(paths))
             if error:
+                if "obligation" in error.lower():
+                    return Guidance("ContractMesh: check the obligation configuration with contractmesh check "
+                                    "before editing.", True)
                 return Guidance(REFRESH, True)
             details = packet["details"]
             intent = details.get("intent", {"versions": {}})

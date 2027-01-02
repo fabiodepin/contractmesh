@@ -2141,6 +2141,28 @@ sections:
         self.assertEqual((review["contract_id"], review["section"]), ("APP-CONTRACT-001", "4"))
         self.assertEqual(report["status"], "review")
 
+    def test_blocking_reference_cannot_be_faked_by_comments_or_examples(self):
+        for value in ('/*\nimport { Shell } from "../Shell";\n*/',
+                      'const example = `\nimport "../Shell";\n`;'):
+            self.write(PAGE, value + "\nexport const Page = 2;\n")
+            self.commit()
+            code, output = self.cli("--json")
+            self.assertEqual(code, 1)
+            self.assertEqual(json.loads(output)["status"], "blocked")
+
+    def test_invalid_destination_obligation_fails_the_job(self):
+        self.git("checkout", "-q", "main")
+        self.write(SIDECAR, OBLIGATION.replace("severity: block", "severity: blok"))
+        self.commit()
+        self.git("checkout", "-q", "feature")
+        self.write(PAGE, "export const Page = 2;\n")
+        self.commit()
+        code, output = self.cli("--json")
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(output)["status"], "error")
+        self.assertIn("severity", output)
+        self.assertIn(SIDECAR, output)
+
     def test_removed_obligation_cannot_disable_the_block(self):
         self.write(PAGE, "export const Page = 2;\n")
         (self.root / SIDECAR).unlink()

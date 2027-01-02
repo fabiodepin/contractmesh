@@ -242,7 +242,7 @@ def _evaluate(workspace: Path, snapshot: Snapshot, fail_on_conflict: bool,
               agent_root: Path | None = None, feedback: dict | None = None, agent_page: int = 1) -> dict:
     config = load_workspace_manifest(workspace)
     policy = load_index_policy(workspace, config)
-    registry = load_obligation_registry(workspace / snapshot.prefix, config)
+    registry = load_obligation_registry(workspace / snapshot.prefix, config, policy=policy)
     # Obligations in an independent service repository use service-relative paths.
     paths = [p.removeprefix(snapshot.prefix) for p in snapshot.changed]
     state = WorkspaceState(files={})

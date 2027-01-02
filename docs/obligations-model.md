@@ -1,9 +1,18 @@
 # Contract obligations and completion verification
 
-Call `preflight_change` before editing to find relevant contracts, evidence
-and risks. After implementation, call `completion_check` with the changed
-paths. The result shows which obligations applied and what the engine could
-verify.
+Before editing, include the files you expect to touch in
+`preflight_change(paths=["src/pages/UserPage.tsx"])` or run
+`contractmesh intent --path src/pages/UserPage.tsx`. The file can be new.
+For the example below, the agent learns that the page needs a reference to
+`src/components/AppShell.tsx` while it can still adjust the plan.
+
+The card summarizes the rules. Each entry in `details.obligations` includes
+the source file, contract ID, revision, matching paths, severity, evidence
+mode and required references. If the task starts without paths, repeat
+preflight when you know them. Only explicit path matches trigger this preview.
+
+After implementation, call `completion_check` with the changed paths. It
+uses the same scope matcher and evaluates the available evidence.
 
 [Pull request checks](pull-requests.md) run the same engine on committed
 files and use the destination branch's obligations. The MCP tool evaluates
@@ -136,19 +145,28 @@ Deterministic scope only:
 
 No subjective triggers (“when UX changes”).
 
-### `check.type` — v1 (structural only)
+### Validate the configuration
 
-First version supports **objective** checks only:
+Run `contractmesh check` after syncing. Each obligation needs an ID, a
+nonempty `applies_when.paths` scope and a `check` with `type: reference`
+and at least one path in `requires`. Use workspace-relative paths and the
+block lists shown above. Defaults are revision 1, `warn` and `structural`.
+Use distinct IDs and positive revisions. Reserve `block` for structural
+evidence. Duplicate keys, invalid severity or evidence mode, unsupported
+checks and empty lists are errors.
 
-| Type | Meaning |
-| --- | --- |
-| `reference` | Changed file has a **structural** TypeScript/TSX import that resolves to a required path (v0: `typescript_import` collector — `import`/`export ... from` statements only; not free-text grep) |
-| `test_exists` | A test matching a pattern exists for the changed area |
-| `symbol_touched` | A required symbol appears in the change set |
-| `file_exists` | A required file exists at a path |
-| `route_reference` | Route registration references expected shell/router |
+An invalid definition stops the workspace check and path preflight.
+`completion_check` returns `registry_invalid`. A PR with invalid destination
+rules exits with code 2. Fix the indicated sidecar and rerun the check.
 
-Semantic checks (`evidence_mode: semantic`) are **deferred** past v1.
+### What a reference establishes
+
+The current collector recognizes static JS/TS imports and re-exports,
+including type-only and side-effect imports. It resolves relative paths
+and the `@/` alias for `src/`. It ignores comments and example text in
+strings. Dynamic imports are outside its scope. A reference can exist even
+when a component is unused. Keep a rendering test for behavior such as
+whether the user actually sees the shared shell.
 
 ### `severity`
 
@@ -351,8 +369,8 @@ The MCP handler must be a **dumb transport** layer over the engine:
 ```text
 paths_changed[]
   → validate_paths_allowed (IndexPolicy)
-  → load_workspace_state (IndexPolicy-scoped snapshot)
   → load obligation registry
+  → load_workspace_state (IndexPolicy-scoped snapshot)
   → completion_check(paths, registry, workspace, policy)
   → serialize CompletionResult.as_dict()
 ```

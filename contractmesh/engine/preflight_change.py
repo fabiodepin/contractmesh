@@ -24,6 +24,9 @@ from .documentation_impact import (
 from .index_policy import load_index_policy
 from .intent import indexed_scope
 from .markdown_search import body_terms
+from .obligations.applicability import obligation_line, preview_obligations
+from .obligations.errors import CompletionCheckError
+from .obligations.registry_loader import load_obligation_registry
 from .workspace_manifest import load_workspace_manifest
 from .workspace_search import (
     PROSE_STOPWORDS,
@@ -603,7 +606,6 @@ def _validate_paths_for_preflight(workspace: Path, paths: list[str]) -> str | No
     if not paths:
         return None
     try:
-        from contractmesh.engine.obligations.errors import CompletionCheckError
         from contractmesh.engine.obligations.paths import validate_paths_allowed
 
         policy = load_index_policy(workspace)
@@ -659,6 +661,16 @@ def preflight_change(
 
     path_docs, symbol_inputs = indexed_scope(manifest, path_inputs, symbol_inputs)
     path_contracts = [_contract_ref_from_doc(d) for d in path_docs if d.get("kind") == "contract"]
+    obligations = []
+    if path_inputs:
+        try:
+            obligations = preview_obligations(path_inputs, load_obligation_registry(workspace))
+        except (CompletionCheckError, ValueError, OSError) as exc:
+            return {}, str(exc)
+        if obligations:
+            ids = sorted({rule["contract_id"] for rule in obligations if rule["contract_id"]})
+            linked, _ = _contracts_for_external_ids(manifest, ids)
+            path_contracts.extend(linked)
     path_adrs = [_doc_ref(d) for d in path_docs if d.get("kind") == "adr"]
     path_gap_docs = [_doc_ref(d) for d in path_docs if d.get("kind") == "known_gaps"]
     path_anchors = [
@@ -881,6 +893,8 @@ def preflight_change(
     why = _why_summary(contracts=contracts, adrs=adrs, gap_ids=gap_ids, class_symbol=why_symbol)
     if intent and any(rule["required_review"] for rule in intent["rules"]):
         why = "requested work matches a configured decision scope"
+    elif obligations:
+        why = "planned paths match configured contract obligations"
     elif task and not contracts and not class_symbol:
         why = "task only, no confirmed scope match"
     review = _review_labels(contracts, gap_ids)
@@ -938,6 +952,7 @@ def preflight_change(
             agent_policy["documentation_enforcement"] = doc_impact.get("enforcement")
 
     docs_lines = documentation_impact_card_lines(doc_impact)
+    docs_lines.extend(obligation_line(rule) for rule in obligations)
     if intent:
         if task or category:
             agent_policy["planning"] = (
@@ -975,6 +990,7 @@ def preflight_change(
         "symbol": symbol_inputs[0] if symbol_inputs else None,
         "symbols": symbol_inputs,
         "paths": path_inputs,
+        "obligations": obligations,
         "contract_ids": contract_id_inputs,
         "class_symbol": class_symbol,
         "method": method,

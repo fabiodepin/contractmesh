@@ -50,3 +50,28 @@ def resolve_applicable_obligations(
 
     applicable.sort(key=lambda item: item[0].normalized_id())
     return applicable
+
+
+def preview_obligations(paths: Iterable[str], registry: ObligationRegistry) -> list[dict]:
+    """Describe applicable rules without reading or evaluating the proposed files."""
+    return [
+        {
+            "id": rule.normalized_id(),
+            "contract_id": rule.contract_id,
+            "revision": rule.revision,
+            "source": rule.source,
+            "summary": rule.summary,
+            "severity": rule.severity,
+            "evidence_mode": rule.evidence_mode,
+            "matched_paths": list(matched),
+            "check": {"type": rule.check.type, "requires": list(rule.check.requires)},
+        }
+        for rule, matched in resolve_applicable_obligations(paths, registry)
+    ]
+
+
+def obligation_line(rule: dict) -> str:
+    scope = ", ".join(rule["matched_paths"])
+    required = ", ".join(rule["check"]["requires"])
+    return (f"Obligation {rule['id']} v{rule['revision']} ({rule['severity']}, {rule['evidence_mode']}, "
+            f"{rule['source']}) for {scope}: {rule['summary']} Required references: {required}")

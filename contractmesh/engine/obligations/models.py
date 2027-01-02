@@ -3,9 +3,15 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
+
+from contractmesh.engine.index_policy import _glob_to_regex
+
+from .errors import CompletionCheckError
+from .paths import normalize_relative_path
 
 Severity = Literal["info", "warn", "block"]
 EvidenceMode = Literal["structural", "semantic", "human"]
@@ -24,17 +30,39 @@ TRUST_LEVEL_IMPLEMENTATION = "implementation"
 COLLECTOR_TYPESCRIPT_IMPORT = "typescript_import"
 
 
+def _paths(value: Any, field_name: str) -> tuple[str, ...]:
+    """Keep the single-path shorthand, but never coerce empty or malformed scopes."""
+    items = [value] if isinstance(value, str) else value
+    if not isinstance(items, (list, tuple)) or not items:
+        raise ValueError(f"{field_name} must contain at least one path")
+    paths = []
+    for item in items:
+        if not isinstance(item, str) or item.strip().startswith(("[", "{")):
+            raise ValueError(f"{field_name} expects paths in a YAML block list")
+        try:
+            paths.append(normalize_relative_path(item))
+        except CompletionCheckError as exc:
+            raise ValueError(f"{field_name}: {exc.message}") from exc
+    return tuple(paths)
+
+
 @dataclass(frozen=True)
 class ReferenceCheck:
     type: Literal["reference"] = "reference"
     requires: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        if self.type != "reference":
+            raise ValueError("check.type must be reference")
+        object.__setattr__(self, "requires", _paths(self.requires, "check.requires"))
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ReferenceCheck:
-        requires = data.get("requires") or []
-        if isinstance(requires, str):
-            requires = [requires]
-        return cls(requires=tuple(str(r).replace("\\", "/") for r in requires))
+        if not isinstance(data, dict) or data.get("type") != "reference":
+            raise ValueError("check.type must be reference")
+        if set(data) - {"type", "requires"}:
+            raise ValueError("check supports only type and requires")
+        return cls(requires=data.get("requires", ()))
 
 
 @dataclass(frozen=True)
@@ -47,6 +75,26 @@ class Obligation:
     evidence_mode: EvidenceMode = "structural"
     contract_id: str | None = None
     summary: str = ""
+    source: str = ""
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or not self.id.strip():
+            raise ValueError("id must be a non-empty string")
+        if type(self.revision) is not int or self.revision < 1:
+            raise ValueError("revision must be a positive integer")
+        if self.severity not in get_args(Severity):
+            raise ValueError("severity must be info, warn or block")
+        if self.evidence_mode not in get_args(EvidenceMode):
+            raise ValueError("evidence_mode must be structural, human or semantic")
+        if self.evidence_mode != "structural" and self.severity == "block":
+            raise ValueError("severity block requires structural evidence_mode")
+        paths = _paths(self.applies_when_paths, "applies_when.paths")
+        for pattern in paths:
+            try:
+                _glob_to_regex(pattern)
+            except re.error as exc:
+                raise ValueError("applies_when.paths contains an invalid pattern") from exc
+        object.__setattr__(self, "applies_when_paths", paths)
 
     @property
     def slug(self) -> str:

@@ -6,6 +6,12 @@ run `contractmesh sync` and `contractmesh check`, and try
 for the decisions that should require review. Search suggestions alone
 do not trigger the guard.
 
+When you know the planned files, pass them to `preflight_change` or run
+`contractmesh intent --path src/pages/UserPage.tsx`. Path-aware hooks can
+also surface [applicable obligations](obligations-model.md) as advisory
+context. A rule with severity `block` is evaluated at completion and PR
+review. Its presence alone never pauses an edit.
+
 ## Preview project hooks
 
 Use a persistent CLI installation on a POSIX system. Run just the command

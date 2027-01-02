@@ -14,6 +14,10 @@
   Label pauses with `agent-hooks feedback`. No remote collection.
 - Export a Spec Kit extension or a companion skill for use with Superpowers.
   Review each integration before enabling it.
+- Preview applicable contract obligations for planned paths in the CLI,
+  MCP preflight and supported editor hooks, including files yet to be created.
+- Static reference checks ignore imports inside comments and string examples.
+  The check establishes a reference. Use a test to verify runtime behavior.
 
 ### Upgrade
 
@@ -21,6 +25,9 @@ Run `pipx upgrade contractmesh`, refresh with `contractmesh sync --force`
 and `contractmesh check`, then restart the MCP client. Existing projects
 keep their current settings. Refresh any preview Codex configuration to
 include the post-tool event. No client hooks are installed on upgrade.
+If you use `*.obligations.yml`, review [the supported format](docs/obligations-model.md).
+The workspace check now reports malformed rules, including empty reference
+lists and invalid severities. Correct them before running a PR check.
 
 ## v0.6.1
 

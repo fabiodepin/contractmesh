@@ -4,10 +4,15 @@
 from __future__ import annotations
 
 import inspect
+import io
 import json
+import shutil
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
+from contractmesh.cli.main import main
 from contractmesh.engine.index_policy import load_index_policy
 from contractmesh.engine.obligations import (
     CompletionCheckError,
@@ -15,12 +20,16 @@ from contractmesh.engine.obligations import (
     WorkspaceState,
     aggregate_completion_result,
     completion_check,
+    compute_completion_check,
     evaluate_obligation,
     load_workspace_state,
     resolve_applicable_obligations,
     validate_paths_allowed,
 )
 from contractmesh.engine.obligations.models import COLLECTOR_TYPESCRIPT_IMPORT, Obligation, ReferenceCheck
+from contractmesh.engine.preflight_change import preflight_change
+from contractmesh.engine.sync import sync_index
+from contractmesh.engine.workspace_search import load_index
 from contractmesh.paths import repo_root
 
 FIXTURE = repo_root() / "tests" / "fixtures" / "obligations-workspace"
@@ -37,6 +46,117 @@ class TestObligationsEngine(unittest.TestCase):
             contract_id="FE-UI-SHELL-001",
         )
         cls.v0_registry = ObligationRegistry.fe_ui_shell_v0()
+
+    def test_only_real_static_references_count(self):
+        page = "src/pages/UserPage.tsx"
+        statement = 'import { AppShell } from "../components/AppShell";'
+        for text, status in (
+            ("/*\n" + statement + "\n*/", "failed"),
+            ("const example = `\n" + statement + "\n`;", "failed"),
+            ("const example = `${`\n" + statement + "\n`}`;", "failed"),
+            ("const example = `\n" + statement, "unresolved"),
+            ("/*\n" + statement, "unresolved"),
+            ("const example = `${{name: '`'}.name}`;\n" + statement, "passed"),
+            ("const example = `escaped \\`\n" + statement + "\n`;", "failed"),
+            ("// " + statement, "failed"),
+            ('/*\nexport * from "@/components/AppShell";\n*/', "failed"),
+            ('const s = `\nimport "@/components/AppShell";\n`;', "failed"),
+            ("/* example */ " + statement, "passed"),
+            ('import { /* label */ AppShell } from "@/components/AppShell";', "passed"),
+            ('import "../components/AppShell"; // setup', "passed"),
+            ('import type { AppShell } from "@/components/AppShell";', "passed"),
+            ('export { AppShell } from "@/components/AppShell";', "passed"),
+        ):
+            with self.subTest(text=text):
+                state = WorkspaceState(files={**self.workspace.files, page: text})
+                result = completion_check([page], registry=self.registry, workspace=state)
+                self.assertEqual(result.obligations[0].status, status)
+
+    def test_invalid_sidecars_fail_workspace_check_completion_and_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            shutil.copytree(FIXTURE, root, dirs_exist_ok=True)
+            sidecar = root / SIDECAR.relative_to(FIXTURE)
+            original = sidecar.read_text()
+            sync_index(root, quiet=True)
+            index = load_index(root)
+            for field, before, after in (
+                ("severity", "severity: warn", "severity: blok"),
+                ("severity", "severity: warn", "severity: block\n    severity: warn"),
+                ("evidence_mode", "structural", "structrual"),
+                ("requires", "      requires:\n        - src/components/AppShell.tsx", ""),
+                ("requires", "- src/components/AppShell.tsx", '- " "'),
+                ("requires", "src/components/AppShell.tsx", "../outside.ts"),
+                ("paths", "- src/pages/**", '- ""'),
+                ("paths", "src/pages/**", "src/[z-a]/**"),
+                ("type", "type: reference", "type: unknown"),
+                ("check", "check:", "check: invalid"),
+                ("revision", "revision: 1", "revision: 0"),
+                ("id", "id: use-shared-shell", 'id: ""'),
+            ):
+                with self.subTest(field=field, after=after):
+                    sidecar.write_text(original.replace(before, after))
+                    out = io.StringIO()
+                    with redirect_stdout(out):
+                        self.assertEqual(main(["--workspace", str(root), "check"]), 1)
+                    error = compute_completion_check(root, ["src/pages/UserPage.tsx"])["error"]
+                    self.assertEqual(error["code"], "registry_invalid")
+                    self.assertIn(SIDECAR.name, error["message"])
+                    self.assertIn(field, error["message"])
+                    self.assertIn(error["message"], out.getvalue())
+                    _, pre_error = preflight_change(root, *index, paths=["src/pages/New.tsx"])
+                    self.assertEqual(pre_error, error["message"])
+
+    def test_registry_rejects_duplicate_ids_and_excluded_or_symlinked_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            shutil.copytree(FIXTURE, root, dirs_exist_ok=True)
+            sidecar = root / SIDECAR.relative_to(FIXTURE)
+            original = sidecar.read_text()
+            sidecar.write_text(original + original.split("\n", 1)[1])
+            error = compute_completion_check(root, [])["error"]
+            self.assertIn("duplicate obligation id", error["message"])
+            sidecar.write_text("obligations:\n  - id: never-read\n")
+            ignored = root / ".contractmeshignore"
+            ignored.write_text(sidecar.relative_to(root).as_posix() + "\n")
+            self.assertIn("IndexPolicy", compute_completion_check(root, [])["error"]["message"])
+            ignored.unlink()
+            sidecar.unlink()
+            sidecar.symlink_to(SIDECAR)
+            self.assertIn("symlink", compute_completion_check(root, [])["error"]["message"])
+
+    def test_preflight_matches_future_paths_without_claiming_success(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            shutil.copytree(FIXTURE, root, dirs_exist_ok=True)
+            sidecar = root / SIDECAR.relative_to(FIXTURE)
+            sidecar.write_text(sidecar.read_text().replace("severity: warn", "severity: block  # strict"))
+            (sidecar.parent / "shell.md").write_text(
+                "---\nid: FE-UI-SHELL-001\ntitle: Shared shell\nstatus: confirmed\n"
+                "owner:\n  team: ui\n  service: app\n---\n# Shared shell\n")
+            sync_index(root, quiet=True)
+            index = load_index(root)
+            page = "src/pages/Future.tsx"
+            other = "src/components/Other.tsx"
+            result, error = preflight_change(root, *index, paths=[other, page, page], task="Add a page")
+            self.assertIsNone(error)
+            rule, = result["details"]["obligations"]
+            self.assertEqual(rule["matched_paths"], [page])
+            self.assertEqual(rule["id"], "FE-UI-SHELL-001.use-shared-shell")
+            self.assertEqual(rule["revision"], 1)
+            self.assertEqual(rule["source"], SIDECAR.relative_to(FIXTURE).as_posix())
+            self.assertEqual(rule["severity"], "block")
+            self.assertEqual(rule["check"]["requires"], ["src/components/AppShell.tsx"])
+            self.assertNotIn("status", rule)
+            self.assertIn(rule["id"], result["card"]["text"])
+            self.assertIn("src/components/AppShell.tsx", result["card"]["text"])
+            self.assertTrue(any(c["external_id"] == rule["contract_id"] for c in result["details"]["contracts"]))
+            for args in ({"task": "Add a page"}, {"paths": [other]}):
+                unrelated, error = preflight_change(root, *index, **args)
+                self.assertIsNone(error)
+                self.assertFalse(unrelated["details"].get("obligations"))
+            _, error = preflight_change(root, *index, paths=["private/secret.ts"])
+            self.assertIn("not allowed", error)
 
     def test_empty_paths_returns_passed(self) -> None:
         result = completion_check([], registry=self.v0_registry, workspace=self.workspace)

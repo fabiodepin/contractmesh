@@ -11,8 +11,6 @@ from typing import Any, Iterable
 
 from .models import Obligation, ReferenceCheck
 
-_LIST_ITEM_RE = re.compile(r"^\s*-\s+(.+)$")
-
 
 @dataclass(frozen=True)
 class ObligationRegistry:
@@ -29,10 +27,15 @@ class ObligationRegistry:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], *, contract_id: str | None = None) -> ObligationRegistry:
-        items = data.get("obligations") or []
+        items = data.get("obligations") if isinstance(data, dict) else None
+        if not isinstance(items, list) or not items:
+            raise ValueError("obligations must be a non-empty list")
         obligations: list[Obligation] = []
-        for raw in items:
-            obligations.append(_obligation_from_dict(raw, contract_id=contract_id))
+        for i, raw in enumerate(items):
+            try:
+                obligations.append(_obligation_from_dict(raw, contract_id=contract_id))
+            except ValueError as exc:
+                raise ValueError(f"obligations[{i}].{exc}") from exc
         return cls.from_obligations(obligations)
 
     @classmethod
@@ -70,106 +73,86 @@ def fe_ui_shell_use_shared_shell_v0() -> Obligation:
 
 
 def _obligation_from_dict(raw: dict[str, Any], *, contract_id: str | None) -> Obligation:
-    oid = str(raw["id"])
+    if not isinstance(raw, dict) or not isinstance(raw.get("id"), str) or not raw["id"].strip():
+        raise ValueError("id must be a non-empty string")
+    oid = raw["id"].strip()
     if contract_id and "." not in oid:
         oid = f"{contract_id}.{oid}"
-    applies = raw.get("applies_when") or {}
-    paths = applies.get("paths") or []
-    if isinstance(paths, str):
-        paths = [paths]
-    check_raw = raw.get("check") or {}
-    check_type = check_raw.get("type", "reference")
-    if check_type != "reference":
-        raise ValueError(f"unsupported check type in v0: {check_type!r}")
+    revision = raw.get("revision", 1)
+    if isinstance(revision, str) and revision.isdecimal():
+        revision = int(revision)
+    applies = raw.get("applies_when")
+    if not isinstance(applies, dict) or set(applies) != {"paths"}:
+        raise ValueError("applies_when.paths is the only supported scope and is required")
+    check = ReferenceCheck.from_dict(raw.get("check", {}))
+    if set(raw) - {"id", "revision", "contract_id", "summary", "applies_when", "check", "severity", "evidence_mode"}:
+        raise ValueError("unexpected field in obligation")
     return Obligation(
         id=oid,
-        revision=int(raw.get("revision", 1)),
+        revision=revision,
         contract_id=contract_id or raw.get("contract_id"),
-        applies_when_paths=tuple(str(p).replace("\\", "/") for p in paths),
-        check=ReferenceCheck.from_dict(check_raw),
-        severity=str(raw.get("severity", "warn")),  # type: ignore[arg-type]
-        evidence_mode=str(raw.get("evidence_mode", "structural")),  # type: ignore[arg-type]
+        applies_when_paths=applies["paths"],
+        check=check,
+        severity=raw.get("severity", "warn"),
+        evidence_mode=raw.get("evidence_mode", "structural"),
         summary=str(raw.get("summary", "")),
     )
 
 
 def _parse_obligations_yaml(text: str) -> dict[str, Any]:
-    """Parse obligation sidecars using indentation-scoped key paths."""
+    """Parse the documented block-list format. Reject ambiguous mappings."""
     root: dict[str, Any] = {}
     stack: list[tuple[int, Any]] = [(-1, root)]
-    current_list_item: dict[str, Any] | None = None
-
     for line_no, raw in enumerate(text.splitlines(), start=1):
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-
-        indent = len(raw) - len(raw.lstrip(" "))
         content = raw.strip()
-
+        if not content or content.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
         while len(stack) > 1 and indent <= stack[-1][0]:
             stack.pop()
-            if isinstance(stack[-1][1], dict):
-                current_list_item = None
-
         parent = stack[-1][1]
-
         if content.startswith("- "):
             if not isinstance(parent, list):
                 raise ValueError(f"line {line_no}: list item outside of a list")
-            item_text = content[2:].strip()
-            if ":" in item_text and not item_text.endswith(":"):
-                key, value = item_text.split(":", 1)
-                current_list_item = {key.strip(): _scalar(value.strip())}
-                parent.append(current_list_item)
-                stack.append((indent, current_list_item))
-            else:
-                current_list_item = {}
-                parent.append(current_list_item)
-                stack.append((indent, current_list_item))
-                if item_text.endswith(":"):
-                    key = item_text[:-1].strip()
-                    current_list_item[key] = {}
-                    stack.append((indent + 2, current_list_item[key]))
-                else:
-                    parent[-1] = _scalar(item_text)
-            continue
+            content = content[2:].strip()
+            if parent is not root.get("obligations"):
+                parent.append(_scalar(content))
+                continue
+            item: dict[str, Any] = {}
+            parent.append(item)
+            stack.append((indent, item))
+            parent = item
+            indent += 2
 
-        if content.endswith(":"):
-            key = content[:-1].strip()
-            if isinstance(parent, dict):
-                if key in {"obligations", "paths", "requires"}:
-                    parent[key] = []
-                    stack.append((indent, parent[key]))
-                else:
-                    parent[key] = {}
-                    stack.append((indent, parent[key]))
-            continue
-
-        if ":" not in content:
-            raise ValueError(f"line {line_no}: unsupported syntax: {content!r}")
-
-        key, value = content.split(":", 1)
+        key, sep, value = content.partition(":")
         key = key.strip()
-        value = _scalar(value.strip())
-        if isinstance(parent, dict):
-            parent[key] = value
+        if not sep or not key or not isinstance(parent, dict):
+            raise ValueError(f"line {line_no}: expected a mapping key")
+        if key in parent:
+            raise ValueError(f"line {line_no}: duplicate {key} key")
+        value = value.strip()
+        if value and not value.startswith("#"):
+            parent[key] = _scalar(value)
         else:
-            raise ValueError(f"line {line_no}: key outside of mapping")
-
+            parent[key] = [] if key in {"obligations", "paths", "requires"} else {}
+            stack.append((indent, parent[key]))
+    if set(root) - {"obligations", "contract_id"}:
+        raise ValueError("expected only obligations at the top level")
     return root
 
 
 def _scalar(value: str) -> Any:
-    if not value:
-        return ""
-    if value.lower() == "true":
-        return True
-    if value.lower() == "false":
-        return False
-    if value.isdigit():
+    if value.startswith(('"', "'")):
+        # A quoted # belongs to the scalar, not the trailing YAML comment.
+        quoted = re.fullmatch(r"""(["'])(.*)\1(?:\s+#.*)?""", value)
+        if not quoted:
+            raise ValueError("invalid quoted scalar")
+        return quoted[2]
+    value = re.split(r"\s+#", value, maxsplit=1)[0].strip()
+    if value.startswith("#") or value.lower() in ("null", "~"):
+        return None
+    if value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    if value.isdecimal():
         return int(value)
-    if (value.startswith('"') and value.endswith('"')) or (
-        value.startswith("'") and value.endswith("'")
-    ):
-        return value[1:-1]
     return value
