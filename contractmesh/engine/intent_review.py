@@ -20,6 +20,11 @@ def _review_versions(context):
     return context["versions"]
 
 
+def decision_baseline(context):
+    """Shared version of the configured contracts, bindings, ADRs and scope."""
+    return _snapshot(_review_versions(context))
+
+
 def plan_review_key(context, task, category, paths, symbols):
     """Bind an inline plan to the decisions actually shown in preflight."""
     from .obligations.paths import normalize_paths_changed
@@ -120,7 +125,7 @@ def review_intent(workspace, manifest, local, *, task="", category="", paths=(),
                 plan_review["preflight"] != plan_review_key(context, task, category, paths, symbols)):
             raise ValueError("Stale or mismatched plan scope. Repeat preflight with the same inputs.")
     # Compare the entire configured rule set, even when paths become known only after planning.
-    current = _snapshot(_review_versions(context))
+    current = decision_baseline(context)
     checks = []
     stage = "plan" if plan is not None else "draft" if draft is not None else "after"
     targets = {}

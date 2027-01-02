@@ -1247,11 +1247,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="run contractmesh COMMAND --help for details",
     )
 
+    from contractmesh.cli.agent_hooks import register_agent_hooks
     from contractmesh.cli.automation import register
-
     from contractmesh.cli.intent import register_intent
 
     register(sub)
+    register_agent_hooks(sub)
     register_intent(sub)
     p_init = sub.add_parser(
         "init",

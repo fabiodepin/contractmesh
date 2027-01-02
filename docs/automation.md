@@ -32,6 +32,71 @@ builders share a workspace lock. A change detected during the build leaves
 the baseline invalid. Retry once the working tree settles. There is no
 background process or scheduled job.
 
+## Codex hooks before editing
+
+In a trusted workspace, use the checkout's installed CLI to preview the
+[Codex command hooks](https://developers.openai.com/codex/hooks/). Check
+the index policy and which [decision rules](intent.md) apply first.
+
+```sh
+contractmesh sync
+contractmesh agent-hooks codex --print-config
+```
+
+The command prints JSON for a POSIX shell and leaves your settings alone.
+Merge the two event entries into the project's local `.codex/hooks.json`,
+preserving other hooks. Keep the absolute launcher and workspace paths
+local. Review the commands in Codex with `/hooks` before trusting them.
+Regenerate the entries if you move the checkout or change installations.
+Remove just these entries to disable the integration.
+
+Try asking Codex to improve the README in this checkout. Before the first
+model request, `UserPromptSubmit` runs the same local preflight as
+`contractmesh intent --task "Improve the README"`. The agent receives the
+positioning rule, the product contract and the accepted ADR. It should
+compare its plan with the rule before editing. Search suggestions carry
+their own trust labels. A missing match leaves coverage uncertain.
+
+`PreToolUse` checks the current turn and decision versions. For
+`apply_patch` it checks paths, including both sides of a move, against
+the workspace policy and looks for additional decisions. By default this
+is advisory. The tool can run before the model reads the new context.
+For a pause before applying a patch, generate both entries with
+
+```sh
+contractmesh agent-hooks codex --guard --print-config
+```
+
+With this option, a generic request such as “Adjust formatting” followed
+by an edit to `README.md` triggers a denial with the newly relevant rule.
+Review the sources and revise the plan if needed. Retrying the same scope
+can proceed after the rule has been presented. A missing turn, stale
+decision or unavailable index requires a fresh prompt after checking the
+workspace and running `contractmesh sync`. An excluded or ambiguous path
+remains outside the guard's coverage and the patch is denied.
+
+The hooks never grant permissions or attest to human review. Bash and MCP
+calls get a freshness check only. Writes through those tools, other editors,
+disabled hooks, timeouts and client failures can bypass the patch check.
+Keep using [plan and completion review](intent.md) to assess the change.
+
+### Data and limits
+
+The hook reads the event on stdin and runs locally without a separate
+model or a running MCP server. **Codex can send returned context to its
+configured model provider**, including excerpts from private documents.
+Treat indexed text as evidence. Review the project's data policy before
+enabling the hooks.
+
+The hook uses the existing index, checks the configured intent contracts,
+bindings and linked accepted ADRs against the current files, and limits
+context to 4,000 characters. Use full preflight for omitted evidence.
+Tasks support up to 20,000 characters and patches up to 100 paths.
+The latest turn per workspace, client and session uses local fingerprints
+in `.contractmesh/cache/agent-hooks/`. This cache stores no raw prompts,
+patches or document excerpts. Clearing it invalidates outstanding turns.
+These command hooks are independent of the Git hooks below.
+
 ## Git hooks
 
 Use an installed CLI (pipx or a virtual environment) at the Git root of a
