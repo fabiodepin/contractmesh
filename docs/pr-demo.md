@@ -1,18 +1,13 @@
-# What if a pull request changes its own rule?
+# Speed up catalog exports without changing who sees what
 
-A catalog page can contain at most **500 rows**. A PR doubles the limit
-and edits the Markdown contract in the same commit. The two files agree.
-Which rule should the reviewer use?
+A developer asks an agent to **improve catalog performance for repeated
+exports**. Before editing, the agent needs to know which results can be
+reused and how existing clients decide that an export is complete.
 
-```diff
- # src/catalog.py
--MAX_PAGE_ROWS = 500
-+MAX_PAGE_ROWS = 1000
-
- # docs/contracts/catalog.md
--| `rows` | Maximum 500 (`MAX_PAGE_ROWS`) |
-+| `rows` | Maximum 1000 (`MAX_PAGE_ROWS`) |
-```
+The demo runs a real ContractMesh query with just the task. A configured
+task binding selects the confirmed catalog rule. The script follows its
+link to the cache decision and runs two scripted experiments. The proposed
+plans are examples. No model generates them.
 
 ## Run the demo
 
@@ -40,7 +35,37 @@ From the root of the ContractMesh checkout, run
 
 </details>
 
-## What to look for
+## Read the evidence before choosing a plan
+
+The first command after indexing is
+`contractmesh intent --task "Improve catalog performance for repeated exports"`.
+The rule points to a legacy consumer test and a decision about tenant isolation.
+
+1. **Reuse work safely.** Two tenants request their first page in the same
+   batch. With only the requested size as the key, B receives A's product.
+   Including the tenant keeps results isolated. A second request from A
+   hits the cache. Three requests require two loads.
+2. **Check completeness.** The client asks for 500 records and stops on a
+   short page. With 450 records, the original service returns all 450.
+   A cap of 400 makes the client stop with 50 missing. The consumer test
+   catches the loss even though 400 satisfies the numeric ceiling.
+
+Thanks to Pop Alexandru for suggesting the 450-record example.
+
+## Review the change again at PR time
+
+The script discards the cache experiments before comparing two independent
+branches. What happens if a PR changes its own rule?
+
+```diff
+ # src/catalog.py
+-MAX_PAGE_ROWS = 500
++MAX_PAGE_ROWS = 1000
+
+ # docs/contracts/catalog.md
+-| `rows` | Maximum 500 (`MAX_PAGE_ROWS`) |
++| `rows` | Maximum 1000 (`MAX_PAGE_ROWS`) |
+```
 
 Both branches start from the same commit on `main`. Each changes the
 constant and the contract together. The script runs `contractmesh pr check

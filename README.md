@@ -10,12 +10,18 @@
 
 **Help coding agents find your team's decisions before they edit code.**
 
-You ask your agent to **show the first 1,000 products**. Before it proposes
-a larger API response, it finds a contract that caps each page at **500 rows**.
-Now it can ask a better question.
+Ask an agent to **speed up repeated catalog exports**. A cache sounds
+reasonable. But two customers can request the same page and see different
+products. And a legacy client treats a short page as the end of the export.
 
-> The API allows 500 rows per page. I can fetch two pages and keep the
-> existing limit. Do you want to change the API contract instead?
+[Run the catalog demo](docs/pr-demo.md) to see the contract and architecture
+decision behind a safer plan.
+
+> Keep the page size. Scope the cache to one batch and key it by tenant
+> and request size. Test A, B, then A again to check both isolation and reuse.
+
+In the demo, three requests take two reads. Cutting the page size instead
+silently drops **50 of 450 records** from the legacy export.
 
 ContractMesh connects code to Markdown contracts, architecture decision
 records (ADRs), known gaps and regression tests. Your agent can query the
