@@ -27,7 +27,7 @@ PRIVATE_LABELS = (
 REVIEWED_GIFS = {
     "bootstrap.gif": "7c120e4cbb827754fab65fe99fc75cdc5c8aa48c2060f2ecbf3c8c42ed9d4254",
     "contractmesh-demo.gif": "85cf863be25f23a1537664e1fa5e64fdc4fb8c680b019da12efafb9ed2fcec47",
-    "preflight.gif": "b078061d99ca87ec29b96d32f30d72ef741b114c565bfe30cd150fcdd59a539f",
+    "preflight.gif": "3b05d07d07e1944dd9d9acc436480a357b52c85679dc9bdaecb22e8baa12c1d3",
     "spec-to-pr.gif": "1cb513d6bc8b7850b426d4f398db0700aa5a5a3415c90edaf2c75da2276cae9b",
     "symbol-review.gif": "27ae183a163f0bba4a99e501256ef25de40a708a274c5d90451d763d41dc2bd4",
 }

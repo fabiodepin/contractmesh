@@ -23,6 +23,8 @@ decision behind a safer plan.
 In the demo, three requests take two reads. Cutting the page size instead
 silently drops **50 of 450 records** from the legacy export.
 
+![Before editing, an agent finds the export contract and tenant isolation decision. Tests show two loads for three requests and 50 missing records with a smaller page.](docs/assets/preflight.gif)
+
 ContractMesh connects code to Markdown contracts, architecture decision
 records (ADRs), known gaps and regression tests. Your agent can query the
 local index through the Model Context Protocol (MCP), cite the rule and
@@ -100,8 +102,6 @@ investigate the same request.
 > call `preflight_change` and `related_tests` with `symbol="ExampleService.greet"`.
 > Read the contract, gap and test. Which behavior is documented? Which is
 > only tested? Cite the files and tell me what we need to decide first.
-
-![The agent finds the contract, an open gap and the test that expects ValueError for an empty name.](docs/assets/preflight.gif)
 
 The open gap raises the risk rating. The test tells you what the code
 currently does. Your team decides whether to keep rejecting blank names
