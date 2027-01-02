@@ -44,8 +44,9 @@ contractmesh agent-hooks codex --print-config
 ```
 
 The command prints JSON for a POSIX shell and leaves your settings alone.
-Merge the two event entries into the project's local `.codex/hooks.json`,
-preserving other hooks. Keep the absolute launcher and workspace paths
+Merge the three event entries into the project's local `.codex/hooks.json`,
+preserving other hooks. If upgrading, replace the old ContractMesh entries
+and include `PostToolUse`. Keep the absolute launcher and workspace paths
 local. Review the commands in Codex with `/hooks` before trusting them.
 Regenerate the entries if you move the checkout or change installations.
 Remove just these entries to disable the integration.
@@ -58,27 +59,48 @@ compare its plan with the rule before editing. Search suggestions carry
 their own trust labels. A missing match leaves coverage uncertain.
 
 `PreToolUse` checks the current turn and decision versions. For
-`apply_patch` it checks paths, including both sides of a move, against
-the workspace policy and looks for additional decisions. By default this
-is advisory. The tool can run before the model reads the new context.
-For a pause before applying a patch, generate both entries with
+`apply_patch` and recognized shell writes it checks paths against the
+workspace policy and looks for additional decisions. By default this is
+advisory. The tool can run before the model reads the new context.
+To pause before writing, generate all entries with
 
 ```sh
 contractmesh agent-hooks codex --guard --print-config
 ```
 
 With this option, a generic request such as “Adjust formatting” followed
-by an edit to `README.md` triggers a denial with the newly relevant rule.
-Review the sources and revise the plan if needed. Retrying the same scope
-can proceed after the rule has been presented. A missing turn, stale
-decision or unavailable index requires a fresh prompt after checking the
-workspace and running `contractmesh sync`. An excluded or ambiguous path
-remains outside the guard's coverage and the patch is denied.
+by an edit to `README.md` can trigger a pause with the newly relevant
+positioning rule. Read it and review the plan. When there is no recorded
+plan review, retrying the same scope can proceed after that first pause.
 
-The hooks never grant permissions or attest to human review. Bash and MCP
-calls get a freshness check only. Writes through those tools, other editors,
-disabled hooks, timeouts and client failures can bypass the patch check.
-Keep using [plan and completion review](intent.md) to assess the change.
+### Reuse an MCP plan review
+
+Pass the original task and the exact workspace-relative paths to
+`review_intent`. The `PostToolUse` hook matches the MCP result to its
+pending call and recomputes the packet locally. An `agent_aligned` plan
+avoids repeating a pause for the same rules, files, session, turn, task
+and decision versions. A new plan invalidates the previous result.
+Pending, uncertain or conflicting reviews for that scope need another
+review before a guarded edit. A stale decision or missing index requires
+a fresh prompt after checking the workspace and running `contractmesh sync`.
+The MCP server stays read-only. The hooks never grant permissions or
+record a human decision. Keep using [plan and completion review](intent.md)
+to compare the actual change with the plan.
+
+### Terminal coverage
+
+The hook recognizes common commands with literal destinations, including
+`>`, `>>`, here-documents, `sed -i`, `perl -pi -e`, `tee` and simple Python snippets
+using `Path.write_text`, `Path.write_bytes` or `open` in write mode. It
+analyzes syntax locally without running the command. A recognized write
+to an excluded path or through a symlink is denied in guard mode. Prefer
+`apply_patch` if a command's destination is ambiguous.
+
+The parser covers a subset of shell and Python syntax. It can miss or
+misidentify targets in complex pipelines, generated paths, shell functions
+and scripts launched by name. Unrecognized commands and other MCP tools
+receive a freshness check only. Writes by other editors, disabled hooks,
+timeouts and client failures can bypass these checks.
 
 ### Data and limits
 
@@ -91,10 +113,11 @@ enabling the hooks.
 The hook uses the existing index, checks the configured intent contracts,
 bindings and linked accepted ADRs against the current files, and limits
 context to 4,000 characters. Use full preflight for omitted evidence.
-Tasks support up to 20,000 characters and patches up to 100 paths.
+Tasks support up to 20,000 characters and edits up to 100 paths.
 The latest turn per workspace, client and session uses local fingerprints
 in `.contractmesh/cache/agent-hooks/`. This cache stores no raw prompts,
-patches or document excerpts. Clearing it invalidates outstanding turns.
+patches, commands, plans, assessments or document excerpts. Clearing it
+invalidates outstanding turns.
 These command hooks are independent of the Git hooks below.
 
 ## Git hooks

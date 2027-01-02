@@ -9,7 +9,8 @@ from pathlib import Path
 
 from .index_policy import load_index_policy
 from .intent import checked_file, digest, intent_context
-from .intent_review import decision_baseline
+from .intent_review import decision_baseline, review_intent
+from .obligations.paths import normalize_paths_changed
 from .preflight_change import preflight_change
 from .workspace_paths import workspace_layout
 from .workspace_search import load_index
@@ -111,13 +112,15 @@ class HookTurn:
             raise ValueError("Unsafe hook cache")
         self.turn = _key(turn)
         self.scope = self.path.with_suffix(".scope")
-        if self.scope.is_symlink():
+        self.review = self.path.with_suffix(".review")
+        if self.scope.is_symlink() or self.review.is_symlink():
             raise ValueError("Unsafe scope cache")
 
     def submit(self, task: str) -> Guidance:
         # A failed or interrupted re-submit must not inherit the previous task.
         self.path.unlink(missing_ok=True)
         self.scope.unlink(missing_ok=True)
+        self.review.unlink(missing_ok=True)
         if not isinstance(task, str) or not task.strip() or len(task) > 20000:
             return Guidance(REFRESH, True)
         packet, error = preflight_change(self.workspace, *load_index(self.workspace), task=task)
@@ -135,11 +138,50 @@ class HookTurn:
         })
         return Guidance(text)
 
+    def _read(self, path):
+        if not path.is_file() or path.stat().st_size > 65536:
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) and data.get("turn") == self.turn else {}
+
+    def begin_review(self, call_id: str, arguments: dict) -> None:
+        """Invalidate the previous plan even if the new call fails or completes out of order."""
+        if not (arguments.get("plan") or arguments.get("plan_review")):
+            return
+        receipt = self._read(self.path)
+        if not receipt:
+            return
+        self.scope.unlink(missing_ok=True)
+        _store(self.review, {"turn": self.turn, "call": _key(call_id, arguments),
+                             "receipt": _key(receipt)})
+
+    def finish_review(self, call_id: str, arguments: dict, response: dict) -> None:
+        """Verify the MCP response with the same local engine, without mutating MCP state."""
+        receipt = self._read(self.path)
+        marker = self._read(self.review)
+        if (not call_id or not receipt or marker.get("call") != _key(call_id, arguments)
+                or marker.get("receipt") != _key(receipt) or response.get("stage") != "plan"
+                or _key(arguments.get("task")) != receipt["task"] or not arguments.get("paths")):
+            return
+        options = dict(arguments)
+        for field in ("paths", "symbols"):
+            options[field] = options.get(field) or []
+        plan = review_intent(self.workspace, *load_index(self.workspace), **options)
+        if (plan != response or plan["baseline"] != receipt["baseline"]
+                or plan["baseline_changed"] or not plan["checks"]):
+            return
+        # A newer plan may have started while we recomputed the packet.
+        if self._read(self.review) != marker:
+            return
+        _store(self.review, {
+            "turn": self.turn, "receipt": _key(receipt),
+            "paths": _key(normalize_paths_changed(plan["paths"])),
+            "rules": _required(plan), "aligned": plan["status"] == "agent_aligned",
+        })
+
     def before_tool(self, paths: tuple[str, ...] = ()) -> Guidance:
-        if not self.path.is_file() or self.path.stat().st_size > 65536:
-            return Guidance(REFRESH, True)
-        receipt = json.loads(self.path.read_text(encoding="utf-8"))
-        if not isinstance(receipt, dict) or receipt.get("turn") != self.turn:
+        receipt = self._read(self.path)
+        if not receipt:
             return Guidance(REFRESH, True)
         if paths:
             policy = load_index_policy(self.workspace)
@@ -147,7 +189,7 @@ class HookTurn:
                 for path in paths:
                     checked_file(policy, path)
             except ValueError:
-                return Guidance("ContractMesh: patch outside index policy or through a symlink. "
+                return Guidance("ContractMesh: write outside index policy or through a symlink. "
                                 "Check the scope manually before editing.", True)
             packet, error = preflight_change(self.workspace, *load_index(self.workspace), paths=list(paths))
             if error:
@@ -155,13 +197,20 @@ class HookTurn:
             details = packet["details"]
             intent = details.get("intent", {"versions": {}})
         else:
-            # Never interpret a shell command or arbitrary MCP input as file paths.
+            # No known write targets. Only check freshness.
             intent = intent_context(self.workspace, *load_index(self.workspace))
         if receipt.get("baseline") != decision_baseline(intent):
             return Guidance(REFRESH, True)
         if not paths:
             return Guidance()
         new = set(_required(intent)) - set(receipt["required"])
+        review = self._read(self.review)
+        if (review.get("receipt") == _key(receipt)
+                and review.get("paths") == _key(normalize_paths_changed(paths))):
+            if review.get("aligned") is not True:
+                return Guidance("ContractMesh: the plan review is unresolved. Revisit the decision "
+                                "and review the revised plan before editing.", True)
+            new.difference_update(review["rules"])
         extra = [line for path, line in _references(details) if _key(path) not in receipt["references"]]
         if not new and not extra:
             return Guidance()
