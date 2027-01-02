@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "contractmesh"
-version = "0.6.1"
+version = "0.7.0"
 description = "Help coding agents find contracts, architecture decisions and regression tests before editing code. Local CLI and MCP server."
 dynamic = ["readme"]
 requires-python = ">=3.10"

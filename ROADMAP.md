@@ -5,10 +5,12 @@ against those rules and decide which behavior to preserve. The
 [release notes](RELEASE_NOTES.md) record what changed in each version.
 Plans below can change as teams use the tools.
 
-## Available in 0.6.1
+## Available in 0.7.0
 
 | When | What you can do |
 | --- | --- |
+| Trying the product | Run `uvx contractmesh demo` in a temporary catalog. |
+| In your editor | [Preview agent hooks, a Spec Kit extension and a companion skill](docs/agent-integrations.md). |
 | Setting up | [Install from PyPI](README.md#install), review the index policy and generate [MCP settings](docs/mcp-clients.md#generate-settings) for your IDE. |
 | Starting without contracts | [Review ranked evidence](docs/bootstrap-with-ai.md#review-order) with your agent and preview cited drafts. |
 | Before planning | [Find decisions from a task](docs/intent.md) and compare the plan with confirmed rules before editing. |

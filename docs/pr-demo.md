@@ -11,6 +11,24 @@ plans are examples. No model generates them.
 
 ## Run the demo
 
+```sh
+uvx contractmesh demo
+```
+
+If the CLI is already installed, run `contractmesh demo`. The native demo
+creates a temporary catalog, reads its rule and linked ADR, simulates a
+Codex terminal event and runs the consumer against two cache designs.
+The simulated command never runs. Only the bundled example code runs.
+The temporary project is removed on exit. No Git repository is required.
+
+The request in the README matches a configured phrase. A second request,
+“Reduce duplicate reads”, has no matching phrase. Its first attempted
+edit to `src/catalog.py` reveals the rule through a path binding. The
+optional guard pauses to surface that decision. The demo cannot establish
+how an actual model will respond to the warning.
+
+## Include the pull request experiment
+
 Open [pr_demo.py](examples/pr_demo.py), inspect the script and choose
 **Download raw file** on GitHub. With Git 2.28+ and
 [uv](https://docs.astral.sh/uv/getting-started/installation/) installed,
@@ -20,7 +38,7 @@ run this in the download directory.
 uv run --no-project pr_demo.py
 ```
 
-The script pins ContractMesh 0.6.1. On the first run, uv may download
+The script pins ContractMesh 0.7.0. On the first run, uv may download
 Python and the package. The demo creates a temporary Git repository with
 no remotes, makes three commits and removes it on exit. It needs no
 account, API key, AI model or access to your project's files.
@@ -30,7 +48,7 @@ account, API key, AI model or access to your project's files.
 
 From the root of the ContractMesh checkout, run
 `uv run --no-project docs/examples/pr_demo.py`. If you already have Python
-3.10+ and the ContractMesh 0.6.1 CLI on your PATH, you can also run
+3.10+ and the ContractMesh 0.7.0 CLI on your PATH, you can also run
 `python3 docs/examples/pr_demo.py` without uv.
 
 </details>

@@ -14,8 +14,17 @@ Ask an agent to **speed up repeated catalog exports**. A cache sounds
 reasonable. But two customers can request the same page and see different
 products. And a legacy client treats a short page as the end of the export.
 
-[Run the catalog demo](docs/pr-demo.md) to see the contract and architecture
-decision behind a safer plan.
+Try it with [uv](https://docs.astral.sh/uv/) from any directory.
+
+```bash
+uvx contractmesh demo
+```
+
+The [catalog demo](docs/pr-demo.md) indexes a temporary project and tests
+two cache keys. It also simulates a vague request that triggers a review
+once the file is known. No model, account or existing repository is needed.
+
+The contract and the architecture decision lead to this plan.
 
 > Keep the page size. Scope the cache to one batch and key it by tenant
 > and request size. Test A, B, then A again to check both isolation and reuse.
@@ -36,6 +45,11 @@ even if the PR changes the rule itself.
 
 [Ask your coding agent](#ask-your-coding-agent) · [Try the demo](#try-the-demo) · [Use in your project](#use-in-your-project) · [MCP setup](#mcp-setup) · [Benchmarks](#benchmarks)
 
+[Optional agent integrations](docs/agent-integrations.md) include hooks for
+Codex, Claude Code and Cursor, a Spec Kit extension and a companion skill
+for Superpowers. You choose which settings to install. Local feedback
+collection is off by default.
+
 ## Install
 
 ### Ask your coding agent
@@ -44,7 +58,7 @@ Open your project in your IDE and paste this prompt. Your agent can use
 the CLI before you configure MCP.
 
 ```text
-Set up ContractMesh 0.6.1 or later. If missing, use pipx install "contractmesh[mcp]".
+Set up ContractMesh 0.7.0 or later. If missing, use pipx install "contractmesh[mcp]".
 Upgrade an older pipx install with pipx upgrade contractmesh.
 Run contractmesh self check. Preserve existing files.
 Only run contractmesh init --here if contractmesh.yml is missing.
@@ -66,9 +80,16 @@ pipx install "contractmesh[mcp]"
 contractmesh self check
 ```
 
-[Upgrading from an earlier release?](#upgrade-to-061) Keep your existing configuration.
+[Upgrading from an earlier release?](#upgrade-to-070) Keep your existing configuration.
 
 ## Try the demo
+
+With the CLI installed, run `contractmesh demo`. Watch the unsafe cache
+return a different tenant's product. The revised plan should export
+450/450 records and serve three requests with two reads. The example
+uses real queries and tests with scripted hook events.
+
+### Try a change in a sample project
 
 **Should a blank name return "Hello, guest"?** Find the existing behavior
 before changing it. Start in a directory where `example-test` doesn't exist.
@@ -429,10 +450,12 @@ review and verification tools.
 - [Contributing and local development](CONTRIBUTING.md) and [release validation](docs/release-checklist.md)
 - [Roadmap](ROADMAP.md) and [release notes](RELEASE_NOTES.md)
 
-### Upgrade to 0.6.1
+### Upgrade to 0.7.0
 
 For a pipx installation, run `pipx upgrade contractmesh`. Keep your
-existing configuration. Make sure the CLI, Git hooks and MCP client
+existing configuration. Agent hooks are opt-in. If you tried an earlier
+Codex hook configuration, [refresh all three events](docs/automation.md#codex-hooks-before-editing).
+Make sure the CLI, Git hooks and MCP client
 use the upgraded installation. An older hook can rebuild the index
 without the new search evidence.
 

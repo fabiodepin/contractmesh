@@ -8,5 +8,5 @@ pipelines:
           clone:
             depth: full
           script:
-            - python -I -m pip install --no-deps "contractmesh==0.6.1"
+            - python -I -m pip install --no-deps "contractmesh==0.7.0"
             - contractmesh pr check --base "$BITBUCKET_PR_DESTINATION_COMMIT"

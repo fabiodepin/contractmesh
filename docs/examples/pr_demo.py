@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["contractmesh==0.6.1"]
+# dependencies = ["contractmesh==0.7.0"]
 # ///
 """Run with Git and `uv run --no-project pr_demo.py`. All commits are temporary."""
 
@@ -12,106 +12,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-SOURCE = "src/catalog.py"
-CONTRACT = "docs/contracts/catalog.md"
-CODE = """\
-MAX_PAGE_ROWS = {limit}
-
-
-class CatalogService:
-    def page_size(self, requested):
-        return min(requested, MAX_PAGE_ROWS)
-"""
-RULE = """\
----
-id: APP-CATALOG-001
-title: Catalog pagination
-status: confirmed
-owner:
-  team: catalog
-  service: catalog
-related_anchors:
-  - CatalogService
----
-
-# Catalog pagination
-
-| Input | Limit |
-| --- | --- |
-| `rows` | Maximum {limit} (`MAX_PAGE_ROWS`) |
-
-## 1. Catalog performance
-
-Legacy exports stop on a short page. Preserve the requested size up to the cap.
-[Tenant isolation](../adrs/cache.md) applies to every cached result.
-Run tests/export.py before shipping a change.
-"""
-
-TASK = "Improve catalog performance for repeated exports"
-BINDINGS = """\
-id: APP-CATALOG-001
-trust_level: confirmed
-sections:
-  "1":
-    title: Catalog performance
-    applies_to:
-      tasks:
-        - catalog performance
-"""
-ADR = """\
----
-id: ADR-CACHE-001
-title: Tenant isolation
-status: accepted
-owner:
-  team: catalog
-  service: catalog
----
-# Tenant isolation
-
-Two tenants can request the same page and see different products.
-Include the tenant in every cache key. Scope the cache to one export batch.
-"""
-# Run the consumer against the actual service in each temporary checkout.
-CONSUMER = '''
-from runpy import run_path
-
-service = run_path("src/catalog.py")["CatalogService"]()
-rows = list(range(1, 451))
-requested = 500
-received = []
-while True:
-    start = len(received)
-    page = rows[start:start + service.page_size(requested)]
-    received.extend(page)
-    if len(page) < requested:
-        break
-print(f"Legacy export received {len(received)}/450, missing {len(rows) - len(received)}")
-if received != rows:
-    raise SystemExit(2)
-'''
-CACHE = """
-    def first_page(self, batch, tenant, requested, load):
-        key = {key}
-        if key not in batch:
-            batch[key] = load(tenant)[:self.page_size(requested)]
-        return batch[key]
-"""
-ISOLATION = """\
-batch = {}
-calls = []
-def load(tenant):
-    calls.append(tenant)
-    return [tenant + "-only"]
-
-for tenant in ("A", "B", "A"):
-    if service.first_page(batch, tenant, requested, load) != [tenant + "-only"]:
-        print("Tenant B received tenant A's product")
-        raise SystemExit(3)
-if calls != ["A", "B"]:
-    raise SystemExit("Expected one load per tenant")
-print("A, B, A: isolated results, two loads for three requests")
-"""
+from contractmesh.cli.demo import (
+    ADR, BINDINGS, CACHE, CODE, CONSUMER, CONTRACT, ISOLATION, RULE, SOURCE, TASK,
+)
 
 
 def check_report(report, limit, strict):

@@ -32,6 +32,11 @@ builders share a workspace lock. A change detected during the build leaves
 the baseline invalid. Retry once the working tree settles. There is no
 background process or scheduled job.
 
+## Optional agent integrations
+
+[Compare client events and local feedback](agent-integrations.md) for
+Codex, Claude Code and Cursor. Git hooks for index refresh are separate.
+
 ## Codex hooks before editing
 
 In a trusted workspace, use the checkout's installed CLI to preview the

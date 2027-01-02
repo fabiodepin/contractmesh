@@ -1,5 +1,27 @@
 # ContractMesh Release Notes
 
+## v0.7.0
+
+### Find decisions before the first edit
+
+- Run `uvx contractmesh demo` or `contractmesh demo` to try the temporary
+  catalog, compare cache keys and see a simulated pre-edit pause.
+- Preview [optional hooks](docs/agent-integrations.md) for Codex, Claude Code
+  and Cursor. These local adapters surface context and can pause recognized
+  writes. A matching, locally verified MCP plan assessment avoids a
+  repeated pause. Coverage depends on events and explicit bindings.
+- Enable `--record` explicitly to count local tasks and interruptions.
+  Label pauses with `agent-hooks feedback`. No remote collection.
+- Export a Spec Kit extension or a companion skill for use with Superpowers.
+  Review each integration before enabling it.
+
+### Upgrade
+
+Run `pipx upgrade contractmesh`, refresh with `contractmesh sync --force`
+and `contractmesh check`, then restart the MCP client. Existing projects
+keep their current settings. Refresh any preview Codex configuration to
+include the post-tool event. No client hooks are installed on upgrade.
+
 ## v0.6.1
 
 ### Find the right contract before editing

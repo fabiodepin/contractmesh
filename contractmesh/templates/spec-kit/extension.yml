@@ -1,0 +1,27 @@
+schema_version: "1.0"
+extension:
+  id: contractmesh
+  name: ContractMesh
+  version: "0.7.0"
+  description: Bring existing contracts and accepted decisions into the feature plan.
+  category: process
+  effect: read-only
+  author: ContractMesh contributors
+  repository: https://github.com/fabiodepin/contractmesh
+  license: Apache-2.0
+requires:
+  speckit_version: ">=1.5.0"
+  tools:
+    - name: contractmesh
+      version: ">=0.7.0"
+      required: true
+provides:
+  commands:
+    - name: speckit.contractmesh.decisions
+      file: commands/decisions.md
+      description: Compare the current feature with prior decisions before planning.
+hooks:
+  before_plan:
+    command: speckit.contractmesh.decisions
+    optional: false
+    description: Check governing contracts and tests before drafting a plan.

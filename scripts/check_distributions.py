@@ -88,6 +88,19 @@ class DistributionTests(unittest.TestCase):
         with tarfile.open(SDIST) as sdist:
             self.check_metadata(sdist.extractfile(f"{NAME}/PKG-INFO").read())
 
+    def test_demo_and_integrations(self) -> None:
+        resources = (
+            "contractmesh/cli/demo.py",
+            "contractmesh/templates/spec-kit/extension.yml",
+            "contractmesh/templates/spec-kit/commands/decisions.md",
+            "contractmesh/templates/skills/contractmesh-decisions/SKILL.md",
+        )
+        with zipfile.ZipFile(WHEEL) as wheel, tarfile.open(SDIST) as sdist:
+            for path in resources:
+                expected = (ROOT / path).read_bytes()
+                self.assertEqual(wheel.read(path), expected)
+                self.assertEqual(sdist.extractfile(f"{NAME}/{path}").read(), expected)
+
     def test_ignore_files(self) -> None:
         with (
             zipfile.ZipFile(WHEEL) as wheel,

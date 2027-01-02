@@ -1252,6 +1252,10 @@ def build_parser() -> argparse.ArgumentParser:
     from contractmesh.cli.intent import register_intent
 
     register(sub)
+    from contractmesh.cli.demo import run_demo
+    sub.add_parser("demo", help="try a pre-edit decision in a temporary catalog").set_defaults(func=run_demo)
+    from contractmesh.cli.integrations import register_integrations
+    register_integrations(sub)
     register_agent_hooks(sub)
     register_intent(sub)
     p_init = sub.add_parser(
@@ -1446,7 +1450,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command == "self":
+    if args.command in {"self", "demo", "integrations"}:
         return int(args.func(args) or 0)
     if args.command != "init" and args.command != "self":
         try:

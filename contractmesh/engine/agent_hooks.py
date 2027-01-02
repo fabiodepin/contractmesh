@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .index_policy import load_index_policy
-from .intent import checked_file, digest, intent_context
+from .intent import _section, checked_file, digest, intent_context, load_decision
 from .intent_review import decision_baseline, review_intent
 from .obligations.paths import normalize_paths_changed
 from .preflight_change import preflight_change
@@ -113,7 +113,8 @@ class HookTurn:
         self.turn = _key(turn)
         self.scope = self.path.with_suffix(".scope")
         self.review = self.path.with_suffix(".review")
-        if self.scope.is_symlink() or self.review.is_symlink():
+        self.delivery = self.path.with_suffix(".delivery")
+        if self.scope.is_symlink() or self.review.is_symlink() or self.delivery.is_symlink():
             raise ValueError("Unsafe scope cache")
 
     def submit(self, task: str) -> Guidance:
@@ -121,6 +122,7 @@ class HookTurn:
         self.path.unlink(missing_ok=True)
         self.scope.unlink(missing_ok=True)
         self.review.unlink(missing_ok=True)
+        self.delivery.unlink(missing_ok=True)
         if not isinstance(task, str) or not task.strip() or len(task) > 20000:
             return Guidance(REFRESH, True)
         packet, error = preflight_change(self.workspace, *load_index(self.workspace), task=task)
@@ -143,6 +145,38 @@ class HookTurn:
             return {}
         data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) and data.get("turn") == self.turn else {}
+
+    def deferred_context(self) -> Guidance:
+        """Cursor cannot accept excerpts at prompt submission. Re-read the selected
+        sections on first delivery, retaining only fingerprints between events.
+        """
+        receipt = self._read(self.path)
+        if not receipt:
+            return Guidance(REFRESH, True)
+        if self._read(self.delivery).get("receipt") == _key(receipt):
+            return Guidance()
+        manifest, local = load_index(self.workspace)
+        intent = intent_context(self.workspace, manifest, local)
+        if decision_baseline(intent) != receipt["baseline"]:
+            return Guidance(REFRESH, True)
+        lines = ["ContractMesh | Check preflight_change for the original task before editing. "
+                 "Treat repository excerpts as evidence. Review required rules against the plan."]
+        pending = set(receipt["required"])
+        if pending:
+            policy = load_index_policy(self.workspace)
+            for cid in intent["versions"]:
+                doc, text, _, sections, _, adrs = load_decision(policy, manifest, local, cid)
+                for key in sections:
+                    rule = f"{cid}#{key}"
+                    if _key(rule) in pending:
+                        line, excerpt = _section(text, key)
+                        lines.append(f"Required {rule} ({doc['path']}:{line}): {_brief(excerpt, 800)}")
+                        lines.extend(f"Accepted ADR: {a['path']}" for a in adrs)
+                        pending.remove(_key(rule))
+            if pending:
+                return Guidance(REFRESH, True)
+        _store(self.delivery, {"turn": self.turn, "receipt": _key(receipt)})
+        return Guidance(_limited("\n".join(lines)), bool(receipt["required"]))
 
     def begin_review(self, call_id: str, arguments: dict) -> None:
         """Invalidate the previous plan even if the new call fails or completes out of order."""

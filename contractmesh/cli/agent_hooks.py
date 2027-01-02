@@ -1,4 +1,4 @@
-"""Codex command hooks. Read one event on stdin and emit only Codex JSON."""
+"""Local agent hooks. Read one event and emit only the client response."""
 from __future__ import annotations
 
 import json
@@ -8,8 +8,10 @@ import shlex
 import sys
 from pathlib import Path
 
+from contractmesh.cli import client_hooks
 from contractmesh.cli.mcp_config import cli_executable
-from contractmesh.engine.agent_hooks import REFRESH, Guidance, HookTurn
+from contractmesh.engine import hook_feedback
+from contractmesh.engine.agent_hooks import REFRESH, Guidance, HookTurn, _limited
 from contractmesh.engine.shell_writes import shell_writes
 from contractmesh.engine.workspace_paths import require_workspace
 
@@ -18,22 +20,75 @@ REVIEW_TOOL = "^mcp__.+__review_intent$"
 
 def register_agent_hooks(sub):
     parser = sub.add_parser("agent-hooks", help="supply local decisions to coding agents before edits")
-    codex = parser.add_subparsers(required=True).add_parser("codex", allow_abbrev=False)
-    codex.add_argument("--print-config", action="store_true", help="print project hooks.json without installing it")
-    codex.add_argument("--guard", action="store_true", help="pause patches and recognized shell writes for decision review")
-    codex.set_defaults(func=run_codex)
+    commands = parser.add_subparsers(required=True)
+    for client in hook_feedback.CLIENTS:
+        hook = commands.add_parser(client, allow_abbrev=False)
+        hook.add_argument("--print-config", action="store_true", help="print settings without installing them")
+        hook.add_argument("--guard", action="store_true", help="pause recognized writes for decision review")
+        hook.add_argument("--record", action="store_true", help="record local counters and anonymous pause IDs")
+        hook.set_defaults(client=client, func=run_hook)
+    stats = commands.add_parser("stats")
+    stats.add_argument("--days", type=int, default=7)
+    stats.add_argument("--json", action="store_true")
+    stats.set_defaults(func=show_stats)
+    label = commands.add_parser("feedback")
+    label.add_argument("id")
+    label.add_argument("label", choices=hook_feedback.LABELS)
+    label.set_defaults(func=feedback)
+
+
+def show_stats(args):
+    try:
+        report = hook_feedback.statistics(require_workspace(), args.days)
+    except (OSError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(report))
+        return 0
+    print(f"Local hook activity | {args.days} days (UTC)")
+    for key in ("tasks", "matched", "unavailable", "interruptions"):
+        print(f"{key:16}{report[key]}")
+    for key, count in report["feedback"].items():
+        print(f"  {key:14}{count}")
+    for pause in report["pauses"]:
+        print("{day}  {client}  {id}  {label}".format(**pause))
+    return 0
+
+
+def feedback(args):
+    try:
+        hook_feedback.annotate(require_workspace(), args.id, args.label)
+    except (OSError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print("Local feedback saved.")
+    return 0
+
+
+def hook_config(workspace, executable, client, guard=False, record=False):
+    if os.name == "nt":
+        raise ValueError("Automatic command quoting requires a POSIX shell")
+    argv = [str(executable), "--workspace", str(workspace), "agent-hooks", client]
+    if guard:
+        argv.append("--guard")
+    if record:
+        argv.append("--record")
+    command = shlex.join(argv)
+    if client == "cursor":
+        return {"version": 1, "hooks": {name: [{"command": command, "timeout": 10}]
+                for name in ("sessionStart", "beforeSubmitPrompt", "preToolUse", "postToolUse")}}
+    hook = {"type": "command", "command": command, "timeout": 10}
+    writes = "apply_patch" if client == "codex" else "Edit|Write|MultiEdit|NotebookEdit"
+    return {"hooks": {
+        "UserPromptSubmit": [{"hooks": [hook]}],
+        "PreToolUse": [{"matcher": f"^({writes}|Bash|mcp__.*)$", "hooks": [hook]}],
+        "PostToolUse": [{"matcher": REVIEW_TOOL, "hooks": [hook]}],
+    }}
 
 
 def codex_config(workspace, executable, guard):
-    if os.name == "nt":
-        raise ValueError("Automatic command quoting requires a POSIX shell")
-    command = shlex.join([str(executable), "--workspace", str(workspace), "agent-hooks", "codex"])
-    hook = {"type": "command", "command": command + (" --guard" if guard else ""), "timeout": 10}
-    return {"hooks": {
-        "UserPromptSubmit": [{"hooks": [hook]}],
-        "PreToolUse": [{"matcher": "^(apply_patch|Bash|mcp__.*)$", "hooks": [hook]}],
-        "PostToolUse": [{"matcher": REVIEW_TOOL, "hooks": [hook]}],
-    }}
+    return hook_config(workspace, executable, "codex", guard)
 
 
 def _patch_paths(workspace, cwd, command):
@@ -52,77 +107,106 @@ def _patch_paths(workspace, cwd, command):
     return tuple(sorted(paths))
 
 
-def _review_result(response):
-    if not isinstance(response, dict) or response.get("isError") or response.get("is_error"):
-        return {}
-    blocks = response.get("content", [])
-    if len(blocks) != 1 or blocks[0].get("type") != "text":
-        return {}
-    result = json.loads(blocks[0]["text"])
-    return result if isinstance(result, dict) else {}
+def _record(workspace, client, kind):
+    try:
+        return hook_feedback.record(workspace, client, kind)
+    except (OSError, ValueError):
+        # Observability must never change the decision or corrupt hook stdout.
+        return None
 
 
 def handle_codex(workspace: Path, event: dict, guard=False):
+    return handle_hook(workspace, "codex", event, guard)
+
+
+def handle_hook(workspace, client, event, guard=False, record=False):
+    cursor = client == "cursor"
+    if cursor and event.get("hook_event_name") == "sessionStart":
+        return {"additional_context": "Before planning a change, consult ContractMesh preflight_change "
+                "with the original request. Verify the cited rules and tests before editing."}
+    try:
+        event = client_hooks.normalize(client, workspace, event)
+    except (TypeError, ValueError, OSError):
+        return {}
     name = event.get("hook_event_name")
     tool = event.get("tool_name")
     review = isinstance(tool, str) and re.fullmatch(REVIEW_TOOL, tool)
     post = name == "PostToolUse"
-    if name not in ("UserPromptSubmit", "PreToolUse") and not (post and review):
+    if name not in ("UserPromptSubmit", "PreToolUse") and not (post and (review or cursor)):
         return {}
-    writing = tool == "apply_patch"
+    writing = tool in ("apply_patch", "Write", "Edit", "Delete", "MultiEdit", "NotebookEdit", "StrReplace")
     args = event.get("tool_input") or {}
     try:
         cwd = Path(event["cwd"])
         if not cwd.is_absolute() or not cwd.resolve().is_relative_to(workspace):
-            return {}
-        if tool == "Bash" and name == "PreToolUse":
+            return client_hooks.render(client, name)
+        cwd = cwd.resolve()
+        if tool == "Bash" and (name == "PreToolUse" or cursor):
+            writing = True
             try:
-                paths = shell_writes(workspace, cwd.resolve(), args)
+                paths = shell_writes(workspace, cwd, args)
                 writing = bool(paths)
             except (ValueError, RecursionError):
                 paths = ()
-                writing = True
-        turn = HookTurn(workspace, "codex", event["session_id"], event["turn_id"])
+        turn = HookTurn(workspace, client, event["session_id"], event["turn_id"])
         if name == "UserPromptSubmit":
             result = turn.submit(event.get("prompt"))
-        elif post:
-            turn.finish_review(event.get("tool_use_id"), args, _review_result(event.get("tool_response")))
-            return {}
+        elif cursor and name == "PreToolUse" and not guard and writing:
+            # Cursor has no advisory preToolUse context channel. Evaluate after the tool.
+            return client_hooks.render(client, name)
+        elif post and not (cursor and writing and not guard):
+            if review:
+                response = client_hooks.review_response(event.get("tool_response"))
+                turn.finish_review(event.get("tool_use_id"), args, response)
+            if not cursor:
+                return {}
+            result = turn.deferred_context()
         elif tool == "apply_patch":
             try:
-                paths = _patch_paths(workspace, cwd.resolve(), event["tool_input"]["command"])
+                paths = _patch_paths(workspace, cwd, args["command"])
             except (KeyError, TypeError, ValueError):
                 result = Guidance("ContractMesh: cannot determine patch scope. Use up to 100 unambiguous "
                                   "file paths inside the workspace.", True)
             else:
                 result = turn.before_tool(paths)
-        elif tool == "Bash" and writing:
+        elif writing:
+            if tool != "Bash":
+                paths = client_hooks.file_paths(workspace, cwd, args)
             result = turn.before_tool(paths) if paths else Guidance(
                 "ContractMesh: ambiguous shell write. Use apply_patch or literal paths in the workspace.", True)
         else:
             if review:
                 turn.begin_review(event.get("tool_use_id"), args)
             result = turn.before_tool()
+        if cursor and writing and ((guard and not post) or (post and not guard)):
+            # Combine task and path evidence in a single delivery. No interruption
+            # just for a generic reminder when neither one matched a rule.
+            pending = turn.deferred_context()
+            if pending.text and result.text != pending.text:
+                result = Guidance(_limited((result.text + "\n" + pending.text).strip()),
+                                  result.pause or pending.pause)
     except (KeyError, ValueError, TypeError, OSError, RuntimeError, AttributeError):
         if post:
             return {}
-        # Never echo raw prompts, patch bodies, exception data or paths into Codex.
         result = Guidance(REFRESH, True)
-    if not result.text:
-        return {}
-    output = {"hookEventName": name}
-    if name == "PreToolUse" and writing and guard and result.pause:
-        output.update(permissionDecision="deny", permissionDecisionReason=result.text)
-    else:
-        output["additionalContext"] = result.text
-    return {"hookSpecificOutput": output}
+    denied = name == "PreToolUse" and writing and guard and result.pause
+    text = result.text
+    if record and name == "UserPromptSubmit":
+        kind = "matched" if "\nRequired " in text else "task"
+        _record(workspace, client, "unavailable" if result.pause else kind)
+    elif record and denied:
+        key = _record(workspace, client, "pause")
+        if key:
+            text += f"\nLocal pause ID {key}"
+    return client_hooks.render(client, name, text, denied)
 
 
-def run_codex(args):
+def run_hook(args):
     workspace = require_workspace()
     if args.print_config:
         try:
-            print(json.dumps(codex_config(workspace, cli_executable(), args.guard), indent=2))
+            config = hook_config(workspace, cli_executable(), args.client, args.guard, args.record)
+            print(json.dumps(config, indent=2))
             return 0
         except (OSError, ValueError) as exc:
             print(str(exc), file=sys.stderr)
@@ -132,7 +216,8 @@ def run_codex(args):
         if not isinstance(event, dict):
             raise ValueError("Expected an event object")
     except (ValueError, RecursionError):
-        print(json.dumps({"systemMessage": "ContractMesh: invalid Codex hook event."}))
+        print(json.dumps({"systemMessage": "ContractMesh: invalid Codex hook event."}
+                         if args.client == "codex" else {}))
         return 0
-    print(json.dumps(handle_codex(workspace, event, args.guard)))
+    print(json.dumps(handle_hook(workspace, args.client, event, args.guard, args.record)))
     return 0
